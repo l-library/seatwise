@@ -1,3 +1,12 @@
 spring:
   application:
     name: seatwise-backend
+  datasource:
+    url: ${SPRING_DATASOURCE_URL:jdbc:mysql://localhost:3306/seatwise}
+    username: ${SPRING_DATASOURCE_USERNAME:seatwise_app}
+    password: ${SPRING_DATASOURCE_PASSWORD:}
+  flyway:
+    locations: classpath:db/migration
+    url: ${SPRING_FLYWAY_URL:${SPRING_DATASOURCE_URL:jdbc:mysql://localhost:3306/seatwise}}
+    user: ${SPRING_FLYWAY_USER:seatwise_migrator}
+    password: ${SPRING_FLYWAY_PASSWORD:}
