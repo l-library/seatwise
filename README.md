@@ -80,6 +80,19 @@ seatwise/
 
 工程约定见 [AGENTS.md](AGENTS.md)（agent）与 [CONVENTION.md](CONVENTION.md)（人）。
 
+## 本地 MySQL
+
+复制 `.env.example` 为 `.env`，为四个密码设置各自至少 32 位的字母数字值，然后启动数据库：
+
+```powershell
+Copy-Item .env.example .env
+docker compose up -d mysql
+```
+
+初始化会创建 `seatwise_app` 业务账号、`seatwise_ro` 预测账号和独立的 `seatwise_migrator` 迁移账号。Flyway 使用迁移账号建表，并在 V3 迁移中为运行账号授予逐表权限：业务账号可读写区域、座位、预约、政策、候补与幂等表；预约事件和信用账本只允许追加；预测结果表对业务账号只读。预测账号只读区域/时段聚合视图并只写三张预测结果表，不能读取用户预约明细。不要将迁移账号凭据用于应用运行时。
+
+运行后端前，将 `.env` 中的业务账号凭据设为 `SPRING_DATASOURCE_USERNAME` 与 `SPRING_DATASOURCE_PASSWORD`，迁移账号凭据设为 `SPRING_FLYWAY_USER=seatwise_migrator` 与 `SPRING_FLYWAY_PASSWORD`。连接地址可用 `SPRING_DATASOURCE_URL` 覆盖；如迁移连接地址不同，可单独设置 `SPRING_FLYWAY_URL`。
+
 ## 风险与对策（DESIGN 2.5）
 
 | 风险 | 缓解 |
