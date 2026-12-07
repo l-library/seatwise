@@ -1110,7 +1110,7 @@ paths:
     get:
       summary: 申诉详情（未验证）
       deprecated: false
-      description: 状态：未验证（契约未与实现联调）。本人或管理员可读。
+      description: 状态：未验证（契约未与实现联调）。仅本人或有权管理员可读；详情可返回事件发生时的 evidence。
       operationId: getAppeal
       tags:
         - 5 信用与申诉
@@ -1780,6 +1780,41 @@ paths:
           description: 资源不存在（NOT_FOUND）
       security:
         - bearerAuth: []
+  /admin/zones/{zone_id}/seats:
+    get:
+      summary: 列出区域维护座位（未验证）
+      description: 状态：未验证（契约未与实现联调）。仅管理员可读；不依赖时段，不含预约明细。
+      operationId: listManagedSeats
+      tags:
+        - 8 管理端
+      parameters:
+        - name: zone_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: 维护座位列表
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - items
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ManagedSeat'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+      security:
+        - bearerAuth: []
   /admin/zones/{zone_id}/seats/import:
     post:
       summary: 批量导入座位（未验证）
@@ -1838,7 +1873,7 @@ paths:
     patch:
       summary: 停用或启用座位（未验证）
       deprecated: false
-      description: 状态：未验证（契约未与实现联调）。
+      description: 状态：未验证（契约未与实现联调）。新客户端使用 ACTIVE / DISABLED；不可人工写 BOOKED，停用不隐式释放预约。
       operationId: updateSeat
       tags:
         - 8 管理端
@@ -3144,6 +3179,32 @@ components:
           type: string
           format: date-time
           nullable: true
+        evidence:
+          $ref: '#/components/schemas/AppealEvidence'
+    AppealEvidence:
+      type: object
+      description: 仅详情返回；事件发生时的事实和规则快照，不以当前规则回填历史缺失项。
+      required:
+        - occurred_at
+        - reason_code
+        - delta
+        - policy_version
+        - rule_snapshot
+      properties:
+        occurred_at:
+          type: string
+          format: date-time
+        reason_code:
+          type: string
+        delta:
+          type: integer
+          description: 实际记账值。
+        policy_version:
+          type: integer
+        description:
+          type: string
+        rule_snapshot:
+          $ref: '#/components/schemas/CreditRule'
     AppealCreate:
       type: object
       required:
@@ -3302,6 +3363,11 @@ components:
         peak_rotation_interval_minutes:
           type: integer
           example: 120
+        credit_rule_deltas:
+          type: object
+          description: 计分规则整数分值，以 GET /credit/rules 的 code 为白名单；未提交的规则值继承当前生效版本。草稿不改变生效规则。
+          additionalProperties:
+            type: integer
     Policy:
       type: object
       required:
@@ -3548,6 +3614,24 @@ components:
           description: 区域状态，取值由管理端维护。
         reason:
           type: string
+    SeatMaintenanceStatus:
+      type: string
+      enum:
+        - ACTIVE
+        - DISABLED
+    ManagedSeat:
+      type: object
+      required:
+        - id
+        - label
+        - status
+      properties:
+        id:
+          type: string
+        label:
+          type: string
+        status:
+          $ref: '#/components/schemas/SeatMaintenanceStatus'
     SeatPatchRequest:
       type: object
       required:
@@ -3555,7 +3639,10 @@ components:
         - reason
       properties:
         status:
-          $ref: '#/components/schemas/SeatStatus'
+          description: 保留原 SeatStatus 契约兼容；新客户端仅发送维护状态，BOOKED 不是人工写入动作。
+          oneOf:
+            - $ref: '#/components/schemas/SeatStatus'
+            - $ref: '#/components/schemas/SeatMaintenanceStatus'
         reason:
           type: string
     SeatImportResult:

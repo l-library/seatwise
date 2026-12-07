@@ -1,0 +1,62 @@
+import { CalendarDays, ChartNoAxesCombined, CircleHelp, Gavel, LayoutGrid, LogOut, Search, ShieldCheck, SlidersHorizontal } from 'lucide-react'
+import type { ReactNode } from 'react'
+import { NavLink } from 'react-router'
+import { apiPost } from '../api/client'
+import { authOptions, clearSession, readSession } from '../auth/session'
+import Brand from './Brand'
+import RequestError from './RequestError'
+import { useWrite } from './requestState'
+
+const navIcons = {
+  '/student': Search,
+  '/student/bookings': CalendarDays,
+  '/student/credit': ShieldCheck,
+  '/admin': ChartNoAxesCombined,
+  '/admin/facilities': LayoutGrid,
+  '/admin/policies': SlidersHorizontal,
+  '/admin/appeals': Gavel,
+}
+
+export default function PageFrame({ title, links = [], children }: {
+  title: string
+  links?: ReadonlyArray<{ to: string; label: string }>
+  children: ReactNode
+}) {
+  const logout = useWrite()
+  const session = readSession()
+  async function signOut() {
+    const active = readSession()
+    if (!active) return clearSession()
+    const done = await logout.run(async (_, signal) => {
+      await apiPost('/auth/logout', undefined, authOptions(signal))
+      return true
+    })
+    if (done || Date.parse(active.expires_at) <= Date.now()) clearSession(active)
+  }
+  return (
+    <div className="min-h-svh">
+      <a className="sr-only z-20 rounded-lg bg-surface p-3 text-heading focus:not-sr-only focus:fixed focus:top-2 focus:left-2" href="#main-content">跳到主要内容</a>
+      <header className="border-b border-line bg-surface">
+        <div className="mx-auto flex max-w-360 flex-wrap items-center gap-x-6 px-3 sm:px-8">
+          <div className="flex min-h-16 shrink-0 items-center text-heading"><Brand /><h1 className="sr-only">{title}</h1></div>
+          {links.length > 0 && <nav aria-label="业务导航" className="order-3 flex w-full gap-1 overflow-x-auto border-t border-line py-1 lg:order-none lg:w-auto lg:flex-1 lg:border-t-0 lg:py-0">
+            {links.map(({ to, label }) => {
+              const Icon = navIcons[to as keyof typeof navIcons] ?? CircleHelp
+              return <NavLink className="sw-nav min-w-max flex-1 px-2 text-xs sm:flex-none sm:px-4 sm:text-sm" end key={to} to={to}><Icon aria-hidden="true" size={20} />{label}</NavLink>
+            })}
+          </nav>}
+          <div className="ml-auto flex min-w-0 flex-1 items-center justify-end gap-2 text-sm lg:flex-none">
+            <span className="hidden rounded-full bg-canvas px-3 py-0.5 text-xs sw-muted sm:inline">{session?.role}</span>
+            <span className="max-w-24 truncate text-heading sm:max-w-40" title={session?.user.display_name}>{session?.user.display_name}</span>
+            <span className="hidden size-8 items-center justify-center rounded-full bg-blue-100 font-semibold text-blue-800 sm:inline-flex" aria-hidden="true">{session?.user.display_name.slice(0, 1)}</span>
+            <button type="button" className="sw-nav px-2" aria-label="退出登录" title="退出登录" onClick={signOut} disabled={logout.pending}><LogOut aria-hidden="true" size={18} /></button>
+          </div>
+        </div>
+      </header>
+      <main id="main-content" tabIndex={-1} className="mx-auto max-w-288 space-y-5 px-3 py-4 sm:space-y-6 sm:px-4 sm:py-8">
+        <RequestError error={logout.error} />
+        {children}
+      </main>
+    </div>
+  )
+}

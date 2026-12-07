@@ -1,0 +1,41 @@
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { MemoryRouter } from 'react-router'
+import { afterEach, expect, test, vi } from 'vitest'
+import { apiGet, apiPost } from '../../api/client'
+import { clearSession, writeSession } from '../../auth/session'
+import PolicyPage from './PolicyPage'
+
+afterEach(() => { cleanup(); clearSession(); vi.unstubAllEnvs() })
+
+test('八项政策表单与五条动态规则，草稿不生效，显式激活和回滚', async () => {
+  vi.stubEnv('DEV', true)
+  vi.stubEnv('VITE_SEATWISE_MOCK', 'true')
+  const session = await apiPost('/auth/login', { username: 'admin', password: 'demo' }, {})
+  writeSession(session)
+  const opts = { token: session.access_token }
+  render(<MemoryRouter><PolicyPage /></MemoryRouter>)
+  const delta = await screen.findByRole('spinbutton', { name: /R_NO_SHOW/ })
+  for (const label of ['签到宽限期（分钟）', '单次时长上限（分钟）', '当日时长上限（分钟）', '信用阈值', '超额比例上限', '单时段候补容量', '候补确认时限（分钟）', '第 1 档最低分', '高峰轮换间隔（分钟）']) {
+    expect(screen.getByRole('spinbutton', { name: label })).toBeTruthy()
+  }
+  expect(screen.getAllByRole('spinbutton', { name: /分值/ })).toHaveLength(5)
+  fireEvent.change(delta, { target: { value: '-7' } })
+  fireEvent.change(screen.getByRole('textbox', { name: '草稿变更理由' }), { target: { value: '调整演示扣分' } })
+  fireEvent.click(screen.getByRole('button', { name: '保存为草稿' }))
+  await screen.findByText('版本 13 已保存为草稿，未生效。')
+  expect((await apiGet('/credit/rules', opts)).items[0].delta).toBe(-5)
+  expect((await apiGet('/policies/{version}', { ...opts, pathParams: { version: '13' } })).params.credit_rule_deltas?.R_NO_SHOW).toBe(-7)
+  await expect(apiPost('/policies', { params: { credit_rule_deltas: { UNKNOWN_RULE: -2 } }, reason: '拒绝未知代码' }, opts)).rejects.toMatchObject({ status: 400 })
+
+  async function activate(button: string, version: number) {
+    fireEvent.click(await screen.findByRole('button', { name: button }))
+    fireEvent.change(screen.getByRole('textbox', { name: '生效理由' }), { target: { value: '验证审批流程' } })
+    fireEvent.click(screen.getByRole('checkbox', { name: '确认切换生效版本' }))
+    fireEvent.click(screen.getByRole('button', { name: '确认生效' }))
+    await screen.findByText(`版本 ${version} 已生效。`)
+  }
+  await activate('激活版本 13', 13)
+  expect((await apiGet('/credit/rules', opts)).items[0].delta).toBe(-7)
+  await activate('回滚到版本 12', 12)
+  expect((await apiGet('/credit/rules', opts)).items[0].delta).toBe(-5)
+})

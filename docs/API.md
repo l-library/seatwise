@@ -341,6 +341,8 @@
 
 申诉只针对账本条目：`POST /appeals` 请求 `{"ledger_entry_id": "cle_5531", "reason_type": "SYSTEM_ERROR", "description": "..."}`，`reason_type` 取 `SYSTEM_ERROR`、`EXEMPTION`、`OTHER`。201 返回工单，同一账本条目已有未结申诉时返回 409 `APPEAL_ALREADY_OPEN`。
 
+只有本人或有权管理员读取 `GET /appeals/{appeal_id}` 时可获得可选 `evidence`（事件时间、理由码、实际记账值、政策版本、可选说明及历史 `rule_snapshot`）。旧工单缺少快照时明确显示缺失，不以当前规则替代。
+
 管理员裁决 `POST /admin/appeals/{appeal_id}/decision`，请求 `{"decision": "REVERSE", "reply": "...", "confirm": true}`。`REVERSE` 追加一条冲正账本条目，不修改原条目；`REJECT` 只关闭工单。两者都留操作者与时间。
 
 ### 3.6 政策
@@ -371,6 +373,8 @@
 
 `POST /policies` 建草稿版本，请求 `{"params": {...}, "reason": "..."}`，`params` 可以只带要改的键，其余继承当前生效版本，201 返回 `{"policy_version": 13, "status": "DRAFT"}`，此时不生效。
 
+草稿还可用 `params.credit_rule_deltas` 提交变化的规则 code 与整数分值。code 取自 `GET /credit/rules`；未提交的规则继承当前生效值。草稿不改变生效规则，激活或回滚才切换。
+
 `POST /policies/{version}/activate` 才是生效动作，请求 `{"reason": "...", "confirm": true}`。缺 `confirm` 返回 400 `CONFIRMATION_REQUIRED`（7.2.3），成功返回 `{"policy_version": 13, "status": "ACTIVE", "effective_at": "..."}`。回滚就是把旧版本再 activate 一次，生效指针移动，历史版本只读（ADR-5）。`GET /policies/{version}` 返回该版本的参数与元数据。
 
 ### 3.7 管理端
@@ -396,10 +400,11 @@
 
 - `POST /admin/zones`、`PATCH /admin/zones/{zone_id}`：名称、容量、开放时段、状态。
 - `POST /admin/zones/{zone_id}/seats/import`：`multipart/form-data` 上传 CSV，返回 `{"imported": 120, "skipped": 3, "errors": [{"line": 41, "message": "重复座位号"}]}`。
-- `PATCH /admin/seats/{seat_id}`：`{"status": "DISABLED", "reason": "..."}`。
+- `GET /admin/zones/{zone_id}/seats`：管理员读取 `{items:[{id,label,status}]}`，状态为 `ACTIVE` / `DISABLED`，不依赖时段且无预约明细。
+- `PATCH /admin/seats/{seat_id}`：新客户端发送 `{"status": "DISABLED", "reason": "..."}`（启用为 `ACTIVE`），不允许人工设置 `BOOKED`；停用不隐式释放已有预约，响应仍为 `Seat`。
 - `POST /admin/zones/{zone_id}/closures`：`{"from": "...", "to": "...", "reason": "..."}` 临时闭馆，闭馆期请求预约返回 409 `RULE_VIOLATION`，`SEAT_NOT_AVAILABLE`。
 
-所有管理端写操作要求 `reason`，写审计（7.5.5）。
+所有管理端写操作要求 `reason`，写审计（7.5.5）。第二周前端演示 mock 不代表上述接口已实现或已联调。
 
 ### 3.8 政策模拟
 
