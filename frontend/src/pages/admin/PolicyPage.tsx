@@ -1,6 +1,5 @@
 import { useCallback, useState, type FormEvent } from 'react'
 import { apiGet, apiPost } from '../../api/client'
-import { demoEnabled } from '../../api/demo'
 import type { components } from '../../api/schema'
 import { authOptions } from '../../auth/session'
 import Pagination from '../Pagination'
@@ -89,7 +88,6 @@ function PolicyForm({ policy, rules, saved }: { policy: Policy; rules: Rule[]; s
       </fieldset>
       <fieldset className="space-y-2 rounded-lg border border-line p-3">
         <legend>计分规则</legend>
-        {demoEnabled() && <p>除爽约规则示例外，其余规则仅为演示，不代表生产规则目录或默认分值。</p>}
         {!rules.length && <p>服务未返回可配置计分规则。</p>}
         {rules.map((rule, index) => <label className="sw-field" key={rule.code}>{rule.description}（{rule.code}）分值
           <input name={`rule-${index}`} type="number" step="1" required defaultValue={rule.delta} /></label>)}

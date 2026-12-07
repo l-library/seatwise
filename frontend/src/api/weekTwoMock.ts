@@ -202,7 +202,7 @@ function bookingWrite(owner: string, path: string, payload: Record<string, unkno
       const detail = timestamp < Date.parse(value.slot.start) ? '尚未到预约开始时间，请于开始后在宽限期内签到。' : '已超过该预约的签到宽限期，不能签到。请重新找座。'
       return problem(409, 'BOOKING_STATE_CONFLICT', detail, { current_state: value.state })
     }
-    if (payload.seat_code !== `demo-${value.seat.label}`) return problem(409, 'SEAT_CODE_INVALID', '请输入卡片标明的演示码；mock 不验证真实签名。')
+    if (payload.seat_code !== `demo-${value.seat.label}`) return problem(409, 'SEAT_CODE_INVALID', '座位码不正确，请核对后重试。')
     next = { ...value, state: 'IN_USE' }
   } else if (action === 'release' && value.actions.can_release) next = { ...value, state: 'COMPLETED', settle_reason: 'CHECK_OUT', credit_delta: ledgerBooking(value, owner) }
   else if (action === 'cancel' && value.actions.can_cancel) next = { ...value, state: 'CANCELLED', settle_reason: 'USER_CANCEL' }

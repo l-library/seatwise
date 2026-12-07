@@ -1,6 +1,5 @@
 import { useCallback, useState, type FormEvent } from 'react'
 import { apiGet, apiImportSeats, apiPatch, apiPost } from '../../api/client'
-import { demoEnabled, demoZoneStatus } from '../../api/demo'
 import type { components } from '../../api/schema'
 import { authOptions } from '../../auth/session'
 import RequestError from '../RequestError'
@@ -54,9 +53,7 @@ function ZoneForm({ zone, saved }: { zone?: Zone; saved: (name: string) => void 
       <label className="sw-field">开放终点<input name="to" type="time" defaultValue={zone?.open_to} required /></label>
       {zone && <div>
         <label className="sw-field">设置区域状态（可选）<input name="status" aria-describedby="zone-status-hint" /></label>
-        <p id="zone-status-hint">状态值按后端维护的编码填写；当前状态未返回，留空不变。
-          {import.meta.env.DEV && demoEnabled() && <> 演示专用：<code>{demoZoneStatus.open}</code>（开放）或 <code>{demoZoneStatus.closed}</code>（关闭）；真实编码待后端联调。</>}
-        </p>
+        <p id="zone-status-hint">状态值按后端维护的编码填写；当前状态未返回，留空不变。</p>
       </div>}
       <label className="sw-field">维护理由<input name="reason" required /></label>
       <button className="sw-primary w-fit self-end">{write.pending ? '保存中…' : '保存区域'}</button>
@@ -170,7 +167,6 @@ function SeatImport({ zone, imported }: { zone: Zone; imported: () => void }) {
   }
   return <form className="space-y-2 border-t border-line pt-3" onSubmit={submit} onChange={() => { write.edited(); setResult(undefined); setValidation('') }}>
     <h4 className="font-semibold text-heading">批量导入座位</h4>
-    {demoEnabled() && <p>演示 CSV：首行 <code>label</code>，之后每行一个座位号。真实导入格式由服务端决定。</p>}
     <fieldset className="space-y-2" disabled={write.pending}>
       <label className="sw-field">座位 CSV 文件<input name="file" type="file" accept=".csv,text/csv" required onChange={(event) => setFile(event.currentTarget.files?.[0])} /></label>
       <button className="sw-button">{write.pending ? '正在导入…' : '导入 CSV'}</button>

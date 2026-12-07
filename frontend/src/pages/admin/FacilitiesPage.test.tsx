@@ -8,6 +8,19 @@ import FacilitiesPage from './FacilitiesPage'
 
 afterEach(() => { cleanup(); clearSession(); vi.unstubAllEnvs() })
 
+test('mock 模式不在区域编辑和导入表单重复展示演示说明', async () => {
+  vi.stubEnv('DEV', true)
+  vi.stubEnv('VITE_SEATWISE_MOCK', 'true')
+  writeSession(await apiPost('/auth/login', { username: 'admin', password: 'demo' }, {}))
+  render(<MemoryRouter><FacilitiesPage /></MemoryRouter>)
+  fireEvent.click(await screen.findByRole('button', { name: '编辑 东区' }))
+  expect(screen.queryByText(/演示专用|DEMO_OPEN|DEMO_CLOSED/)).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: '关闭区域表单' }))
+  fireEvent.click(screen.getByRole('button', { name: '维护 东区 座位' }))
+  await screen.findByRole('heading', { name: '批量导入座位' })
+  expect(screen.queryByText(/演示 CSV/)).toBeNull()
+})
+
 test('区域编辑不回填未知容量和状态，留空只发送原有字段，仍能独立停启座位', async () => {
   vi.stubEnv('DEV', true)
   vi.stubEnv('VITE_SEATWISE_MOCK', 'false')

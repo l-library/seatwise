@@ -6,6 +6,34 @@ import LoginPage from './LoginPage'
 
 afterEach(() => { cleanup(); clearSession(); vi.unstubAllEnvs() })
 
+test('mock 提示与演示账号只在登录页同一处展示', () => {
+  vi.stubEnv('DEV', true)
+  vi.stubEnv('VITE_SEATWISE_MOCK', 'true')
+  render(<MemoryRouter><LoginPage /></MemoryRouter>)
+  expect(screen.getAllByRole('status')).toHaveLength(1)
+  const notice = within(screen.getByRole('status'))
+  expect(notice.getByText('演示/mock，未真实联调')).toBeTruthy()
+  expect(notice.getByText('student')).toBeTruthy()
+  expect(notice.getByText('admin')).toBeTruthy()
+})
+
+test('密码显示切换保留输入且不会提交表单', () => {
+  const fetcher = vi.fn()
+  vi.stubGlobal('fetch', fetcher)
+  render(<MemoryRouter><LoginPage /></MemoryRouter>)
+  const password = screen.getByLabelText<HTMLInputElement>('密码')
+  fireEvent.change(password, { target: { value: 'demo' } })
+  expect(password.type).toBe('password')
+  fireEvent.click(screen.getByRole('button', { name: '显示密码' }))
+  expect(password.type).toBe('text')
+  expect(password.value).toBe('demo')
+  expect(screen.getByRole('button', { name: '隐藏密码' }).getAttribute('aria-pressed')).toBe('true')
+  fireEvent.click(screen.getByRole('button', { name: '隐藏密码' }))
+  expect(password.type).toBe('password')
+  expect(password.value).toBe('demo')
+  expect(fetcher).not.toHaveBeenCalled()
+})
+
 test('即使生产配置了演示 flag，也不显示演示身份，真实登录 401 保留拒绝原因', async () => {
   vi.stubEnv('DEV', false)
   vi.stubEnv('VITE_SEATWISE_MOCK', 'true')

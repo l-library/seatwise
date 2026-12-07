@@ -1,9 +1,10 @@
+import { Armchair, Eye, EyeOff, FlaskConical, IdCard, LockKeyhole, LogIn } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
 import { useNavigate } from 'react-router'
 import { apiPost } from '../api/client'
 import { demoEnabled } from '../api/demo'
 import { writeSession } from '../auth/session'
-import DemoBanner from './DemoBanner'
+import Brand from './Brand'
 import RequestError from './RequestError'
 import { useWrite } from './requestState'
 
@@ -11,6 +12,7 @@ export default function LoginPage() {
   const navigate = useNavigate()
   const login = useWrite()
   const [validation, setValidation] = useState('')
+  const [showPassword, setShowPassword] = useState(false)
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -27,19 +29,49 @@ export default function LoginPage() {
   }
 
   return (
-    <main className="mx-auto max-w-md space-y-4 px-4 py-10">
-      <DemoBanner />
-      <h1 className="text-2xl font-semibold text-heading">登录 Seatwise</h1>
-      {demoEnabled() && <p>演示账号：<code>student</code>（学生）或 <code>admin</code>（管理员），密码均为 <code>demo</code>。请勿输入真实凭据。</p>}
-      <form className="sw-card" onSubmit={submit} onChange={() => { login.edited(); setValidation('') }}>
-        <fieldset className="space-y-3" disabled={login.pending}>
-          <label className="sw-field">账号<input name="username" autoComplete="username" required /></label>
-          <label className="sw-field">密码<input name="password" type="password" autoComplete="current-password" required /></label>
-          <button type="submit" className="sw-primary">{login.pending ? '登录中…' : '登录'}</button>
-        </fieldset>
-        {validation && <p className="sw-error" role="alert">{validation}</p>}
-        <RequestError error={login.error} />
-      </form>
+    <main className="sw-login">
+      <div className="sw-login-card">
+        <div className="sw-login-hero">
+          <Brand />
+          <div className="sw-hero-seats" aria-hidden="true">
+            {Array.from({ length: 25 }, (_, index) => <Armchair key={index} />)}
+          </div>
+          <p className="hidden font-mono text-xs tracking-widest text-white/80 lg:block">campus / seatwise</p>
+          <Armchair aria-hidden="true" className="size-6 text-white/70 lg:hidden" />
+        </div>
+        <div className="flex items-center justify-center px-6 py-14 sm:px-12 lg:py-16">
+          <div className="w-full max-w-100 space-y-6">
+            <h1 className="flex items-center gap-3 text-2xl font-bold text-heading"><LogIn aria-hidden="true" className="text-blue-400" />登录</h1>
+            {demoEnabled() && <div className="sw-demo items-start" role="status">
+              <FlaskConical aria-hidden="true" size={16} className="mt-0.5 shrink-0" />
+              <div className="space-y-1">
+                <p>演示/mock，未真实联调</p>
+                <p>演示账号：<code>student</code>（学生）或 <code>admin</code>（管理员），密码均为 <code>demo</code>。请勿输入真实凭据。</p>
+              </div>
+            </div>}
+            <form className="space-y-4" onSubmit={submit} onChange={() => { login.edited(); setValidation('') }}>
+              <fieldset className="space-y-5" disabled={login.pending}>
+                <label className="sw-field">账号<span className="sw-input-wrap">
+                  <IdCard aria-hidden="true" /><input name="username" placeholder="请输入账号" autoComplete="username" required />
+                </span></label>
+                <div className="sw-field">
+                  <label htmlFor="login-password">密码</label>
+                  <div className="sw-input-wrap">
+                    <LockKeyhole aria-hidden="true" />
+                    <input id="login-password" name="password" type={showPassword ? 'text' : 'password'} placeholder="请输入密码" autoComplete="current-password" required />
+                    <button type="button" className="absolute inset-y-0 right-0 flex w-11 items-center justify-center rounded-lg" aria-label={showPassword ? '隐藏密码' : '显示密码'} aria-pressed={showPassword} aria-controls="login-password" onClick={() => setShowPassword((value) => !value)}>
+                      {showPassword ? <EyeOff aria-hidden="true" size={18} /> : <Eye aria-hidden="true" size={18} />}
+                    </button>
+                  </div>
+                </div>
+                <button type="submit" className="sw-primary mt-1 min-h-12 w-full">{login.pending ? '登录中…' : '登录'}</button>
+              </fieldset>
+              {validation && <p className="sw-error" role="alert">{validation}</p>}
+              <RequestError error={login.error} />
+            </form>
+          </div>
+        </div>
+      </div>
     </main>
   )
 }
