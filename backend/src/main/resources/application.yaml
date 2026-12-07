@@ -1,12 +1,15 @@
 spring:
   application:
     name: seatwise-backend
+  # 本地开发自动读取仓库根的 .env（不存在则忽略）；显式设置的 SPRING_* 环境变量优先级更高。
+  config:
+    import: optional:file:../.env[.properties]
   datasource:
     url: ${SPRING_DATASOURCE_URL:jdbc:mysql://localhost:3306/seatwise}
     username: ${SPRING_DATASOURCE_USERNAME:seatwise_app}
-    password: ${SPRING_DATASOURCE_PASSWORD:}
+    password: ${SPRING_DATASOURCE_PASSWORD:${SEATWISE_WRITE_PASSWORD:}}
   flyway:
     locations: classpath:db/migration
     url: ${SPRING_FLYWAY_URL:${SPRING_DATASOURCE_URL:jdbc:mysql://localhost:3306/seatwise}}
     user: ${SPRING_FLYWAY_USER:seatwise_migrator}
-    password: ${SPRING_FLYWAY_PASSWORD:}
+    password: ${SPRING_FLYWAY_PASSWORD:${SEATWISE_MIGRATOR_PASSWORD:}}
