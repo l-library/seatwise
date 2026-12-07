@@ -1,0 +1,80 @@
+package com.seatwise.common;
+
+import java.net.URI;
+import java.security.SecureRandom;
+import java.util.HexFormat;
+import java.util.Locale;
+import java.util.Map;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.http.ProblemDetail;
+import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.RestControllerAdvice;
+
+/** 统一错误体：RFC 9457 problem+json，附加 code 与 trace_id（docs/API.md 1.5）。 */
+@RestControllerAdvice
+public class ApiExceptionHandler {
+
+    private static final Logger log = LoggerFactory.getLogger(ApiExceptionHandler.class);
+    private static final SecureRandom RANDOM = new SecureRandom();
+
+    private static final Map<String, String> TITLES = Map.of(
+            "UNAUTHENTICATED", "未认证",
+            "FORBIDDEN", "无权访问",
+            "NOT_FOUND", "资源不存在",
+            "VALIDATION_FAILED", "参数校验失败",
+            "POLICY_PARAM_OUT_OF_RANGE", "政策参数越界",
+            "CONFIRMATION_REQUIRED", "缺少二次确认",
+            "APPEAL_ALREADY_OPEN", "已有未结申诉",
+            "BOOKING_STATE_CONFLICT", "当前状态不允许该操作",
+            "RULE_VIOLATION", "业务规则不满足",
+            "SERVICE_UNAVAILABLE", "服务暂不可用");
+
+    @ExceptionHandler(ProblemException.class)
+    public ResponseEntity<ProblemDetail> problem(ProblemException ex) {
+        ProblemDetail detail = ProblemDetail.forStatusAndDetail(ex.status(), ex.getMessage());
+        detail.setTitle(TITLES.getOrDefault(ex.code(), "请求失败"));
+        detail.setType(URI.create("https://seatwise.local/problems/" + slug(ex.code())));
+        detail.setProperty("code", ex.code());
+        detail.setProperty("trace_id", traceId());
+        ex.extras().forEach(detail::setProperty);
+        return ResponseEntity.status(ex.status())
+                .contentType(MediaType.APPLICATION_PROBLEM_JSON)
+                .body(detail);
+    }
+
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    public ResponseEntity<ProblemDetail> unreadable(HttpMessageNotReadableException ex) {
+        return problem(new ProblemException(HttpStatus.BAD_REQUEST, "VALIDATION_FAILED",
+                "请求体不是合法 JSON"));
+    }
+
+    @ExceptionHandler(Exception.class)
+    public ResponseEntity<ProblemDetail> unexpected(Exception ex) {
+        String traceId = traceId();
+        log.error("unexpected error, trace_id={}", traceId, ex);
+        ProblemDetail detail = ProblemDetail.forStatusAndDetail(
+                HttpStatus.INTERNAL_SERVER_ERROR, "服务器内部错误");
+        detail.setTitle("服务器内部错误");
+        detail.setType(URI.create("https://seatwise.local/problems/internal"));
+        detail.setProperty("code", "INTERNAL");
+        detail.setProperty("trace_id", traceId);
+        return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
+                .contentType(MediaType.APPLICATION_PROBLEM_JSON)
+                .body(detail);
+    }
+
+    private static String slug(String code) {
+        return code.toLowerCase(Locale.ROOT).replace('_', '-');
+    }
+
+    private static String traceId() {
+        byte[] bytes = new byte[6];
+        RANDOM.nextBytes(bytes);
+        return HexFormat.of().formatHex(bytes);
+    }
+}
