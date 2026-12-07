@@ -482,7 +482,7 @@ export interface paths {
         };
         /**
          * 申诉详情（未验证）
-         * @description 状态：未验证（契约未与实现联调）。本人或管理员可读。
+         * @description 状态：未验证（契约未与实现联调）。仅本人或有权管理员可读；详情可返回事件发生时的 evidence。
          */
         get: operations["getAppeal"];
         put?: never;
@@ -744,6 +744,26 @@ export interface paths {
         patch: operations["updateZone"];
         trace?: never;
     };
+    "/admin/zones/{zone_id}/seats": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 列出区域维护座位（未验证）
+         * @description 状态：未验证（契约未与实现联调）。仅管理员可读；不依赖时段，不含预约明细。
+         */
+        get: operations["listManagedSeats"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/zones/{zone_id}/seats/import": {
         parameters: {
             query?: never;
@@ -779,7 +799,7 @@ export interface paths {
         head?: never;
         /**
          * 停用或启用座位（未验证）
-         * @description 状态：未验证（契约未与实现联调）。
+         * @description 状态：未验证（契约未与实现联调）。新客户端使用 ACTIVE / DISABLED；不可人工写 BOOKED，停用不隐式释放预约。
          */
         patch: operations["updateSeat"];
         trace?: never;
@@ -1393,6 +1413,18 @@ export interface components {
             decided_by?: string | null;
             /** Format: date-time */
             decided_at?: string | null;
+            evidence?: components["schemas"]["AppealEvidence"];
+        };
+        /** @description 仅详情返回；事件发生时的事实和规则快照，不以当前规则回填历史缺失项。 */
+        AppealEvidence: {
+            /** Format: date-time */
+            occurred_at: string;
+            reason_code: string;
+            /** @description 实际记账值。 */
+            delta: number;
+            policy_version: number;
+            description?: string;
+            rule_snapshot: components["schemas"]["CreditRule"];
         };
         AppealCreate: {
             /** @example cle_5531 */
@@ -1468,6 +1500,10 @@ export interface components {
             credit_priority_tiers?: components["schemas"]["CreditPriorityTier"][];
             /** @example 120 */
             peak_rotation_interval_minutes?: number;
+            /** @description 计分规则整数分值，以 GET /credit/rules 的 code 为白名单；未提交的规则值继承当前生效版本。草稿不改变生效规则。 */
+            credit_rule_deltas?: {
+                [key: string]: number;
+            };
         };
         Policy: {
             /** @example 12 */
@@ -1579,8 +1615,16 @@ export interface components {
             status?: string;
             reason: string;
         };
+        /** @enum {string} */
+        SeatMaintenanceStatus: "ACTIVE" | "DISABLED";
+        ManagedSeat: {
+            id: string;
+            label: string;
+            status: components["schemas"]["SeatMaintenanceStatus"];
+        };
         SeatPatchRequest: {
-            status: components["schemas"]["SeatStatus"];
+            /** @description 保留原 SeatStatus 契约兼容；新客户端仅发送维护状态，BOOKED 不是人工写入动作。 */
+            status: components["schemas"]["SeatStatus"] | components["schemas"]["SeatMaintenanceStatus"];
             reason: string;
         };
         SeatImportResult: {
@@ -3235,6 +3279,33 @@ export interface operations {
             /** @description 角色不够或访问他人资源（FORBIDDEN），并写审计 */
             403: components["responses"]["Forbidden"];
             /** @description 资源不存在（NOT_FOUND） */
+            404: components["responses"]["NotFound"];
+        };
+    };
+    listManagedSeats: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                zone_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 维护座位列表 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["ManagedSeat"][];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
         };
     };

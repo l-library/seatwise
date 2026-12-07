@@ -1,20 +1,15 @@
-import { Link, Outlet } from 'react-router'
+import { Outlet } from 'react-router'
 import { readSession } from '../auth/session'
 import ForbiddenPage from './ForbiddenPage'
+import PageFrame from './PageFrame'
 
-/** 角色壳骨架：dev 会话不匹配时显示 403，匹配时留出 <Outlet/> 给子路由。 */
+const links = [
+  { to: '/student', label: '找座预约' },
+  { to: '/student/bookings', label: '我的预约' },
+  { to: '/student/credit', label: '信用与申诉' },
+]
+
 export default function StudentShell() {
-  if (readSession() !== 'STUDENT') return <ForbiddenPage />
-  return (
-    <main className="min-h-svh bg-surface px-4 py-8 font-sans text-content">
-      <h1 className="text-2xl font-medium text-heading">学生端</h1>
-      <p className="mt-2 max-w-96">骨架页：找座、预约、候补等业务页面在后续 PR 落地。</p>
-      <nav className="mt-6 flex gap-4">
-        <Link className="text-brand underline" to="/login">
-          切换角色（回登录页）
-        </Link>
-      </nav>
-      <Outlet />
-    </main>
-  )
+  if (readSession()?.role !== 'STUDENT') return <ForbiddenPage />
+  return <PageFrame title="学生端" links={links}><Outlet /></PageFrame>
 }

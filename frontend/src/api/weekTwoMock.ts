@@ -1,0 +1,546 @@
+import { demoZoneStatus } from './demo'
+import type { components } from './schema'
+
+type Schema = components['schemas']
+type Booking = Schema['Booking']
+type Session = Schema['AuthSession']
+type Params = Schema['PolicyParams']
+type Rule = Schema['CreditRule']
+type Entry = Schema['CreditLedgerEntry']
+type Evidence = Schema['AppealEvidence']
+type ReportKey = Schema['ReportResponse']['report_key']
+type Zone = Schema['Zone']
+type ManagedSeat = Schema['ManagedSeat']
+type Slot = Schema['Slot']
+type DemoZoneStatus = (typeof demoZoneStatus)[keyof typeof demoZoneStatus]
+type Facility = { zone: Zone; capacity: number; status: DemoZoneStatus; seats: ManagedSeat[]; closures?: Schema['Closure'][] }
+
+const now = () => new Date().toISOString()
+const day = (offset = 0) => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai', dateStyle: 'short' })
+  .format(new Date(Date.now() + offset * 86_400_000))
+const id = (prefix: string) => `${prefix}_${crypto.randomUUID()}`
+const base = '/api/v1'
+const accounts = new Map<string, { role: Schema['Role']; name: string }>([
+  ['student', { role: 'STUDENT', name: '演示学生' }],
+  ['student2', { role: 'STUDENT', name: '演示学生二' }],
+  ['admin', { role: 'ADMIN', name: '演示管理员' }],
+])
+const sessions = new Map<string, Session>()
+const replay = new Map<string, { fingerprint: string; response: Response }>()
+const zones = new Map<string, Facility>([
+  ['zn_east', { zone: { id: 'zn_east', name: '东区', open_from: '08:00', open_to: '22:00', seat_total: 3, seat_available: 2 }, capacity: 12, status: demoZoneStatus.open, seats: [
+    { id: 'seat_e1', label: 'E-01', status: 'ACTIVE' }, { id: 'seat_e2', label: 'E-02', status: 'ACTIVE' }, { id: 'seat_e3', label: 'E-03', status: 'DISABLED' },
+  ] }],
+  ['zn_north', { zone: { id: 'zn_north', name: '北区', open_from: '09:00', open_to: '20:00', seat_total: 1, seat_available: 1 }, capacity: 8, status: demoZoneStatus.open, seats: [
+    { id: 'seat_n1', label: 'N-01', status: 'ACTIVE' },
+  ] }],
+])
+const rules: Rule[] = [
+  { code: 'R_NO_SHOW', description: '超过宽限期未签到', delta: -5, window_days: 180, appealable: true },
+  { code: 'DEMO_CHECK_OUT', description: '主动离座（演示）', delta: 1 },
+  { code: 'DEMO_AWAY_TIMEOUT', description: '暂离超时（演示）', delta: -2 },
+  { code: 'DEMO_SESSION_END', description: '时段结束（演示）', delta: 0 },
+  { code: 'DEMO_CANCEL', description: '取消预约（演示）', delta: 0 },
+]
+const policies = new Map<number, { summary: Schema['PolicySummary']; params: Params }>([[12, {
+  summary: { policy_version: 12, status: 'ACTIVE', effective_at: now(), effective_by: 'admin', reason: '演示初始版本' },
+  params: {
+    grace_period_minutes: 15, max_booking_minutes: { single: 240, daily: 480 }, credit_threshold: 60,
+    oversell_ratio_max: 0.05, waitlist_capacity_per_slot: 20, waitlist_confirm_timeout_minutes: 10,
+    credit_priority_tiers: [{ min_score: 95, advance_booking_hours: 72 }, { min_score: 85, advance_booking_hours: 48 }],
+    peak_rotation_interval_minutes: 120, credit_rule_deltas: Object.fromEntries(rules.map((rule) => [rule.code, rule.delta])),
+  },
+}]])
+let activeVersion = 12
+const activePolicy = () => policies.get(activeVersion)!
+const activeRules = () => rules.map((rule) => ({ ...rule, delta: activePolicy().params.credit_rule_deltas?.[rule.code] ?? rule.delta }))
+const bookings = new Map<string, { owner: string; value: Booking }>()
+const appeals = new Map<string, { owner: string; value: Schema['Appeal']; evidence?: Evidence }>()
+const ledger = new Map<string, { owner: string; value: Entry; rule: Rule }>()
+const initialEvent = `${day(-1)}T10:16:00+08:00`
+const initialEntry: Entry = { id: 'cle_demo_no_show', occurred_at: initialEvent, rule_code: 'R_NO_SHOW', reason_code: 'NO_SHOW',
+  delta: -5, score_after: 95, booking_id: 'bkg_demo_no_show', policy_version: 12, description: '超过当时 15 分钟宽限期，未完成签到（演示）', appealable: true }
+ledger.set(initialEntry.id, { owner: 'student', value: initialEntry, rule: { ...rules[0] } })
+
+function actions(state: Booking['state']): Booking['actions'] {
+  return { can_check_in: state === 'PENDING_CHECKIN', can_away: state === 'IN_USE',
+    can_release: state === 'IN_USE' || state === 'AWAY', can_cancel: state === 'PENDING_CHECKIN' }
+}
+bookings.set('bkg_demo_no_show', { owner: 'student', value: {
+  id: 'bkg_demo_no_show', zone: { id: 'zn_east', name: '东区' }, seat: { id: 'seat_e1', label: 'E-01' },
+  slot: { start: `${day(-1)}T10:00:00+08:00`, end: `${day(-1)}T11:00:00+08:00` }, state: 'NO_SHOW',
+  settle_reason: 'NO_SHOW', policy_version: 12, credit_delta: -5, created_at: `${day(-1)}T09:00:00+08:00`, actions: actions('NO_SHOW'),
+} })
+
+function json<T>(data: T, status = 200) {
+  return Response.json(data, { status })
+}
+function problem(status: number, code: Schema['ErrorCode'], detail: string, extras: Partial<Schema['Problem']> = {}) {
+  const title: Partial<Record<Schema['ErrorCode'], string>> = {
+    UNAUTHENTICATED: '身份验证失败', FORBIDDEN: '无权操作', NOT_FOUND: '未找到资源', SEAT_TAKEN: '座位已被占用',
+    RULE_VIOLATION: '未通过预约规则', SEAT_CODE_INVALID: '座位码无效', BOOKING_STATE_CONFLICT: '预约状态已变化',
+    APPEAL_ALREADY_OPEN: '已有未处理申诉', CONFIRMATION_REQUIRED: '需要二次确认',
+  }
+  const value: Schema['Problem'] = { type: `https://seatwise.local/problems/${code.toLowerCase().replaceAll('_', '-')}`,
+    title: title[code] ?? '请求未通过校验', status, code, detail, trace_id: id('demo'), ...extras }
+  return Response.json(value, { status, headers: { 'Content-Type': 'application/problem+json' } })
+}
+const invalid = (detail: string) => problem(400, 'VALIDATION_FAILED', detail)
+const missing = () => problem(404, 'NOT_FOUND', '未找到该演示资源。')
+const forbidden = () => problem(403, 'FORBIDDEN', '该演示账号无权访问此资源。')
+const score = (owner: string) => 100 + [...ledger.values()].reduce((sum, item) => sum + (item.owner === owner ? item.value.delta : 0), 0)
+const canAppeal = (entry: Entry) => entry.appealable && ![...ledger.values()].some(({ value }) => value.reversal_of === entry.id)
+function listPage<T>(items: T[], search: URLSearchParams) {
+  const page = Number(search.get('page') ?? 0)
+  const size = Number(search.get('size') ?? 20)
+  if (!Number.isSafeInteger(page) || page < 0 || !Number.isSafeInteger(size) || size < 1 || size > 100) return invalid('分页参数无效。')
+  return json({ items: items.slice(page * size, (page + 1) * size), page, size, total: items.length })
+}
+function record(value: unknown): value is Record<string, unknown> {
+  return value != null && typeof value === 'object' && !Array.isArray(value)
+}
+function text(value: unknown): value is string { return typeof value === 'string' && value.trim().length > 0 }
+function int(value: unknown): value is number { return typeof value === 'number' && Number.isSafeInteger(value) }
+const validClock = (value: unknown): value is string => typeof value === 'string' && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value)
+const uuid7 = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+
+const shanghaiIso = (epoch: number) => new Date(epoch + 8 * 3_600_000).toISOString().replace('Z', '+08:00')
+function dateTime(value: unknown): value is string {
+  return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(value) &&
+    calendarDate(value.slice(0, 10)) && Number.isFinite(Date.parse(value))
+}
+function slotFrom(start: unknown, minutes: unknown): Slot | undefined {
+  if (!dateTime(start) || !int(minutes) || minutes < 30 || minutes % 30) return
+  const epoch = Date.parse(start)
+  const end = epoch + minutes * 60_000
+  if (epoch % 1_800_000 || !Number.isFinite(new Date(end + 8 * 3_600_000).valueOf()) || !/^00(?:\.0+)?$/.test(start.slice(17).split(/[Z+-]/)[0])) return
+  return { start: shanghaiIso(epoch), end: shanghaiIso(end) }
+}
+const overlaps = (first: Slot, second: Slot) => Date.parse(first.start) < Date.parse(second.end) && Date.parse(second.start) < Date.parse(first.end)
+function venueOpen({ zone, status, closures }: Facility, slot: Slot) {
+  if (status === demoZoneStatus.closed) return false
+  const start = shanghaiIso(Date.parse(slot.start))
+  const end = shanghaiIso(Date.parse(slot.end))
+  return start.slice(0, 10) === end.slice(0, 10) && start.slice(11, 16) >= zone.open_from && end.slice(11, 16) <= zone.open_to &&
+    !closures?.some(({ from, to }) => overlaps(slot, { start: from, end: to }))
+}
+function alternatives(facility: Facility, slot: Slot): Schema['Alternative'][] {
+  const start = Date.parse(slot.start)
+  const end = Date.parse(slot.end)
+  const nearbyId = facility.zone.id === 'zn_east' ? 'zn_north' : facility.zone.id === 'zn_north' ? 'zn_east' : undefined
+  const nearby = nearbyId && zones.get(nearbyId)
+  // Only the two seeded demo areas have a configured walking distance between them.
+  const options = nearby ? [{ venue: facility, walk: 0 }, { venue: nearby, walk: 3 }] : [{ venue: facility, walk: 0 }]
+  return [0, 30, 60].flatMap((minutes) => {
+    const shift = minutes * 60_000
+    const candidate = { start: shanghaiIso(start + shift), end: shanghaiIso(end + shift) }
+    if (start + shift < Date.now() || candidate.start.slice(0, 10) !== slot.start.slice(0, 10)) return []
+    return options.flatMap(({ venue, walk }): Schema['Alternative'][] => {
+      if (!venueOpen(venue, candidate) || !venue.seats.some((seat) => seat.status === 'ACTIVE' && !occupied(seat.id, candidate))) return []
+      return [{ zone: { id: venue.zone.id, name: venue.zone.name }, slot: candidate,
+        feature_as_of: now(), model_version: 'none', band: 'LOW', coverage: 0, available: false, probability: null,
+        proxy_metric: false, insufficient_reason: 'PREDICTION_DISABLED', walking_minutes: walk,
+        reason: '该区域在此时段还有可预约座位（按当前座位状态检查，非预测）。' }]
+    })
+  }).slice(0, 3)
+}
+function occupied(seatId: string, slot: Schema['Slot']) {
+  return [...bookings.values()].some(({ value }) => value.seat.id === seatId &&
+    (value.state === 'PENDING_CHECKIN' || value.state === 'IN_USE' || value.state === 'AWAY') &&
+    Date.parse(value.slot.start) < Date.parse(slot.end) && Date.parse(slot.start) < Date.parse(value.slot.end))
+}
+function seatView(seat: ManagedSeat, open: boolean, slot?: Schema['Slot']): Schema['Seat'] {
+  return { id: seat.id, label: seat.label,
+    status: !open || seat.status === 'DISABLED' ? 'CLOSED' : slot && occupied(seat.id, slot) ? 'BOOKED' : 'AVAILABLE' }
+}
+function ledgerBooking(booking: Booking, owner: string) {
+  const rule = { ...rules[1], delta: policies.get(booking.policy_version)?.params.credit_rule_deltas?.[rules[1].code] ?? rules[1].delta }
+  const value: Entry = { id: id('cle'), occurred_at: now(), rule_code: rule.code, reason_code: 'CHECK_OUT', delta: rule.delta,
+    score_after: score(owner) + rule.delta, booking_id: booking.id, policy_version: booking.policy_version, description: rule.description, appealable: false }
+  ledger.set(value.id, { owner, value, rule })
+  return value.delta
+}
+function bookingWrite(owner: string, path: string, payload: Record<string, unknown>) {
+  if (path === '/bookings') {
+    const slot = slotFrom(payload.slot_start, payload.duration_minutes)
+    const facility = [...zones.values()].find((item) => item.seats.some((seat) => seat.id === payload.seat_id))
+    const seat = facility?.seats.find((item) => item.id === payload.seat_id)
+    if (!slot || !facility || !seat) return invalid('座位或半小时时段无效。请选择北京时间的整点或半点。')
+    if (Date.parse(slot.start) < Date.now()) return invalid('预约开始时间已过，请选择之后的时段。')
+    const policy = activePolicy().params
+    const duration = Number(payload.duration_minutes)
+    const start = new Date(Date.parse(slot.start) + 8 * 3_600_000).toISOString().slice(0, 10)
+    const bookedMinutes = [...bookings.values()].filter((item) => item.owner === owner && item.value.state !== 'CANCELLED' &&
+      new Date(Date.parse(item.value.slot.start) + 8 * 3_600_000).toISOString().slice(0, 10) === start)
+      .reduce((minutes, { value }) => minutes + (Date.parse(value.slot.end) - Date.parse(value.slot.start)) / 60_000, 0)
+    const violation: [Schema['Violation']['code'], string] | undefined = seat.status !== 'ACTIVE' || !venueOpen(facility, slot) ? ['SEAT_NOT_AVAILABLE', '该座位已停用，或所选时段不开放（含临时闭馆）。请选择其他座位或时段。']
+      : duration > (policy.max_booking_minutes?.single ?? Infinity) ? ['DURATION_EXCEEDED', '超出单次预约时长上限。']
+      : duration + bookedMinutes > (policy.max_booking_minutes?.daily ?? Infinity) ? ['DAILY_LIMIT_EXCEEDED', '超出当日预约时长上限。']
+      : score(owner) < (policy.credit_threshold ?? 0) ? ['CREDIT_TOO_LOW', '本人信用分未达到当前政策阈值。'] : undefined
+    if (violation) return problem(409, 'RULE_VIOLATION', violation[1], { violations: [{ code: violation[0], message: violation[1] }] })
+    if (occupied(seat.id, slot)) {
+      const options = alternatives(facility, slot)
+      return problem(409, 'SEAT_TAKEN', options.length ? '该座位已被占用。请选择可用备选或重新查看座位。' :
+        '该座位已被占用，附近时段暂无可用备选。请更换区域或时段。', { alternatives: options })
+    }
+    const grace = policy.grace_period_minutes ?? 15
+    const value: Booking = { id: id('bkg'), zone: { id: facility.zone.id, name: facility.zone.name }, seat: { id: seat.id, label: seat.label },
+      slot, state: 'PENDING_CHECKIN', policy_version: activeVersion, created_at: now(), grace_period_minutes: grace,
+      check_in_deadline: new Date(Date.parse(slot.start) + grace * 60_000).toISOString(), actions: actions('PENDING_CHECKIN') }
+    bookings.set(value.id, { owner, value })
+    return json(value, 201)
+  }
+  const [, , bookingId, action] = path.split('/')
+  const booking = bookings.get(bookingId)
+  if (!booking) return missing()
+  if (booking.owner !== owner) return forbidden()
+  const value = booking.value
+  let next: Booking | undefined
+  if (action === 'check-in' && value.actions.can_check_in) {
+    const timestamp = Date.now()
+    if (timestamp < Date.parse(value.slot.start) || timestamp >= Math.min(Date.parse(value.slot.end), Date.parse(value.check_in_deadline!))) {
+      const detail = timestamp < Date.parse(value.slot.start) ? '尚未到预约开始时间，请于开始后在宽限期内签到。' : '已超过该预约的签到宽限期，不能签到。请重新找座。'
+      return problem(409, 'BOOKING_STATE_CONFLICT', detail, { current_state: value.state })
+    }
+    if (payload.seat_code !== `demo-${value.seat.label}`) return problem(409, 'SEAT_CODE_INVALID', '请输入卡片标明的演示码；mock 不验证真实签名。')
+    next = { ...value, state: 'IN_USE' }
+  } else if (action === 'release' && value.actions.can_release) next = { ...value, state: 'COMPLETED', settle_reason: 'CHECK_OUT', credit_delta: ledgerBooking(value, owner) }
+  else if (action === 'cancel' && value.actions.can_cancel) next = { ...value, state: 'CANCELLED', settle_reason: 'USER_CANCEL' }
+  else if (action === 'away' && value.actions.can_away) next = { ...value, state: 'AWAY' }
+  else if (action === 'return' && value.state === 'AWAY') next = { ...value, state: 'IN_USE' }
+  if (!next) return problem(409, 'BOOKING_STATE_CONFLICT', '该操作不适用于当前预约状态。', { current_state: value.state })
+  next.actions = actions(next.state)
+  booking.value = next
+  return json(next)
+}
+
+function appealWrite(owner: string, path: string, payload: Record<string, unknown>) {
+  if (path === '/appeals') {
+    const { ledger_entry_id, reason_type, description } = payload
+    if (!text(ledger_entry_id) || (reason_type !== 'SYSTEM_ERROR' && reason_type !== 'EXEMPTION' && reason_type !== 'OTHER') || !text(description)) return invalid('申诉字段不完整。')
+    const item = ledger.get(ledger_entry_id)
+    if (!item) return missing()
+    if (item.owner !== owner || !canAppeal(item.value)) return forbidden()
+    const previous = [...appeals.values()].find(({ value }) => value.ledger_entry_id === ledger_entry_id && value.status === 'OPEN')
+    if (previous) return problem(409, 'APPEAL_ALREADY_OPEN', '此记录已有未结申诉。', { appeal_id: previous.value.id })
+    const value: Schema['Appeal'] = { id: id('ap'), ledger_entry_id, reason_type, description, status: 'OPEN', created_at: now() }
+    const entry = item.value
+    const evidence: Evidence | undefined = entry.policy_version === undefined ? undefined : {
+      occurred_at: entry.occurred_at, reason_code: entry.reason_code, delta: entry.delta, policy_version: entry.policy_version,
+      description: entry.description, rule_snapshot: { ...item.rule },
+    }
+    appeals.set(value.id, { owner, value, evidence })
+    return json(value, 201)
+  }
+  const item = appeals.get(path.split('/')[3])
+  if (!item) return missing()
+  const { decision, reply, confirm } = payload
+  if ((decision !== 'REVERSE' && decision !== 'REJECT') || !text(reply)) return invalid('请填写裁决与回复。')
+  if (confirm !== true) return problem(400, 'CONFIRMATION_REQUIRED', '裁决前需要明确确认。')
+  if (item.value.status !== 'OPEN') return problem(409, 'BOOKING_STATE_CONFLICT', '工单已结案，不能重复裁决。')
+  if (decision === 'REVERSE') {
+    const original = ledger.get(item.value.ledger_entry_id)!
+    const record: Entry = { ...original.value, id: id('cle'), occurred_at: now(), delta: -original.value.delta,
+      score_after: score(item.owner) - original.value.delta, description: `申诉冲正：${reply}`,
+      reversal_of: original.value.id, appealable: false }
+    ledger.set(record.id, { owner: item.owner, value: record, rule: original.rule })
+  }
+  item.value = { ...item.value, status: decision === 'REVERSE' ? 'REVERSED' : 'REJECTED', decision, reply, decided_by: owner, decided_at: now() }
+  return json(item.value)
+}
+
+function facilityWrite(path: string, payload: Record<string, unknown>) {
+  if (!text(payload.reason)) return invalid('维护理由必填。')
+  if (path.startsWith('/admin/seats/')) {
+    const seat = [...zones.values()].flatMap((item) => item.seats).find((item) => item.id === path.split('/')[3])
+    if (!seat) return missing()
+    if (payload.status === 'ACTIVE' || payload.status === 'AVAILABLE') seat.status = 'ACTIVE'
+    else if (payload.status === 'DISABLED' || payload.status === 'CLOSED') seat.status = 'DISABLED'
+    else return invalid('只能启用或停用座位，不能人工设置占用。')
+    return json(seatView(seat, true))
+  }
+  const current = zones.get(path.split('/')[3])
+  if (path !== '/admin/zones' && !current) return missing()
+  if (current && path.endsWith('/closures')) {
+    const { from, to } = payload
+    if (!dateTime(from) || !dateTime(to) || Date.parse(from) >= Date.parse(to)) return invalid('请填写有效的闭馆起止时间，且结束晚于开始。')
+    const closure: Schema['Closure'] = { id: id('closure'), from, to, reason: payload.reason.trim() }
+    const closures = current.closures ??= []
+    closures.push(closure)
+    return json(closure, 201)
+  }
+  const name = payload.name ?? current?.zone.name
+  const openFrom = payload.open_from ?? current?.zone.open_from
+  const openTo = payload.open_to ?? current?.zone.open_to
+  const capacity = payload.capacity === undefined ? current?.capacity : payload.capacity
+  const status = current && payload.status !== undefined ? payload.status : current?.status ?? demoZoneStatus.open
+  if (!text(name) || !validClock(openFrom) || !validClock(openTo) || openFrom >= openTo || !int(capacity) || capacity < 1) return invalid('区域名称、容量或开放时段无效。')
+  if (status !== demoZoneStatus.open && status !== demoZoneStatus.closed) return invalid(`演示区域状态仅接受 ${demoZoneStatus.open} 或 ${demoZoneStatus.closed}。`)
+  const seats = current?.seats ?? []
+  const zone: Zone = { id: current?.zone.id ?? id('zn'), name: name.trim(), open_from: openFrom, open_to: openTo,
+    seat_total: seats.length, seat_available: status === demoZoneStatus.closed ? 0 : seats.filter((seat) => seat.status === 'ACTIVE').length }
+  zones.set(zone.id, { ...current, zone, seats, capacity, status })
+  return json(zone, current ? 200 : 201)
+}
+
+function readCsv(file: File): Promise<string> {
+  return new Promise((resolve) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '')
+    reader.onerror = () => resolve('')
+    reader.readAsText(file)
+  })
+}
+
+function importSeats(zoneId: string, csv: string) {
+  const facility = zones.get(zoneId)
+  if (!facility) return missing()
+  const [header, ...rows] = csv.replace(/^\uFEFF/, '').split(/\r\n|\n|\r/)
+  if (!/^\s*(?:label|"label")\s*$/.test(header)) return invalid('演示 CSV 第一行必须是 label，之后每行填写一个座位号。')
+  if (!rows.some((row) => row.trim())) return invalid('CSV 没有座位数据。')
+  const result: Schema['SeatImportResult'] = { imported: 0, skipped: 0, errors: [] }
+  const labels = new Set(facility.seats.map(({ label }) => label))
+  rows.forEach((row, index) => {
+    const cell = row.trim()
+    if (!cell) return
+    const label = (/^"(?:[^"]|"")*"$/.test(cell) ? cell.slice(1, -1).replaceAll('""', '"') : /^[^",]+$/.test(cell) ? cell : '').trim()
+    const message = !label ? '该行需要一个非空座位号。' : labels.has(label) ? '重复座位号。' :
+      facility.seats.length >= facility.capacity ? '已达到区域容量。' : undefined
+    if (message) {
+      result.skipped++
+      result.errors.push({ line: index + 2, message })
+    } else {
+      facility.seats.push({ id: id('seat'), label, status: 'ACTIVE' })
+      labels.add(label)
+      result.imported++
+    }
+  })
+  facility.zone.seat_total = facility.seats.length
+  return json(result)
+}
+
+function policyWrite(owner: string, path: string, payload: Record<string, unknown>) {
+  if (!text(payload.reason)) return invalid('政策变更理由必填。')
+  if (path === '/policies') {
+    const changes = payload.params
+    if (!record(changes)) return invalid('草稿参数必填。')
+    const reason = payload.reason
+    const previous = activePolicy().params
+    if (Object.keys(changes).some((key) => !Object.hasOwn(previous, key))) return invalid('存在未声明的政策参数。')
+    const deltas: [string, number][] = []
+    if (changes.credit_rule_deltas !== undefined) {
+      if (!record(changes.credit_rule_deltas)) return invalid('计分规则必须为代码到整数分值的映射。')
+      for (const [code, delta] of Object.entries(changes.credit_rule_deltas)) {
+        if (!rules.some((rule) => rule.code === code) || !int(delta)) return invalid('计分规则必须来自规则目录且分值必须为整数。')
+        deltas.push([code, delta])
+      }
+    }
+    const grace = changes.grace_period_minutes ?? previous.grace_period_minutes
+    if (!int(grace) || grace < 5 || grace > 30) return problem(400, 'POLICY_PARAM_OUT_OF_RANGE', '宽限期须为 5–30 分钟。', {
+      errors: [{ field: 'grace_period_minutes', message: '宽限期须为 5–30 分钟。' }],
+    })
+    const { max_booking_minutes: limits, credit_threshold: threshold, oversell_ratio_max: ratio,
+      waitlist_capacity_per_slot: capacity, waitlist_confirm_timeout_minutes: timeout,
+      credit_priority_tiers: tiers, peak_rotation_interval_minutes: rotation } = changes
+    if ((limits !== undefined && (!record(limits) || !int(limits.single) || !int(limits.daily) ||
+      limits.single < 30 || limits.daily < limits.single || limits.single % 30 !== 0 || limits.daily % 30 !== 0)) ||
+      (threshold !== undefined && !int(threshold)) ||
+      (ratio !== undefined && (typeof ratio !== 'number' || !Number.isFinite(ratio) || ratio < 0 || ratio > 1)) ||
+      (capacity !== undefined && (!int(capacity) || capacity < 0)) ||
+      (timeout !== undefined && (!int(timeout) || timeout < 1)) ||
+      (rotation !== undefined && (!int(rotation) || rotation < 1)) ||
+      (tiers !== undefined && (!Array.isArray(tiers) || tiers.some((tier: unknown) => !record(tier) ||
+        !int(tier.min_score) || !int(tier.advance_booking_hours) || tier.advance_booking_hours < 0)))) {
+      return problem(400, 'POLICY_PARAM_OUT_OF_RANGE', '请核对政策参数的数值类型和允许范围。')
+    }
+    const version = Math.max(...policies.keys()) + 1
+    const params: Params = { ...previous, ...changes, credit_rule_deltas: { ...previous.credit_rule_deltas, ...Object.fromEntries(deltas) } }
+    policies.set(version, { params, summary: { policy_version: version, status: 'DRAFT', created_at: now(), reason } })
+    return json<Schema['PolicyDraftResponse']>({ policy_version: version, status: 'DRAFT' }, 201)
+  }
+  if (payload.confirm !== true) return problem(400, 'CONFIRMATION_REQUIRED', '切换前需要确认。')
+  const version = Number(path.split('/')[2])
+  const target = policies.get(version)
+  if (!target) return missing()
+  activePolicy().summary.status = 'RETIRED'
+  activeVersion = version
+  const effective_at = now()
+  Object.assign(target.summary, { status: 'ACTIVE', effective_at, effective_by: owner })
+  return json<Schema['PolicyActivateResponse']>({ policy_version: version, status: 'ACTIVE', effective_at })
+}
+
+const demoGroups = [
+  { zone: 'zn_east', offset: -1, people: 6, utilization: 0.71, waste: 48, violation: 7,
+    floors: [{ people: 6, utilization: 0.8 }, { people: 6, utilization: 0.6 }] },
+  { zone: 'zn_north', offset: -1, people: 4, utilization: 0.56, waste: 73, violation: 4,
+    floors: [{ people: 4, utilization: 0.7 }, { people: 4, utilization: 0.28 }] },
+  { zone: 'zn_east', offset: -2, people: 8, utilization: 0.67, waste: 62, violation: 9,
+    floors: [{ people: 8, utilization: 0.72 }, { people: 8, utilization: 0.64 }] },
+]
+const reportKeys: ReadonlySet<string> = new Set<ReportKey>(['utilization', 'waste', 'violation'])
+const reportKey = (value: string): value is ReportKey => reportKeys.has(value)
+const calendarDate = (value: string) => /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value
+function aggregates(path: string, search: URLSearchParams) {
+  const window = { from: search.get('from') ?? day(-7), to: search.get('to') ?? day() }
+  if (!calendarDate(window.from) || !calendarDate(window.to) || window.from >= window.to) return invalid('统计日期范围无效。')
+  const zone = search.get('zone_id')
+  const groups = demoGroups.filter((group) => group.people >= 5 && (!zone || zone === group.zone) && day(group.offset) >= window.from && day(group.offset) < window.to)
+  if (path === '/admin/overview') {
+    const metrics: Schema['Metric'][] = groups.length === 0 ? [] : [
+      { key: 'effective_utilization', value: groups.reduce((sum, group) => sum + group.utilization, 0) / groups.length, unit: 'ratio', coverage: 0.96, baseline: 0.65 },
+      { key: 'waste_seat_minutes', value: groups.reduce((sum, group) => sum + group.waste, 0), unit: 'seat_minutes', coverage: 0.96 },
+      { key: 'find_seat_failure_rate', value: 0.08, unit: 'ratio', coverage: 0.92 },
+    ]
+    const floors = groups.flatMap((group) => group.floors).filter((floor) => floor.people >= 5)
+    const minimum = Math.min(...floors.map((floor) => floor.utilization))
+    if (floors.length >= 2 && minimum > 0) metrics.push({ key: 'floor_imbalance', unit: 'ratio',
+      value: Math.max(...floors.map((floor) => floor.utilization)) / minimum, coverage: 0.96 })
+    return json<Schema['Overview']>({ window, metric_version: 'demo-m1', metrics })
+  }
+  const key = path.split('/')[3]
+  if (!reportKey(key)) return invalid('未知报表类型。')
+  const format = search.get('format') ?? 'json'
+  const groupBy = search.get('group_by') ?? 'day'
+  if ((format !== 'json' && format !== 'csv') || groupBy !== 'day') return invalid('演示报表支持按日查看 JSON 或 CSV。')
+  const column = { utilization: '利用率', waste: '浪费座位分钟', violation: '违规次数' }[key]
+  const rows = groups.map((group) => ({ 日期: day(group.offset), [column]: group[key] }))
+  if (format === 'json') return json<Schema['ReportResponse']>({ window, report_key: key, group_by: groupBy, rows })
+  const lines = [['日期', column].join(','), ...groups.map((group) => [day(group.offset), group[key]].join(','))]
+  return new Response(`\uFEFF${lines.join('\r\n')}\r\n`, { headers: {
+    'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="seatwise-${key}.csv"`,
+    'X-Row-Count': String(rows.length), 'X-Generated-At': now(),
+  } })
+}
+
+function policyBody(version: number, role: Schema['Role']) {
+  const policy = policies.get(version)
+  if (!policy) return missing()
+  const { grace_period_minutes, max_booking_minutes } = policy.params
+  return json<Schema['Policy']>({ policy_version: version, params: role === 'STUDENT' ? {} : policy.params,
+    effective_at: policy.summary.effective_at ?? '', effective_by: policy.summary.effective_by ?? undefined,
+    status: policy.summary.status, public_params: { grace_period_minutes, max_booking_minutes } })
+}
+
+function read(path: string, search: URLSearchParams, me: Session) {
+  const owner = me.user.id
+  const [, section, part, action] = path.split('/')
+  if (path === '/auth/me') return json<Schema['MeResponse']>({ role: me.role, user: { ...me.user, credit_score: score(owner) } })
+  if (path === '/zones') {
+    const date = search.get('date') ?? day()
+    if (!calendarDate(date)) return invalid('日期格式无效。')
+    const items = [...zones.values()].map(({ zone, seats, status }) => ({ ...zone,
+      seat_available: status === demoZoneStatus.closed ? 0 : seats.filter((seat) => seat.status === 'ACTIVE').length }))
+    return json<Schema['ZoneList']>({ items })
+  }
+  if (section === 'zones' && action === 'seats') {
+    const facility = zones.get(part)
+    if (!facility) return missing()
+    const slot = slotFrom(search.get('slot_start'), Number(search.get('duration_minutes') ?? 0))
+    if (!slot) return invalid('请选择半小时时段及 30 分钟倍数的时长。')
+    const { zone, seats } = facility
+    const open = venueOpen(facility, slot)
+    return json<Schema['SeatMap']>({ zone: { id: zone.id, name: zone.name }, slot, quota: 1, seats: seats.map((seat) => seatView(seat, open, slot)) })
+  }
+  if (path === '/bookings') return listPage([...bookings.values()].filter((item) => item.owner === owner).map(({ value }) => value).reverse(), search)
+  if (section === 'bookings' && part && !action) {
+    const item = bookings.get(part)
+    return !item ? missing() : item.owner !== owner ? forbidden() : json(item.value)
+  }
+  if (path === '/credit/account') {
+    const value = score(owner)
+    const tiers = activePolicy().params.credit_priority_tiers ?? []
+    const eligible = tiers.filter((tier) => value >= tier.min_score).sort((first, second) => second.min_score - first.min_score)[0]
+    const next = tiers.filter((tier) => value < tier.min_score).sort((first, second) => first.min_score - second.min_score)[0]
+    return json<Schema['CreditAccount']>({ score: value, tier: eligible ? `DEMO_${eligible.min_score}` : 'NORMAL',
+      window_days: 180, next_tier_score: next?.min_score ?? null, updated_at: now() })
+  }
+  if (path === '/credit/ledger') return listPage([...ledger.values()].filter((item) => item.owner === owner)
+    .map(({ value }) => ({ ...value, appealable: canAppeal(value) })).reverse(), search)
+  if (path === '/credit/rules') return json<Schema['CreditRuleList']>({ items: activeRules() })
+  if (path === '/appeals' || path === '/admin/appeals') {
+    const status = search.get('status')
+    const items = [...appeals.values()].filter((item) => (path === '/admin/appeals' || item.owner === owner) && (!status || status === item.value.status))
+    return listPage(items.map(({ value }) => value).reverse(), search)
+  }
+  if (section === 'appeals' && part && !action) {
+    const item = appeals.get(part)
+    return !item ? missing() : item.owner !== owner && me.role !== 'ADMIN' ? forbidden() : json<Schema['Appeal']>({ ...item.value, evidence: item.evidence })
+  }
+  if (path === '/policies/current') return policyBody(activeVersion, me.role)
+  if (section === 'policies') {
+    if (me.role === 'STUDENT') return forbidden()
+    return part ? policyBody(Number(part), me.role) : listPage([...policies.values()].map(({ summary }) => summary).reverse(), search)
+  }
+  const maintenance = /^\/admin\/zones\/([^/]+)\/seats$/.exec(path)
+  if (maintenance) {
+    const facility = zones.get(maintenance[1])
+    return facility ? json<{ items: ManagedSeat[] }>({ items: facility.seats }) : missing()
+  }
+  if (path === '/admin/overview' || /^\/admin\/reports\/[^/]+$/.test(path)) return aggregates(path, search)
+  return missing()
+}
+
+export async function mockFetch(url: string, init: RequestInit = {}): Promise<Response> {
+  init.signal?.throwIfAborted()
+  const { pathname, searchParams } = new URL(url, 'https://seatwise.local')
+  if (!pathname.startsWith(`${base}/`)) return missing()
+  const path = pathname.slice(base.length)
+  const method = init.method ?? 'GET'
+  const headers = new Headers(init.headers)
+  const multipart = init.body instanceof FormData ? init.body : undefined
+  let raw = init.body == null || multipart ? '' : String(init.body)
+  let payload: unknown = {}
+  if (raw) {
+    try { payload = JSON.parse(raw) } catch { return invalid('请求体不是有效 JSON。') }
+  }
+  if (!record(payload)) return invalid('请求体必须为 JSON 对象。')
+  if (method === 'POST' && path === '/auth/login') {
+    const username = payload.username
+    if (!text(username) || !text(payload.password)) return invalid('请输入账号和密码。')
+    const account = accounts.get(username)
+    if (!account || payload.password !== 'demo') return problem(401, 'UNAUTHENTICATED', '演示账号或密码不正确。')
+    const session: Session = { access_token: id('demo-token'), expires_at: new Date(Date.now() + 8 * 3_600_000).toISOString(), role: account.role,
+      user: { id: username, display_name: account.name, credit_score: score(username) } }
+    sessions.set(session.access_token, session)
+    return json(session)
+  }
+  const token = headers.get('Authorization')?.match(/^Bearer (\S+)$/)?.[1]
+  const session = token && sessions.get(token)
+  if (!session || Date.parse(session.expires_at) <= Date.now()) return problem(401, 'UNAUTHENTICATED', '请先登录，或重新登录已过期的账号。')
+  if (method === 'POST' && path === '/auth/logout') {
+    sessions.delete(session.access_token)
+    return new Response(null, { status: 204 })
+  }
+  if (path.startsWith('/admin/') && session.role !== 'ADMIN') return forbidden()
+  if (method === 'GET') return read(path, searchParams, session)
+  const isBooking = method === 'POST' && /^\/bookings(?:\/[^/]+\/(check-in|release|away|return|cancel))?$/.test(path)
+  const isPolicy = method === 'POST' && /^\/policies(?:\/\d+\/activate)?$/.test(path)
+  const isAppeal = method === 'POST' && (path === '/appeals' || /^\/admin\/appeals\/[^/]+\/decision$/.test(path))
+  const isFacility = (method === 'POST' && (path === '/admin/zones' || /^\/admin\/zones\/[^/]+\/closures$/.test(path))) ||
+    (method === 'PATCH' && /^\/admin\/(zones|seats)\/[^/]+$/.test(path))
+  const importZone = method === 'POST' ? /^\/admin\/zones\/([^/]+)\/seats\/import$/.exec(path)?.[1] : undefined
+  if (!isBooking && !isPolicy && !isAppeal && !isFacility && !importZone) return missing()
+  if (importZone) {
+    const file = multipart?.get('file')
+    if (!(file instanceof File) || !file.size) return invalid('请选择非空 CSV 文件。')
+    raw = await readCsv(file)
+    init.signal?.throwIfAborted()
+    if (!raw) return invalid('无法读取 CSV 文件。')
+  } else if (multipart) return invalid('请求体必须为 JSON 对象。')
+  if ((isPolicy && session.role !== 'ADMIN') || ((isBooking || path === '/appeals') && session.role !== 'STUDENT')) return forbidden()
+  const idempotency = headers.get('Idempotency-Key')
+  if (((isBooking || (isPolicy && path.endsWith('/activate'))) && !idempotency) || (idempotency && !uuid7.test(idempotency))) return invalid('Idempotency-Key 必须为 UUID v7。')
+  const owner = session.user.id
+  const key = idempotency ? `${owner}:${method}:${path}:${idempotency}` : ''
+  const prior = key && replay.get(key)
+  if (prior) {
+    if (prior.fingerprint !== raw) return invalid('相同幂等键不能用于不同内容。')
+    const headers = new Headers(prior.response.headers)
+    headers.set('Idempotent-Replay', 'true')
+    return new Response(prior.response.clone().body, { status: prior.response.status, headers })
+  }
+  const response = isBooking ? bookingWrite(owner, path, payload) : isPolicy ? policyWrite(owner, path, payload)
+    : isAppeal ? appealWrite(owner, path, payload) : importZone ? importSeats(importZone, raw) : facilityWrite(path, payload)
+  if (key && response.ok) replay.set(key, { fingerprint: raw, response: response.clone() })
+  return response
+}

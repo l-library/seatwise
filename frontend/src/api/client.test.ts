@@ -1,8 +1,9 @@
 import { afterEach, expect, test, vi } from 'vitest'
-import { ApiError, apiGet, apiPost } from './client'
+import { ApiError, apiGet, apiGetReportCsv, apiPost } from './client'
 
 afterEach(() => {
   vi.unstubAllGlobals()
+  vi.unstubAllEnvs()
 })
 
 function stubFetch(res: () => Response) {
@@ -109,4 +110,44 @@ test('204 带 json content-type 与残体时返回 undefined，不尝试 JSON �
 
   const result = await apiPost('/auth/logout', undefined, { idempotencyKey: 'key-204' })
   expect(result).toBeUndefined()
+})
+
+test.each([{ dev: true, flag: undefined }, { dev: true, flag: '1' }, { dev: false, flag: 'true' }])(
+  '未显式启用的开发环境和生产均不以 mock 替代真实失败（DEV=$dev，flag=$flag）', async ({ dev, flag }) => {
+    vi.stubEnv('DEV', dev)
+    vi.stubEnv('VITE_SEATWISE_MOCK', flag)
+    const fetchMock = vi.fn().mockRejectedValue(new TypeError('网络不可用'))
+    vi.stubGlobal('fetch', fetchMock)
+    await expect(apiPost('/auth/login', { username: 'student', password: 'demo' }, {})).rejects.toThrow('网络不可用')
+    expect(fetchMock).toHaveBeenCalledOnce()
+  },
+)
+
+test('仅显式开发 mock 拦截登录，凭据和后续 bearer 都会校验', async () => {
+  vi.stubEnv('DEV', true)
+  vi.stubEnv('VITE_SEATWISE_MOCK', 'true')
+  const fetchMock = vi.fn()
+  vi.stubGlobal('fetch', fetchMock)
+  await expect(apiPost('/auth/login', { username: 'admin', password: 'wrong' }, {})).rejects.toMatchObject({ status: 401 })
+  await expect(apiGet('/auth/me', { token: 'ADMIN' })).rejects.toMatchObject({ status: 401 })
+  const session = await apiPost('/auth/login', { username: 'student', password: 'demo' }, {})
+  expect(await apiGet('/auth/me', { token: session.access_token })).toMatchObject({ role: 'STUDENT' })
+  await apiPost('/auth/logout', undefined, { token: session.access_token })
+  await expect(apiGet('/auth/me', { token: session.access_token })).rejects.toMatchObject({ status: 401 })
+  expect(fetchMock).not.toHaveBeenCalled()
+})
+
+test('CSV 保留认证和 Problem 错误，API 返回 HTML 时不下载或吞掉错误', async () => {
+  const fetchMock = stubFetch(() => Response.json({
+    type: 'about:blank', title: '未认证', status: 401, code: 'UNAUTHENTICATED', detail: '令牌过期', trace_id: 'csv-1',
+  }, { status: 401, headers: { 'content-type': 'application/problem+json' } }))
+  const onUnauthorized = vi.fn()
+  await expect(apiGetReportCsv('waste', { token: 'report-token', onUnauthorized })).rejects.toMatchObject({
+    status: 401, code: 'UNAUTHENTICATED', detail: '令牌过期', trace_id: 'csv-1',
+  })
+  expect(onUnauthorized).toHaveBeenCalledOnce()
+  expect(new Headers(fetchMock.mock.calls[0][1].headers).get('authorization')).toBe('Bearer report-token')
+  stubFetch(() => new Response('<html>fallback</html>', { headers: { 'content-type': 'text/html' } }))
+  await expect(apiGetReportCsv('waste', {})).rejects.toThrow('API 未返回预期的 CSV')
+  await expect(apiGet('/zones')).rejects.toThrow('API 未返回预期的 JSON')
 })

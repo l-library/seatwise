@@ -1,10 +1,6 @@
 import type { components, paths } from './schema'
 
-/**
- * 裸 fetch 封装。基址与 docs/openapi.yaml 的 servers 声明一致（/api/v1）。
- * spec 中连 /auth/login、/health 都标了 bearerAuth，那是契约缺陷；
- * 封装按「有 token 才发 Authorization」实现。
- */
+/** 基址与 docs/openapi.yaml 的 servers 声明一致。 */
 const BASE_PATH = '/api/v1'
 
 /** RFC 9457 problem+json（spec Problem schema）映射出的类型化错误。 */
@@ -15,6 +11,7 @@ export class ApiError extends Error {
   readonly type: string | undefined
   readonly detail: string | undefined
   readonly trace_id: string | undefined
+  readonly problem: components['schemas']['Problem'] | undefined
 
   constructor(init: {
     status: number
@@ -23,6 +20,7 @@ export class ApiError extends Error {
     type?: string
     detail?: string
     trace_id?: string
+    problem?: components['schemas']['Problem']
   }) {
     super(`${init.status} ${init.title}${init.code ? ` (${init.code})` : ''}`)
     this.name = 'ApiError'
@@ -32,6 +30,7 @@ export class ApiError extends Error {
     this.type = init.type
     this.detail = init.detail
     this.trace_id = init.trace_id
+    this.problem = init.problem
   }
 }
 
@@ -75,12 +74,15 @@ interface RequestOptions {
   query?: Record<string, string>
   /** 401 时回调（如跳登录）；封装不 import router，避免循环依赖。 */
   onUnauthorized?: () => void
+  signal?: AbortSignal
 }
 
 function buildUrl(path: string, opts: RequestOptions): string {
-  const filled = opts.pathParams
-    ? path.replace(/\{([^{}]+)\}/g, (placeholder, key: string) => opts.pathParams?.[key] ?? placeholder)
-    : path
+  const filled = path.replace(/\{([^{}]+)\}/g, (_, key: string) => {
+    const value = opts.pathParams?.[key]
+    if (!value || value === '.' || value === '..') throw new Error('缺少或无效的 API 路径参数。')
+    return encodeURIComponent(value)
+  })
   const search = opts.query ? new URLSearchParams(opts.query).toString() : ''
   return `${BASE_PATH}${filled}${search === '' ? '' : `?${search}`}`
 }
@@ -89,10 +91,11 @@ function isProblem(value: unknown): value is components['schemas']['Problem'] {
   return (
     typeof value === 'object' &&
     value !== null &&
-    'code' in value &&
-    'trace_id' in value &&
-    typeof (value as components['schemas']['Problem']).code === 'string' &&
-    typeof (value as components['schemas']['Problem']).trace_id === 'string'
+    'code' in value && typeof value.code === 'string' &&
+    'trace_id' in value && typeof value.trace_id === 'string' &&
+    'title' in value && typeof value.title === 'string' &&
+    'detail' in value && typeof value.detail === 'string' &&
+    'type' in value && typeof value.type === 'string'
   )
 }
 
@@ -103,12 +106,13 @@ async function toApiError(res: Response): Promise<ApiError> {
     .catch(() => undefined)
   if (isProblem(body)) {
     return new ApiError({
-      status: body.status,
+      status: res.status,
       title: body.title,
       code: body.code,
       type: body.type,
       detail: body.detail,
       trace_id: body.trace_id,
+      problem: body,
     })
   }
   return new ApiError({ status: res.status, title: res.statusText || `HTTP ${res.status}` })
@@ -119,35 +123,85 @@ async function performRequest(
   path: string,
   opts: RequestOptions & { idempotencyKey?: string },
   body?: unknown,
-): Promise<unknown> {
+  accept = 'application/json',
+): Promise<Response> {
   const headers: Record<string, string> = {
-    Accept: 'application/json, application/problem+json',
+    Accept: `${accept}, application/problem+json`,
   }
   if (opts.token) headers.Authorization = `Bearer ${opts.token}`
   if (opts.idempotencyKey) headers['Idempotency-Key'] = opts.idempotencyKey
-  if (body !== undefined) headers['Content-Type'] = 'application/json'
+  const multipart = body instanceof FormData
+  if (body !== undefined && !multipart) headers['Content-Type'] = 'application/json'
 
-  const res = await fetch(buildUrl(path, opts), {
+  const url = buildUrl(path, opts)
+  const init: RequestInit = {
     method,
     headers,
-    body: body === undefined ? undefined : JSON.stringify(body),
-  })
-
+    signal: opts.signal,
+    body: multipart ? body : body === undefined ? undefined : JSON.stringify(body),
+  }
+  const res = import.meta.env.DEV && import.meta.env.VITE_SEATWISE_MOCK === 'true'
+    ? await (await import('./weekTwoMock')).mockFetch(url, init)
+    : await fetch(url, init)
   if (res.status === 401) opts.onUnauthorized?.()
+  opts.signal?.throwIfAborted()
 
   if (!res.ok) throw await toApiError(res)
+  return res
+}
+
+async function requestJson(
+  method: 'GET' | 'POST' | 'PATCH' | 'DELETE',
+  path: string,
+  opts: RequestOptions & { idempotencyKey?: string },
+  body?: unknown,
+): Promise<unknown> {
+  const res = await performRequest(method, path, opts, body)
   if (res.status === 204) return undefined
-  const contentType = res.headers.get('content-type') ?? ''
-  if (!contentType.includes('json')) return undefined
-  const text = await res.text()
-  return text === '' ? undefined : JSON.parse(text)
+  const contentType = res.headers.get('content-type')?.split(';')[0].trim().toLowerCase()
+  if (contentType !== 'application/json') throw new Error('API 未返回预期的 JSON，请确认服务已接通。')
+  try {
+    return await res.json()
+  } catch {
+    throw new Error('API 返回了无法读取的 JSON，请稍后重试。')
+  }
+}
+
+type ReportOperation = Operation<'/admin/reports/{report_key}', 'get'>
+
+export async function apiGetReportCsv(
+  reportKey: ReportOperation['parameters']['path']['report_key'],
+  opts: RequestOptions,
+): Promise<Blob> {
+  const res = await performRequest('GET', '/admin/reports/{report_key}', {
+    ...opts,
+    pathParams: { report_key: reportKey },
+    query: { ...opts.query, format: 'csv' },
+  }, undefined, 'text/csv')
+  if (res.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'text/csv') {
+    throw new Error('API 未返回预期的 CSV，未下载文件。')
+  }
+  return res.blob()
+}
+
+type ImportSeatsOperation = Operation<'/admin/zones/{zone_id}/seats/import', 'post'>
+
+export async function apiImportSeats(
+  zoneId: ImportSeatsOperation['parameters']['path']['zone_id'],
+  file: File,
+  opts: RequestOptions & IdempotencyOptions<ImportSeatsOperation>,
+): Promise<SuccessBody<ImportSeatsOperation>> {
+  const fields = new FormData()
+  const field: keyof ImportSeatsOperation['requestBody']['content']['multipart/form-data'] = 'file'
+  fields.set(field, file)
+  return requestJson('POST', '/admin/zones/{zone_id}/seats/import', { ...opts, pathParams: { zone_id: zoneId } }, fields) as Promise<SuccessBody<ImportSeatsOperation>>
 }
 
 export async function apiGet<P extends PathOf<'get'>>(
   path: P,
   opts: RequestOptions = {},
 ): Promise<SuccessBody<Operation<P, 'get'>>> {
-  return performRequest('GET', path, opts) as Promise<SuccessBody<Operation<P, 'get'>>>
+  return requestJson('GET', path, opts) as Promise<SuccessBody<Operation<P, 'get'>>>
 }
 
 export async function apiPost<P extends PathOf<'post'>>(
@@ -155,7 +209,7 @@ export async function apiPost<P extends PathOf<'post'>>(
   body: RequestBody<Operation<P, 'post'>>,
   opts: IdempotencyOptions<Operation<P, 'post'>> & RequestOptions,
 ): Promise<SuccessBody<Operation<P, 'post'>>> {
-  return performRequest('POST', path, opts, body) as Promise<SuccessBody<Operation<P, 'post'>>>
+  return requestJson('POST', path, opts, body) as Promise<SuccessBody<Operation<P, 'post'>>>
 }
 
 export async function apiPatch<P extends PathOf<'patch'>>(
@@ -163,7 +217,7 @@ export async function apiPatch<P extends PathOf<'patch'>>(
   body: RequestBody<Operation<P, 'patch'>>,
   opts: IdempotencyOptions<Operation<P, 'patch'>> & RequestOptions,
 ): Promise<SuccessBody<Operation<P, 'patch'>>> {
-  return performRequest('PATCH', path, opts, body) as Promise<SuccessBody<Operation<P, 'patch'>>>
+  return requestJson('PATCH', path, opts, body) as Promise<SuccessBody<Operation<P, 'patch'>>>
 }
 
 export async function apiDelete<P extends PathOf<'delete'>>(
@@ -171,5 +225,5 @@ export async function apiDelete<P extends PathOf<'delete'>>(
   opts: IdempotencyOptions<Operation<P, 'delete'>> & RequestOptions =
     {} as IdempotencyOptions<Operation<P, 'delete'>> & RequestOptions,
 ): Promise<SuccessBody<Operation<P, 'delete'>>> {
-  return performRequest('DELETE', path, opts) as Promise<SuccessBody<Operation<P, 'delete'>>>
+  return requestJson('DELETE', path, opts) as Promise<SuccessBody<Operation<P, 'delete'>>>
 }

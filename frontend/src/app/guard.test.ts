@@ -16,7 +16,7 @@ test('无会话时守卫抛出 redirect 到 /login', () => {
 })
 
 test('有会话时守卫不抛出', () => {
-  writeSession('ADMIN')
+  writeSession({ role: 'ADMIN', access_token: 'test-token', expires_at: new Date(Date.now() + 60_000).toISOString(), user: { id: 'admin', display_name: '测试管理员', credit_score: 0 } })
   expect(() => requireSession()).not.toThrow()
   clearSession()
 })

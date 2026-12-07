@@ -73,3 +73,45 @@ html {
   max-width: 100vw;
   overflow-x: clip;
 }
+
+@layer components {
+  .sw-card {
+    @apply min-w-0 space-y-3 rounded-xl border border-line p-4 sm:p-5;
+  }
+
+  .sw-title {
+    @apply text-xl font-semibold text-heading;
+  }
+
+  .sw-button, .sw-primary, .sw-nav {
+    @apply inline-flex min-h-10 items-center rounded-lg border border-line px-3 py-2 text-sm font-semibold text-heading hover:bg-brand-soft disabled:cursor-not-allowed disabled:opacity-55;
+  }
+
+  .sw-primary, .sw-nav[aria-current="page"] {
+    @apply border-brand-line bg-brand-soft;
+  }
+
+  .sw-link {
+    @apply font-semibold text-heading underline underline-offset-4;
+  }
+
+  .sw-field {
+    @apply flex min-w-0 flex-col gap-1 text-sm font-medium text-heading;
+  }
+
+  .sw-field :is(input:not([type="checkbox"]), select, textarea) {
+    @apply min-h-10 w-full min-w-0 rounded-lg border border-line bg-surface px-3 py-2 text-heading;
+  }
+
+  :is(button, a, input, select, textarea, summary):focus-visible {
+    @apply outline-2 outline-offset-2 outline-heading;
+  }
+
+  .sw-error {
+    @apply space-y-2 break-words rounded-lg border border-rose-500 p-3 text-sm text-heading;
+  }
+
+  summary {
+    @apply cursor-pointer font-medium text-heading underline-offset-4 hover:underline;
+  }
+}

@@ -1,8 +1,10 @@
 import { Link } from 'react-router'
+import DemoBanner from './DemoBanner'
 
 export default function NotFoundPage() {
   return (
     <main className="min-h-svh bg-surface px-4 py-8 font-sans text-content">
+      <DemoBanner />
       <h1 className="text-2xl font-medium text-heading">404</h1>
       <p className="mt-2 max-w-96">页面不存在。</p>
       <nav className="mt-6">
