@@ -72,8 +72,8 @@ uv run main.py      # 运行脚本
 
 - `main`：唯一长期分支，永远保持可构建、可发布。禁止直接 push，一切改动经 PR 合入。
 - `feat/<slug>`：从 `main` 切出的短期分支，如 `feat/booking-state-machine`、`feat/12-credit-rules`（带 issue 号）。修 bug 也用 `feat/` 分支，type 体现在 commit 里。
-- 流程：`main` 切出 `feat/x` → 开发 + 自测 → PR 回 `main` → review → squash merge → 删除 `feat/x`。
-- 分支生命周期尽量短（几天内合并），一个 PR 只做一件事；落后 `main` 时用 `git rebase main` 同步，不产生多余 merge commit。
+- 流程：`main` 切出 `feat/x` → 开发 + 自测 → PR 回 `main` → review → merge commit → 删除 `feat/x`。仓库规则集 `require-pr-to-main` 只放行 merge commit，squash 与 rebase 都不可用。
+- 分支生命周期尽量短（几天内合并），一个 PR 只做一件事；落后 `main` 时用 `git rebase main` 同步，merge commit 只在 PR 落 `main` 时产生。
 - 合并后删除分支；长期不合并的分支定期清理。
 
 ### 3.2 Commit 信息（Conventional Commits）
@@ -105,7 +105,7 @@ uv run main.py      # 运行脚本
 
 ### 3.4 PR
 
-- 标题就是一条 Conventional Commit（squash merge 后成为 `main` 上的 commit 信息）。
+- 标题就是一条 Conventional Commit，留在 PR 上作为记录（合并用 merge commit，主分支保留分支内提交）。
 - 描述模板：
 
   ```markdown
@@ -125,7 +125,7 @@ uv run main.py      # 运行脚本
   - [ ] 无无关改动（重构、格式化混入）
   ```
 
-- 至少一人 review 通过后合并；合并方式 squash merge，合并后删除 feat 分支。
+- 至少一人 review 通过后合并；合并方式只允许 merge commit（仓库规则集 `require-pr-to-main`），合并后删除 feat 分支。
 
 ## 4. 编码格式
 
