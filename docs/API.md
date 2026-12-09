@@ -296,13 +296,13 @@
 | `check-in` | `PENDING_CHECKIN` | `IN_USE` | — |
 | `away` | `IN_USE` | `AWAY` | — |
 | `return` | `AWAY` | `IN_USE` | — |
-| `release` | `IN_USE`、`AWAY` | `COMPLETED` | `CHECK_OUT` |
+| `release` | `IN_USE`、`AWAY` | `FINISHED` | `CHECK_OUT` |
 | `cancel` | `PENDING_CHECKIN` | `CANCELLED` | `USER_CANCEL` |
-| `/admin/bookings/{id}/force-release` | `PENDING_CHECKIN`、`IN_USE`、`AWAY` | `COMPLETED` | `FORCED_RELEASE` |
+| `/admin/bookings/{id}/force-release` | `PENDING_CHECKIN`、`IN_USE`、`AWAY` | `FINISHED` | `FORCED_RELEASE` |
 
 状态不符返回 409 `BOOKING_STATE_CONFLICT`，带 `current_state`。签到请求体是 `{"seat_code": "eyJ...sig"}`，服务端校验签名、有效期与座位一致，不符返回 409 `SEAT_CODE_INVALID`（7.2.2）。管理员强制释放要带 `{"reason": "设备维修", "confirm": true}`，理由与操作者进审计。
 
-`worker` 自己产生的两条迁移没有对外端点：`PENDING_CHECKIN → NO_SHOW`（`NO_SHOW`，UC-06）与 `IN_USE/AWAY → COMPLETED`（`SESSION_END` 或 `AWAY_TIMEOUT`）。
+`worker` 自己产生的迁移没有对外端点：`PENDING_CHECKIN → NO_SHOW`（`NO_SHOW`，UC-06）、`AWAY → FINISHED`（`AWAY_TIMEOUT` 或到时段终点时 `SESSION_END`）与 `IN_USE → FINISHED`（`SESSION_END`）。定时任务只在 Spring `worker` profile 启用，避免 API 实例重复运行 worker。
 
 ### 3.4 候补
 
@@ -349,7 +349,7 @@
 
 ### 3.6 政策
 
-`GET /policies/current` 返回生效版本。学生只看到 `public_params`（宽限期、单次时长上限），管理员与运维看到 8 项全量参数：
+`GET /policies/current` 返回生效版本。学生只看到 `public_params`（宽限期、单次时长上限），管理员与运维看到 9 项全量参数：
 
 ```json
 {
@@ -358,6 +358,7 @@
   "effective_by": "us_2001",
   "params": {
     "grace_period_minutes": 15,
+    "away_timeout_minutes": 30,
     "max_booking_minutes": { "single": 240, "daily": 480 },
     "credit_threshold": 60,
     "oversell_ratio_max": 0.05,
@@ -494,7 +495,7 @@
 
 ## 4 数据结构与枚举
 
-预约状态六种，与 5.6 一致：`PENDING_CHECKIN`、`IN_USE`、`AWAY`、`COMPLETED`、`NO_SHOW`、`CANCELLED`。
+预约状态六种，与 5.6 一致：`PENDING_CHECKIN`、`IN_USE`、`AWAY`、`FINISHED`、`NO_SHOW`、`CANCELLED`。
 
 结算原因六种，与 5.7 一致：`CHECK_OUT`、`SESSION_END`、`AWAY_TIMEOUT`、`NO_SHOW`、`FORCED_RELEASE`、`USER_CANCEL`。原因是受控枚举，账本与幂等键都以它为键，新增要同时改 5.7 与本文。
 

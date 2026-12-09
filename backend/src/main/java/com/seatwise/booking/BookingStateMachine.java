@@ -22,7 +22,9 @@ public final class BookingStateMachine {
                     SettleReason.SESSION_END, BookingState.FINISHED,
                     SettleReason.FORCED_RELEASE, BookingState.FINISHED),
             BookingState.AWAY, Map.of(
-                    SettleReason.AWAY_TIMEOUT, BookingState.FINISHED));
+                    SettleReason.AWAY_TIMEOUT, BookingState.FINISHED,
+                    SettleReason.SESSION_END, BookingState.FINISHED,
+                    SettleReason.CHECK_OUT, BookingState.FINISHED));
 
     private BookingStateMachine() {
     }

@@ -13,3 +13,9 @@ spring:
     url: ${SPRING_FLYWAY_URL:${SPRING_DATASOURCE_URL:jdbc:mysql://localhost:3306/seatwise}}
     user: ${SPRING_FLYWAY_USER:seatwise_migrator}
     password: ${SPRING_FLYWAY_PASSWORD:${SEATWISE_MIGRATOR_PASSWORD:}}
+seatwise:
+  booking:
+    seat-code-secret: ${SEATWISE_SEAT_CODE_SECRET:}
+    worker:
+      enabled: false
+      interval-ms: 15000

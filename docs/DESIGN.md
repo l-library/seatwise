@@ -204,7 +204,7 @@ UC-02 预约（并发不超卖）。幂等键先查，命中即重放，不重�
 
 ![图 D-6 UC-02 预约 · 时序图](svg/图D-6-UC02-预约-时序图.svg)
 
-UC-06 超时释放（至多一次）。批量取 ≤ 200 条过期预约，逐条条件更新（`WHERE state = 'PENDING_CHECKIN'`），成功才写账本；幂等键是 `(预约号, reason=NO_SHOW, policy_version)`。已签到的跳过，中断可续跑，重放不重复扣分。
+UC-06 超时释放（至多一次）。批量取 ≤ 200 条过期预约，逐条条件更新（`WHERE state = 'PENDING_CHECKIN'`），成功才写账本；幂等键是 `(预约号, reason=NO_SHOW, policy_version)`。已签到的跳过，中断可续跑，重放不重复扣分。`IN_USE` 到时段终点以 `SESSION_END` 结算；`AWAY` 先按时段终点结算，否则在政策暂离时限到期后以 `AWAY_TIMEOUT` 结算。
 
 ![图 D-7 UC-06 超时释放 · 时序图](svg/图D-7-UC06-超时释放-时序图.svg)
 

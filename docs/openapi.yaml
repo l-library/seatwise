@@ -679,7 +679,7 @@ paths:
       description: >
         状态：未验证（契约未与实现联调）。
 
-        IN_USE/AWAY → COMPLETED，settle_reason=CHECK_OUT；幂等键 (booking_id, reason,
+        IN_USE/AWAY → FINISHED，settle_reason=CHECK_OUT；幂等键 (booking_id, reason,
         policy_version)。
       operationId: releaseBooking
       tags:
@@ -1220,7 +1220,7 @@ paths:
     get:
       summary: 当前生效政策（未验证）
       deprecated: false
-      description: 状态：未验证（契约未与实现联调）。学生只看到 public_params，管理员与运维看到 8 项全量参数。
+      description: 状态：未验证（契约未与实现联调）。学生只看到 public_params，管理员与运维看到 9 项全量参数。
       operationId: getCurrentPolicy
       tags:
         - 7 政策
@@ -1648,7 +1648,7 @@ paths:
       deprecated: false
       description: |
         状态：未验证（契约未与实现联调）。
-        PENDING_CHECKIN/IN_USE/AWAY → COMPLETED，settle_reason=FORCED_RELEASE；
+        PENDING_CHECKIN/IN_USE/AWAY → FINISHED，settle_reason=FORCED_RELEASE；
         理由与操作者进审计（SRS 7.5.5），不自动计分。
       operationId: forceRelease
       tags:
@@ -2802,7 +2802,7 @@ components:
         - PENDING_CHECKIN
         - IN_USE
         - AWAY
-        - COMPLETED
+        - FINISHED
         - NO_SHOW
         - CANCELLED
     SettleReason:
@@ -3340,13 +3340,18 @@ components:
           example: 72
     PolicyParams:
       type: object
-      description: UC-12 的 8 项参数（R9）；保存时只带要改的键，其余继承当前生效版本。
+      description: UC-12 的 9 项参数（R9、R13）；保存时只带要改的键，其余继承当前生效版本。
       properties:
         grace_period_minutes:
           type: integer
           minimum: 5
           maximum: 30
           example: 15
+        away_timeout_minutes:
+          type: integer
+          minimum: 5
+          maximum: 60
+          example: 30
         max_booking_minutes:
           $ref: '#/components/schemas/BookingLimits'
         credit_threshold:

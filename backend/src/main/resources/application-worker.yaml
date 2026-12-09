@@ -1,0 +1,4 @@
+seatwise:
+  booking:
+    worker:
+      enabled: true
