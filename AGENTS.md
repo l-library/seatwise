@@ -45,8 +45,8 @@ On Windows use `mvnw.cmd`. Use pnpm only in `frontend/`; mixing npm/yarn pollute
 
 - `main` is the single long-lived branch: always buildable and releasable. Never push to it directly; everything lands via PR.
 - `feat/<slug>` branches are cut from `main` (e.g. `feat/booking-state-machine`, `feat/12-credit-rules`, with issue number when one exists). Bug fixes use `feat/` branches too — the type lives in the commit message.
-- Flow: cut `feat/x` from `main` → develop and self-verify → PR back to `main` → review → squash merge → delete `feat/x`.
-- Keep branches short-lived (merge within days), one concern per PR. Sync with `git rebase main`, not merge commits.
+- Flow: cut `feat/x` from `main` → develop and self-verify → PR back to `main` → review → merge commit → delete `feat/x`. The repository ruleset `require-pr-to-main` only allows merge commits, so squash and rebase merges are unavailable.
+- Keep branches short-lived (merge within days), one concern per PR. Sync with `git rebase main`; the only merge commit is the one that lands the PR.
 
 ### Commit messages — Conventional Commits
 
@@ -76,7 +76,7 @@ Title: `<type>: <summary>` — `bug: concurrent booking not blocked at peak`, `f
 
 ### Pull requests
 
-- Title is exactly one Conventional Commit (it becomes the squashed commit on `main`).
+- Title is exactly one Conventional Commit. It stays the PR title: a merge commit keeps the branch commits instead of replacing them.
 - Description template:
 
   ```markdown
@@ -96,7 +96,7 @@ Title: `<type>: <summary>` — `bug: concurrent booking not blocked at peak`, `f
   - [ ] no unrelated changes (refactors, formatting)
   ```
 
-- One approving review minimum, then squash merge, then delete the branch.
+- One approving review minimum, then merge commit, then delete the branch.
 
 ## Encoding and whitespace
 
