@@ -20,7 +20,7 @@ public class PolicyIdempotencyRepository {
             jdbc.update("""
                     INSERT INTO idempotency (business_key, op, version, result_ref)
                     VALUES (?, ?, ?, ?)
-                    """, businessKey, op, version, "policy:" + businessKey);
+                    """, businessKey, op, version, "policy:" + version);
             return true;
         } catch (DuplicateKeyException ex) {
             return false;
