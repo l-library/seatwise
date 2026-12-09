@@ -2,6 +2,7 @@ package com.seatwise.credit;
 
 import com.seatwise.common.Auth;
 import com.seatwise.common.PageResponse;
+import com.seatwise.common.PublicIds;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -41,7 +42,8 @@ public class AppealController {
     }
 
     @GetMapping("/{appealId}")
-    public Appeal get(@PathVariable long appealId, HttpServletRequest request) {
-        return service.getForUser(Auth.requireRole(request, Auth.Role.STUDENT).id(), appealId);
+    public Appeal get(@PathVariable String appealId, HttpServletRequest request) {
+        return service.getForUser(Auth.requireRole(request, Auth.Role.STUDENT).id(),
+                PublicIds.parseAppeal(appealId));
     }
 }

@@ -67,6 +67,13 @@ public class CreditLedgerRepository {
         return rows.stream().findFirst();
     }
 
+    /** 该账本条目是否已被冲正（评审 P0-1）：存在 reversal_of 指向它的条目即为已撤销。 */
+    public boolean existsReversalOf(long entryId) {
+        Long count = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM credit_ledger WHERE reversal_of = ?", Long.class, entryId);
+        return count != null && count > 0;
+    }
+
     public List<Row> page(String userId, int limit, int offset) {
         String sql = "SELECT * FROM (" + SELECT_WITH_SCORE + ") t WHERE t.user_id = ? "
                 + "ORDER BY t.at DESC, t.id DESC LIMIT ? OFFSET ?";

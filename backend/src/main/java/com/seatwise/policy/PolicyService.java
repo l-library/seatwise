@@ -9,6 +9,8 @@ import com.seatwise.common.Times;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -19,15 +21,24 @@ import tools.jackson.databind.ObjectMapper;
 public class PolicyService {
 
     private static final int MAX_PAGE_SIZE = 100;
+    private static final String ACTIVATE_OP = "ACTIVATE";
 
     private final PolicyRepository repository;
+    private final PolicyIdempotencyRepository idempotencyRepository;
     private final AuditWriter audit;
     private final ObjectMapper objectMapper;
 
-    public PolicyService(PolicyRepository repository, AuditWriter audit, ObjectMapper objectMapper) {
+    public PolicyService(PolicyRepository repository,
+            PolicyIdempotencyRepository idempotencyRepository, AuditWriter audit,
+            ObjectMapper objectMapper) {
         this.repository = repository;
+        this.idempotencyRepository = idempotencyRepository;
         this.audit = audit;
         this.objectMapper = objectMapper;
+    }
+
+    /** 生效结果：replay 为 true 表示命中幂等键、返回首次结果。 */
+    public record Activation(Map<String, Object> body, boolean replay) {
     }
 
     public Map<String, Object> current(CurrentUser user) {
@@ -74,14 +85,20 @@ public class PolicyService {
     }
 
     @Transactional
-    public Map<String, Object> activate(int version, Boolean confirm, String reason, String operator) {
+    public Activation activate(int version, Boolean confirm, String reason, String operator,
+            String idempotencyKey) {
+        requireIdempotencyKey(idempotencyKey);
         if (!Boolean.TRUE.equals(confirm)) {
             throw new ProblemException(HttpStatus.BAD_REQUEST, "CONFIRMATION_REQUIRED",
                     "生效政策需要二次确认");
         }
         PolicyRepository.Row target = find(version);
+        boolean firstAttempt = idempotencyRepository.claim(String.valueOf(version), ACTIVATE_OP, "none");
+        if (!firstAttempt) {
+            return new Activation(activationView(target), true);
+        }
         if ("ACTIVE".equals(target.status())) {
-            return activationView(target);
+            return new Activation(activationView(target), false);
         }
         repository.supersedeActive();
         if (repository.activate(version) == 0) {
@@ -91,7 +108,29 @@ public class PolicyService {
         }
         audit.record(operator, "ACTIVATE_POLICY", "POLICY_VERSION",
                 String.valueOf(version), reason, Map.of("previous_status", target.status()));
-        return activationView(find(version));
+        return new Activation(activationView(find(version)), false);
+    }
+
+    private static void requireIdempotencyKey(String idempotencyKey) {
+        if (idempotencyKey == null || idempotencyKey.isBlank()) {
+            throw new ProblemException(HttpStatus.BAD_REQUEST, "VALIDATION_FAILED",
+                    "缺少 Idempotency-Key 请求头",
+                    Map.of("errors", List.of(Map.of("field", "Idempotency-Key",
+                            "message", "生效政策必须携带幂等键"))));
+        }
+        try {
+            UUID.fromString(idempotencyKey);
+        } catch (IllegalArgumentException ex) {
+            throw new ProblemException(HttpStatus.BAD_REQUEST, "VALIDATION_FAILED",
+                    "Idempotency-Key 必须是 UUID",
+                    Map.of("errors", List.of(Map.of("field", "Idempotency-Key",
+                            "message", "格式应为 UUID"))));
+        }
+    }
+
+    /** 指定历史版本的计分规则分值；版本不存在或未配置时为空。 */
+    public Optional<Map<String, Integer>> ruleDeltasForVersion(int version) {
+        return repository.findByVersion(version).map(row -> ruleDeltas(parse(row.params())));
     }
 
     /** 当前生效版本的计分规则分值；没有生效版本时返回空 map，由 CreditRules 用默认值。 */

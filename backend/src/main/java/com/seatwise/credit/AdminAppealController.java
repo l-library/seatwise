@@ -2,6 +2,7 @@ package com.seatwise.credit;
 
 import com.seatwise.common.Auth;
 import com.seatwise.common.PageResponse;
+import com.seatwise.common.PublicIds;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -33,9 +34,9 @@ public class AdminAppealController {
     }
 
     @PostMapping("/{appealId}/decision")
-    public Appeal decide(@PathVariable long appealId,
+    public Appeal decide(@PathVariable String appealId,
             @RequestBody AppealService.DecideAppealCommand body, HttpServletRequest request) {
         Auth.CurrentUser admin = Auth.requireRole(request, Auth.Role.ADMIN);
-        return service.decide(admin.id(), appealId, body);
+        return service.decide(admin.id(), PublicIds.parseAppeal(appealId), body);
     }
 }

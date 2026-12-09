@@ -70,7 +70,7 @@ public class PolicyRepository {
     }
 
     public int supersedeActive() {
-        return jdbc.update("UPDATE policy_version SET status = 'SUPERSEDED' WHERE status = 'ACTIVE'");
+        return jdbc.update("UPDATE policy_version SET status = 'RETIRED' WHERE status = 'ACTIVE'");
     }
 
     public int activate(int version) {

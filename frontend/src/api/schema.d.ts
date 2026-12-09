@@ -1415,16 +1415,18 @@ export interface components {
             decided_at?: string | null;
             evidence?: components["schemas"]["AppealEvidence"];
         };
-        /** @description 仅详情返回；事件发生时的事实和规则快照，不以当前规则回填历史缺失项。 */
+        /** @description 仅详情返回；事件发生时的事实和规则快照，不以当前规则回填历史缺失项。 旧工单缺少政策版本或规则快照时对应字段为 null，界面必须明示缺失。 */
         AppealEvidence: {
             /** Format: date-time */
             occurred_at: string;
             reason_code: string;
             /** @description 实际记账值。 */
             delta: number;
-            policy_version: number;
+            /** @description 事件发生时生效的政策版本；旧工单缺失时为 null。 */
+            policy_version?: number | null;
             description?: string;
-            rule_snapshot: components["schemas"]["CreditRule"];
+            /** @description 事件发生时的规则快照；历史版本查不到时为 null，界面必须明示缺失。 */
+            rule_snapshot?: components["schemas"]["CreditRule"] | null;
         };
         AppealCreate: {
             /** @example cle_5531 */

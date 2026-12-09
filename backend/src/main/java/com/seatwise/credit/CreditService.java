@@ -1,8 +1,11 @@
 package com.seatwise.credit;
 
 import com.seatwise.common.PageResponse;
+import com.seatwise.common.PublicIds;
 import com.seatwise.common.Times;
 import com.seatwise.policy.PolicyService;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
 import org.springframework.stereotype.Service;
@@ -28,7 +31,10 @@ public class CreditService {
         int score = ledgerRepository.score(userId, WINDOW_DAYS);
         String tier = tierOf(score);
         Integer nextTierScore = score >= PRIORITY_THRESHOLD ? null : PRIORITY_THRESHOLD;
-        String updatedAt = ledgerRepository.lastAt(userId).map(Times::utc).orElse(null);
+        // 契约要求 updated_at 必填；没有账本记录时给派生视图的计算时间。
+        String updatedAt = ledgerRepository.lastAt(userId)
+                .map(Times::utc)
+                .orElseGet(() -> Times.utc(LocalDateTime.now(ZoneOffset.UTC).withNano(0)));
         return new CreditAccount(score, tier, WINDOW_DAYS, nextTierScore, updatedAt);
     }
 
@@ -55,7 +61,7 @@ public class CreditService {
 
     private LedgerEntry toEntry(CreditLedgerRepository.Row row) {
         return new LedgerEntry(
-                row.id(),
+                PublicIds.ledger(row.id()),
                 Times.utc(row.at()),
                 row.ruleCode(),
                 row.reason(),
@@ -64,7 +70,7 @@ public class CreditService {
                 row.bookingId(),
                 row.policyVersion(),
                 row.description(),
-                row.reversalOf(),
+                row.reversalOf() == null ? null : PublicIds.ledger(row.reversalOf()),
                 CreditRules.appealable(row.ruleCode()));
     }
 }

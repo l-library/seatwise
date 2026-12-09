@@ -1,11 +1,12 @@
 package com.seatwise.credit;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
 import com.seatwise.audit.AuditWriter;
 import com.seatwise.common.PageResponse;
 import com.seatwise.common.ProblemException;
+import com.seatwise.common.PublicIds;
 import com.seatwise.common.Times;
 import com.seatwise.policy.PolicyService;
-import com.fasterxml.jackson.annotation.JsonProperty;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -19,7 +20,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class AppealService {
 
     public record CreateAppealCommand(
-            @JsonProperty("ledger_entry_id") long ledgerEntryId,
+            @JsonProperty("ledger_entry_id") String ledgerEntryId,
             @JsonProperty("reason_type") String reasonType,
             String description) {
     }
@@ -48,17 +49,17 @@ public class AppealService {
         if (command.description() == null || command.description().isBlank()) {
             throw validation("description", "必须填写申诉说明");
         }
-        CreditLedgerRepository.Row entry = ledger.findById(command.ledgerEntryId())
+        long entryId = PublicIds.parseLedger(command.ledgerEntryId());
+        CreditLedgerRepository.Row entry = ledger.findById(entryId)
                 .orElseThrow(() -> new ProblemException(HttpStatus.NOT_FOUND, "NOT_FOUND",
                         "账本条目不存在"));
         if (!entry.userId().equals(userId)) {
             throw new ProblemException(HttpStatus.FORBIDDEN, "FORBIDDEN", "只能申诉本人的账本条目");
         }
-        if (!CreditRules.appealable(entry.ruleCode())) {
-            throw new ProblemException(HttpStatus.BAD_REQUEST, "VALIDATION_FAILED",
-                    "该账本条目不可申诉",
-                    Map.of("errors", List.of(Map.of("field", "ledger_entry_id",
-                            "message", "只有爽约与暂离超时可申诉"))));
+        String eligibilityProblem = eligibilityProblem(entry.reversalOf(),
+                ledger.existsReversalOf(entry.id()), CreditRules.appealable(entry.ruleCode()));
+        if (eligibilityProblem != null) {
+            throw validation("ledger_entry_id", eligibilityProblem);
         }
         Optional<Long> open = appeals.findOpenId(entry.id());
         if (open.isPresent()) {
@@ -70,9 +71,27 @@ public class AppealService {
         } catch (DuplicateKeyException ex) {
             throw alreadyOpen(appeals.findOpenId(entry.id()).orElse(-1L));
         }
-        audit.record(userId, "CREATE_APPEAL", "APPEAL", String.valueOf(appealId),
-                command.description(), Map.of("ledger_entry_id", entry.id()));
+        audit.record(userId, "CREATE_APPEAL", "APPEAL", PublicIds.appeal(appealId),
+                command.description(), Map.of("ledger_entry_id", PublicIds.ledger(entry.id())));
         return getForUser(userId, appealId);
+    }
+
+    /**
+     * 申诉资格（评审 P0-1）：冲正条目本身不可申诉，已撤销的条目不可重复申诉，
+     * 只有爽约与暂离超时可申诉。返回 null 表示允许。
+     */
+    static String eligibilityProblem(Long reversalOf, boolean alreadyReversed,
+            boolean ruleAppealable) {
+        if (!ruleAppealable) {
+            return "该账本条目不可申诉";
+        }
+        if (reversalOf != null) {
+            return "冲正条目不能再次申诉";
+        }
+        if (alreadyReversed) {
+            return "该账本条目已被撤销，不能重复申诉";
+        }
+        return null;
     }
 
     public PageResponse<Appeal> listForUser(String userId, int page, int size) {
@@ -124,10 +143,13 @@ public class AppealService {
             CreditLedgerRepository.Row entry = ledger.findById(row.ledgerEntryId())
                     .orElseThrow(() -> new ProblemException(HttpStatus.NOT_FOUND, "NOT_FOUND",
                             "被申诉的账本条目不存在"));
-            ledger.insert(entry.userId(), entry.reason(), entry.ruleCode(), entry.bookingId(),
-                    entry.policyVersion(), -entry.delta(), entry.id(),
-                    "申诉撤销：" + command.reply(),
-                    "appeal-" + appealId + "-reverse");
+            boolean inserted = ledger.insert(entry.userId(), entry.reason(), entry.ruleCode(),
+                    entry.bookingId(), entry.policyVersion(), -entry.delta(), entry.id(),
+                    "申诉撤销：" + command.reply(), "appeal-" + appealId + "-reverse");
+            if (!inserted) {
+                throw new ProblemException(HttpStatus.CONFLICT, "BOOKING_STATE_CONFLICT",
+                        "该账本条目已被冲正", Map.of("current_state", row.status()));
+            }
         }
         String status = "REVERSE".equals(decision) ? AppealStatus.REVERSED.name()
                 : AppealStatus.REJECTED.name();
@@ -135,7 +157,7 @@ public class AppealService {
             throw new ProblemException(HttpStatus.CONFLICT, "BOOKING_STATE_CONFLICT",
                     "工单状态已被其他操作修改", Map.of("current_state", row.status()));
         }
-        audit.record(adminId, "DECIDE_APPEAL", "APPEAL", String.valueOf(appealId),
+        audit.record(adminId, "DECIDE_APPEAL", "APPEAL", PublicIds.appeal(appealId),
                 command.reply(), Map.of("decision", decision));
         return toAppeal(findRow(appealId), true);
     }
@@ -149,8 +171,8 @@ public class AppealService {
     private Appeal toAppeal(AppealRepository.Row row, boolean withEvidence) {
         AppealEvidence evidence = withEvidence ? evidence(row) : null;
         return new Appeal(
-                row.id(),
-                row.ledgerEntryId(),
+                PublicIds.appeal(row.id()),
+                PublicIds.ledger(row.ledgerEntryId()),
                 row.status(),
                 row.reasonType(),
                 row.description(),
@@ -170,7 +192,17 @@ public class AppealService {
                         entry.delta(),
                         entry.policyVersion(),
                         entry.description(),
-                        CreditRules.resolveOne(entry.ruleCode(), policyService.activeRuleDeltas())))
+                        ruleSnapshot(entry)))
+                .orElse(null);
+    }
+
+    /** 事件时规则快照（评审 P0-2）：按账本记录的 policy_version 取历史版本，缺失则返回 null。 */
+    private CreditRule ruleSnapshot(CreditLedgerRepository.Row entry) {
+        if (entry.policyVersion() == null) {
+            return null;
+        }
+        return policyService.ruleDeltasForVersion(entry.policyVersion())
+                .map(deltas -> CreditRules.resolveOne(entry.ruleCode(), deltas))
                 .orElse(null);
     }
 
@@ -184,7 +216,7 @@ public class AppealService {
 
     private static ProblemException alreadyOpen(long appealId) {
         return new ProblemException(HttpStatus.CONFLICT, "APPEAL_ALREADY_OPEN",
-                "同一账本条目已有未结申诉", Map.of("appeal_id", String.valueOf(appealId)));
+                "同一账本条目已有未结申诉", Map.of("appeal_id", PublicIds.appeal(appealId)));
     }
 
     private static ProblemException validation(String field, String message) {

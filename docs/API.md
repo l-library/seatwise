@@ -341,7 +341,7 @@
 
 申诉只针对账本条目：`POST /appeals` 请求 `{"ledger_entry_id": "cle_5531", "reason_type": "SYSTEM_ERROR", "description": "..."}`，`reason_type` 取 `SYSTEM_ERROR`、`EXEMPTION`、`OTHER`。201 返回工单，同一账本条目已有未结申诉时返回 409 `APPEAL_ALREADY_OPEN`。
 
-只有本人或有权管理员读取 `GET /appeals/{appeal_id}` 时可获得可选 `evidence`（事件时间、理由码、实际记账值、政策版本、可选说明及历史 `rule_snapshot`）。旧工单缺少快照时明确显示缺失，不以当前规则替代。
+只有本人或有权管理员读取 `GET /appeals/{appeal_id}` 时可获得可选 `evidence`（事件时间、理由码、实际记账值、政策版本、可选说明及历史 `rule_snapshot`）。事件时的规则快照按账本记录的 `policy_version` 取历史版本；旧工单缺少政策版本或快照时，对应字段为 `null` 并在界面明示缺失，不以当前规则替代。
 
 管理员裁决 `POST /admin/appeals/{appeal_id}/decision`，请求 `{"decision": "REVERSE", "reply": "...", "confirm": true}`。`REVERSE` 追加一条冲正账本条目，不修改原条目；`REJECT` 只关闭工单。两者都留操作者与时间。
 

@@ -49,7 +49,7 @@ function Http([string]$method, [string]$path, [string]$token, [string]$bodyFile)
 }
 
 Check 'mysql healthy' { (& $docker inspect --format '{{.State.Health.Status}}' seatwise-mysql-1) } 'healthy'
-Check 'flyway max version' { (MySql "SELECT MAX(version) FROM flyway_schema_history WHERE success=1") } '6'
+Check 'flyway max version' { (MySql "SELECT MAX(version) FROM flyway_schema_history WHERE success=1") } '7'
 Check 'base table count' { (MySql "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='seatwise' AND table_type='BASE TABLE'") } '15'
 Check 'view count' { (MySql "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='seatwise' AND table_type='VIEW'") } '2'
 
@@ -94,6 +94,12 @@ Check 'ledger entries carry score_after' {
     if ($first -and $null -ne $first.score_after -and $null -ne $first.rule_code) { 'ok' } else { 'missing fields' }
 } 'ok'
 
+Check 'ledger ids use cle_ prefix' {
+    $r = Http GET '/credit/ledger' 'STUDENT:u2023011' $null
+    $first = @(($r.Body | ConvertFrom-Json).items)[0]
+    if ($first -and $first.id -like 'cle_*') { 'ok' } else { "id=$($first.id)" }
+} 'ok'
+
 Check 'policy current hides params from student' {
     $r = Http GET '/policies/current' 'STUDENT:u2023011' $null
     $doc = $r.Body | ConvertFrom-Json
@@ -112,6 +118,23 @@ Check 'out-of-range policy -> 400 POLICY_PARAM_OUT_OF_RANGE' {
     $code = ($r.Body | ConvertFrom-Json).code
     "HTTP $($r.Code) $code"
 } 'HTTP 400 POLICY_PARAM_OUT_OF_RANGE'
+
+Check 'policy status uses contract enum' {
+    $r = Http GET '/policies' 'ADMIN:admin' $null
+    $allowed = @('DRAFT', 'ACTIVE', 'RETIRED')
+    $bad = @()
+    foreach ($item in @(($r.Body | ConvertFrom-Json).items)) {
+        if ($allowed -notcontains $item.status) { $bad += $item.status }
+    }
+    if ($bad.Count -eq 0) { 'ok' } else { ($bad -join ',') }
+} 'ok'
+
+$activateBody = Join-Path $tmp 'activate.json'
+'{"reason": "acceptance", "confirm": true}' | Set-Content -Encoding ascii $activateBody
+Check 'activate without Idempotency-Key -> 400' {
+    $r = Http POST '/policies/1/activate' 'ADMIN:admin' $activateBody
+    if ($r.Code -eq 400 -and ($r.Body | ConvertFrom-Json).code -eq 'VALIDATION_FAILED') { 'ok' } else { "HTTP $($r.Code)" }
+} 'ok'
 
 Check 'overview returns metrics' {
     $r = Http GET '/admin/overview?from=2026-12-06&to=2026-12-08' 'ADMIN:admin' $null
