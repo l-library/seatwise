@@ -91,8 +91,10 @@
 | `POST /bookings/{booking_id}/release`，以及 `cancel`、`away`、`return` | `(booking_id, reason)` | `RELEASE` | `policy_version` |
 | `POST /admin/bookings/{booking_id}/force-release` | `(booking_id, FORCED_RELEASE)` | `RELEASE` | `policy_version` |
 | `worker` 的超时释放与扣分 | `(booking_id, NO_SHOW)` | `CREDIT` | `policy_version` |
-| `POST /policies/{version}/activate` | `(policy_version)` | `ACTIVATE` | — |
+| `POST /policies/{version}/activate` | `Idempotency-Key` | `ACTIVATE` | `policy_version` |
 | `POST /waitlist/{entry_id}/confirm` | `(entry_id)` | `CONFIRM` | `policy_version` |
+
+`POST /policies/{version}/activate` 是特例：回滚需要再次激活同一版本，所以业务键取客户端的 `Idempotency-Key`，版本号放进 version 维度；同一个 key 重复提交视为重试，换 key 就是一次新的生效动作。
 
 `POST /bookings` 的 409 `SEAT_TAKEN` 不缓存为幂等结果：冲突不是终态，客户端可以马上换座位重试。
 

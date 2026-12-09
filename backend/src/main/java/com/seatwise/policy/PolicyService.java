@@ -93,9 +93,11 @@ public class PolicyService {
                     "生效政策需要二次确认");
         }
         PolicyRepository.Row target = find(version);
-        boolean firstAttempt = idempotencyRepository.claim(String.valueOf(version), ACTIVATE_OP, "none");
+        // 业务键必须是请求头：用版本号当业务键会让回滚（再次激活旧版本）永远命中重放。
+        boolean firstAttempt = idempotencyRepository.claim(idempotencyKey, ACTIVATE_OP,
+                String.valueOf(version));
         if (!firstAttempt) {
-            return new Activation(activationView(target), true);
+            return new Activation(activationView(find(version)), true);
         }
         if ("ACTIVE".equals(target.status())) {
             return new Activation(activationView(target), false);
