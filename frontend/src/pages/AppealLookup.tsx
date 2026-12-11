@@ -12,7 +12,7 @@ export default function AppealLookup({ id, children }: { id: string; children?: 
     ...authOptions(signal), pathParams: { appeal_id: id },
   }), [id])
   const result = useQuery(load, revision)
-  if (result.loading) return <p role="status">正在读取工单详情…</p>
+  if (result.loading) return <p role="status">正在读取申诉详情…</p>
   if ('error' in result) return <RequestError error={result.error} retry={() => setRevision((value) => value + 1)} />
   return children ? children(result.data) : <AppealDetails appeal={result.data} />
 }

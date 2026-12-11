@@ -22,6 +22,7 @@ function defaultStart() {
   return time < '10:00' ? `${next.slice(0, 10)}T10:00` : next
 }
 const slotStart = (date: string, time: string) => `${date}T${time}:00+08:00`
+const loadPolicy = (signal: AbortSignal) => apiGet('/policies/current', authOptions(signal))
 
 export default function SeatBookingPage() {
   const [initial] = useState(defaultStart)
@@ -40,6 +41,12 @@ export default function SeatBookingPage() {
   const [validation, setValidation] = useState('')
   const [revision, setRevision] = useState(0)
   const write = useWrite()
+  const policy = useQuery(loadPolicy, revision)
+  const params = 'data' in policy && (!booking || booking.policy_version === policy.data.policy_version) ? policy.data.public_params : undefined
+  const grace = params?.grace_period_minutes
+  const noShowDelta = params?.credit_rule_deltas?.R_NO_SHOW
+  const graceText = grace != null ? `预约开始后 ${grace} 分钟内` : '预约开始后的签到宽限期内'
+  const noShowText = noShowDelta != null ? `记爽约（${noShowDelta} 分）` : '按当时生效的爽约规则计分'
   const loadZones = useCallback((signal: AbortSignal) => apiGet('/zones', { ...authOptions(signal), query: { date } }), [date])
   const zones = useQuery(loadZones, revision)
   const loadSeats = useCallback((signal: AbortSignal) => search ? apiGet('/zones/{zone_id}/seats', {
@@ -103,6 +110,9 @@ export default function SeatBookingPage() {
   }
 
   const end = search ? new Date(Date.parse(search.start) + search.duration * 60_000).toISOString() : ''
+  const deadline = booking?.check_in_deadline
+  const deadlineText = deadline && booking
+    ? `${displayDate(deadline) !== displayDate(booking.slot.start) ? '次日 ' : ''}${displayClock(deadline)}` : undefined
 
   return <>
     <section className="sw-card" aria-labelledby="find-seat">
@@ -138,7 +148,7 @@ export default function SeatBookingPage() {
         <li className="flex items-center gap-1.5"><Armchair aria-hidden="true" size={15} className="text-blue-500" />可约</li>
         <li className="flex items-center gap-1.5"><Check aria-hidden="true" size={15} className="text-blue-800" />已选</li>
         <li className="flex items-center gap-1.5"><UserRound aria-hidden="true" size={15} />已占</li>
-        <li className="flex items-center gap-1.5"><Ban aria-hidden="true" size={15} />不可用</li>
+        <li className="flex items-center gap-1.5"><Ban aria-hidden="true" size={15} />暂不开放</li>
       </ul>
       {!search ? <p className="sw-muted rounded-xl bg-canvas px-4 py-8 text-center text-sm">选择日期、时段和区域后，查看可预约的座位。</p> :
         map.loading ? <p role="status">正在读取座位…</p> : 'error' in map ?
@@ -148,7 +158,7 @@ export default function SeatBookingPage() {
             <ul aria-label="座位列表" className="grid grid-cols-4 gap-2 sm:gap-3">
               {map.data.seats.map((item) => {
                 const selected = seat?.id === item.id
-                const label = item.status === 'AVAILABLE' ? '可约' : item.status === 'BOOKED' ? '已占' : '不可用'
+                const label = item.status === 'AVAILABLE' ? '可约' : item.status === 'BOOKED' ? '已占' : '暂不开放'
                 const Icon = selected ? Check : item.status === 'AVAILABLE' ? Armchair : item.status === 'BOOKED' ? UserRound : Ban
                 return <li key={item.id}><button type="button" className="sw-seat" data-status={item.status} aria-label={`${item.label} · ${label}`} aria-pressed={selected}
                   disabled={item.status !== 'AVAILABLE' || write.pending || Boolean(booking)} onClick={() => {
@@ -167,6 +177,8 @@ export default function SeatBookingPage() {
         <dt>时段</dt><dd>{displayClock(search.start)} – {displayDate(search.start) !== displayDate(end) && `${displayDate(end)} `}{displayClock(end)}</dd>
         <dt>时长</dt><dd>{search.duration} 分钟</dd>
       </dl>
+      {policy.loading ? <p role="status">正在读取签到与计分规则…</p> : 'error' in policy && <RequestError error={policy.error} retry={() => setRevision((value) => value + 1)} />}
+      <p>请在{graceText}到达座位完成签到；逾期{noShowText}并自动释放座位。</p>
       <div className="flex flex-col gap-3 sm:flex-row-reverse">
         <button type="button" className="sw-primary" disabled={write.pending} onClick={confirm}><Check aria-hidden="true" size={20} />{write.pending ? '正在提交…' : '确认预约'}</button>
         <button type="button" className="sw-button" disabled={write.pending} onClick={() => { setSeat(undefined); write.edited() }}>取消选择</button>
@@ -182,7 +194,10 @@ export default function SeatBookingPage() {
     </section>}
     {booking && <section className="sw-card sw-confirm" role="status">
       <h2 className="sw-title flex items-center gap-2"><CircleCheck aria-hidden="true" className="text-blue-500" />预约已提交</h2>
-      <p>{booking.zone.name} · {booking.seat.label} · {displayTime(booking.slot.start)}</p>
+      <p>{booking.zone.name} · {booking.seat.label} · {displayDate(booking.slot.start)} {displayClock(booking.slot.start)} – {displayDate(booking.slot.start) !== displayDate(booking.slot.end) && `${displayDate(booking.slot.end)} `}{displayClock(booking.slot.end)}</p>
+      <p>{deadlineText
+        ? `请于 ${deadlineText} 前到达座位完成签到（窗口 ${displayClock(booking.slot.start)}–${deadlineText}）。`
+        : `请在${graceText}到达座位完成签到。`}在“我的预约”输入现场座位码即可签到。逾期未签到将自动释放座位并{noShowText}。</p>
       <Link className="sw-link" to="/student/bookings">查看我的预约</Link>
     </section>}
   </>

@@ -1514,11 +1514,18 @@ export interface components {
             effective_at: string;
             /** @example us_2001 */
             effective_by?: string;
-            params: components["schemas"]["PolicyParams"];
-            /** @description 学生可见的子集：宽限期与单次/当日时长上限。 */
-            public_params?: {
+            /** @description 仅管理员与运维可见的全量参数；学生响应不包含此字段。 */
+            params?: components["schemas"]["PolicyParams"];
+            /** @description 学生可见的子集：宽限期、单次/当日时长上限、预约信用门槛与计分规则分值。 */
+            public_params: {
                 grace_period_minutes?: number;
                 max_booking_minutes?: components["schemas"]["BookingLimits"];
+                /** @example 60 */
+                credit_threshold?: number;
+                /** @description 本响应政策版本的完整五条生效计分规则分值（如 R_NO_SHOW: -5）；未配置的规则使用默认值，0 和正值保留。与同一政策版本的 GET /credit/rules 分值一致。 */
+                credit_rule_deltas?: {
+                    [key: string]: number;
+                };
             };
             status?: components["schemas"]["PolicyStatus"];
         };

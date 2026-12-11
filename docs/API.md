@@ -349,7 +349,7 @@
 
 ### 3.6 政策
 
-`GET /policies/current` 返回生效版本。学生只看到 `public_params`（宽限期、单次时长上限），管理员与运维看到 8 项全量参数：
+`GET /policies/current` 返回生效版本。学生只看到 `public_params`（宽限期、单次/当日时长上限、预约信用门槛与计分规则分值），不返回顶层 `params`；管理员与运维另可看到全量 `params`。`public_params.credit_rule_deltas` 返回本响应政策版本的完整五条生效分值，未配置的规则使用默认值，0 和正值保留，与同一政策版本的 `GET /credit/rules` 分值一致；不再次查询生效版本来拼接分值：
 
 ```json
 {
@@ -369,7 +369,18 @@
     ],
     "peak_rotation_interval_minutes": 120
   },
-  "public_params": { "grace_period_minutes": 15, "max_booking_minutes": { "single": 240, "daily": 480 } }
+  "public_params": {
+    "grace_period_minutes": 15,
+    "max_booking_minutes": { "single": 240, "daily": 480 },
+    "credit_threshold": 60,
+    "credit_rule_deltas": {
+      "R_NO_SHOW": -5,
+      "R_AWAY_TIMEOUT": -2,
+      "R_CHECK_OUT": 1,
+      "R_SESSION_END": 0,
+      "R_USER_CANCEL": 0
+    }
+  }
 }
 ```
 

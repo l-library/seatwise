@@ -1,3 +1,4 @@
+import { readSession } from '../auth/session'
 import { demoZoneStatus } from './demo'
 import type { components } from './schema'
 
@@ -26,6 +27,7 @@ const accounts = new Map<string, { role: Schema['Role']; name: string }>([
   ['admin', { role: 'ADMIN', name: '演示管理员' }],
 ])
 const sessions = new Map<string, Session>()
+let canRestoreSession = true
 const replay = new Map<string, { fingerprint: string; response: Response }>()
 const zones = new Map<string, Facility>([
   ['zn_east', { zone: { id: 'zn_east', name: '东区', open_from: '08:00', open_to: '22:00', seat_total: 3, seat_available: 2 }, capacity: 12, status: demoZoneStatus.open, seats: [
@@ -37,10 +39,10 @@ const zones = new Map<string, Facility>([
 ])
 const rules: Rule[] = [
   { code: 'R_NO_SHOW', description: '超过宽限期未签到', delta: -5, window_days: 180, appealable: true },
-  { code: 'DEMO_CHECK_OUT', description: '主动离座（演示）', delta: 1 },
-  { code: 'DEMO_AWAY_TIMEOUT', description: '暂离超时（演示）', delta: -2 },
-  { code: 'DEMO_SESSION_END', description: '时段结束（演示）', delta: 0 },
-  { code: 'DEMO_CANCEL', description: '取消预约（演示）', delta: 0 },
+  { code: 'R_AWAY_TIMEOUT', description: '暂离超时未返回', delta: -2, window_days: 180, appealable: true },
+  { code: 'R_CHECK_OUT', description: '主动离座释放', delta: 1, window_days: 180, appealable: false },
+  { code: 'R_SESSION_END', description: '时段结束正常结算', delta: 0, window_days: 180, appealable: false },
+  { code: 'R_USER_CANCEL', description: '取消预约', delta: 0, window_days: 180, appealable: false },
 ]
 const policies = new Map<number, { summary: Schema['PolicySummary']; params: Params }>([[12, {
   summary: { policy_version: 12, status: 'ACTIVE', effective_at: now(), effective_by: 'admin', reason: '演示初始版本' },
@@ -48,18 +50,18 @@ const policies = new Map<number, { summary: Schema['PolicySummary']; params: Par
     grace_period_minutes: 15, max_booking_minutes: { single: 240, daily: 480 }, credit_threshold: 60,
     oversell_ratio_max: 0.05, waitlist_capacity_per_slot: 20, waitlist_confirm_timeout_minutes: 10,
     credit_priority_tiers: [{ min_score: 95, advance_booking_hours: 72 }, { min_score: 85, advance_booking_hours: 48 }],
-    peak_rotation_interval_minutes: 120, credit_rule_deltas: Object.fromEntries(rules.map((rule) => [rule.code, rule.delta])),
+    peak_rotation_interval_minutes: 120, credit_rule_deltas: {},
   },
 }]])
 let activeVersion = 12
 const activePolicy = () => policies.get(activeVersion)!
-const activeRules = () => rules.map((rule) => ({ ...rule, delta: activePolicy().params.credit_rule_deltas?.[rule.code] ?? rule.delta }))
+const resolveRules = (params: Params) => rules.map((rule) => ({ ...rule, delta: params.credit_rule_deltas?.[rule.code] ?? rule.delta }))
 const bookings = new Map<string, { owner: string; value: Booking }>()
 const appeals = new Map<string, { owner: string; value: Schema['Appeal']; evidence?: Evidence }>()
 const ledger = new Map<string, { owner: string; value: Entry; rule: Rule }>()
 const initialEvent = `${day(-1)}T10:16:00+08:00`
 const initialEntry: Entry = { id: 'cle_demo_no_show', occurred_at: initialEvent, rule_code: 'R_NO_SHOW', reason_code: 'NO_SHOW',
-  delta: -5, score_after: 95, booking_id: 'bkg_demo_no_show', policy_version: 12, description: '超过当时 15 分钟宽限期，未完成签到（演示）', appealable: true }
+  delta: -5, score_after: 95, booking_id: 'bkg_demo_no_show', policy_version: 12, description: '超过当时 15 分钟宽限期，未完成签到', appealable: true }
 ledger.set(initialEntry.id, { owner: 'student', value: initialEntry, rule: { ...rules[0] } })
 
 function actions(state: Booking['state']): Booking['actions'] {
@@ -154,7 +156,7 @@ function seatView(seat: ManagedSeat, open: boolean, slot?: Schema['Slot']): Sche
     status: !open || seat.status === 'DISABLED' ? 'CLOSED' : slot && occupied(seat.id, slot) ? 'BOOKED' : 'AVAILABLE' }
 }
 function ledgerBooking(booking: Booking, owner: string) {
-  const rule = { ...rules[1], delta: policies.get(booking.policy_version)?.params.credit_rule_deltas?.[rules[1].code] ?? rules[1].delta }
+  const rule = { ...rules[2], delta: policies.get(booking.policy_version)?.params.credit_rule_deltas?.[rules[2].code] ?? rules[2].delta }
   const value: Entry = { id: id('cle'), occurred_at: now(), rule_code: rule.code, reason_code: 'CHECK_OUT', delta: rule.delta,
     score_after: score(owner) + rule.delta, booking_id: booking.id, policy_version: booking.policy_version, description: rule.description, appealable: false }
   ledger.set(value.id, { owner, value, rule })
@@ -415,10 +417,11 @@ function aggregates(path: string, search: URLSearchParams) {
 function policyBody(version: number, role: Schema['Role']) {
   const policy = policies.get(version)
   if (!policy) return missing()
-  const { grace_period_minutes, max_booking_minutes } = policy.params
-  return json<Schema['Policy']>({ policy_version: version, params: role === 'STUDENT' ? {} : policy.params,
+  const { grace_period_minutes, max_booking_minutes, credit_threshold } = policy.params
+  const credit_rule_deltas = Object.fromEntries(resolveRules(policy.params).map((rule) => [rule.code, rule.delta]))
+  return json<Schema['Policy']>({ policy_version: version, params: role === 'STUDENT' ? undefined : policy.params,
     effective_at: policy.summary.effective_at ?? '', effective_by: policy.summary.effective_by ?? undefined,
-    status: policy.summary.status, public_params: { grace_period_minutes, max_booking_minutes } })
+    status: policy.summary.status, public_params: { grace_period_minutes, max_booking_minutes, credit_threshold, credit_rule_deltas } })
 }
 
 function read(path: string, search: URLSearchParams, me: Session) {
@@ -456,7 +459,7 @@ function read(path: string, search: URLSearchParams, me: Session) {
   }
   if (path === '/credit/ledger') return listPage([...ledger.values()].filter((item) => item.owner === owner)
     .map(({ value }) => ({ ...value, appealable: canAppeal(value) })).reverse(), search)
-  if (path === '/credit/rules') return json<Schema['CreditRuleList']>({ items: activeRules() })
+  if (path === '/credit/rules') return json<Schema['CreditRuleList']>({ items: resolveRules(activePolicy().params) })
   if (path === '/appeals' || path === '/admin/appeals') {
     const status = search.get('status')
     const items = [...appeals.values()].filter((item) => (path === '/admin/appeals' || item.owner === owner) && (!status || status === item.value.status))
@@ -482,6 +485,14 @@ function read(path: string, search: URLSearchParams, me: Session) {
 
 export async function mockFetch(url: string, init: RequestInit = {}): Promise<Response> {
   init.signal?.throwIfAborted()
+  // Restore once on first use, never resurrect a token revoked by demo logout.
+  if (canRestoreSession && sessions.size === 0) {
+    canRestoreSession = false
+    const restored = readSession()
+    if (restored && Date.parse(restored.expires_at) > Date.now() && restored.access_token.startsWith('demo-token_') && accounts.get(restored.user.id)?.role === restored.role) {
+      sessions.set(restored.access_token, restored)
+    }
+  }
   const { pathname, searchParams } = new URL(url, 'https://seatwise.local')
   if (!pathname.startsWith(`${base}/`)) return missing()
   const path = pathname.slice(base.length)
