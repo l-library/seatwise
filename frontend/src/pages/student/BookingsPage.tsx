@@ -12,7 +12,7 @@ import { displayClock, displayDate, displayTime } from '../time'
 type Booking = components['schemas']['Booking']
 type Action = 'check-in' | 'away' | 'return' | 'release' | 'cancel'
 const states: Record<Booking['state'], string> = {
-  PENDING_CHECKIN: '待签到', IN_USE: '使用中', AWAY: '暂离', COMPLETED: '已结束', NO_SHOW: '爽约', CANCELLED: '已取消',
+  PENDING_CHECKIN: '待签到', IN_USE: '使用中', AWAY: '暂离', FINISHED: '已结束', NO_SHOW: '爽约', CANCELLED: '已取消',
 }
 const settle: Record<NonNullable<Booking['settle_reason']>, string> = {
   CHECK_OUT: '本人主动离座', SESSION_END: '预约时段结束，系统释放', AWAY_TIMEOUT: '暂离超时，系统释放',
@@ -62,7 +62,7 @@ function BookingCard({ initial }: { initial: Booking }) {
       <div className="mt-2 space-y-1">
         <p>{settle[booking.settle_reason] ?? booking.settle_reason}（{booking.settle_reason}）</p>
         <p>政策版本：{booking.policy_version}</p>
-        {booking.credit_delta != null && <p>本次信用变动：{booking.credit_delta > 0 ? '+' : ''}{booking.credit_delta} 分 · <Link className="sw-link" to="/student/credit">查看扣分与计分依据</Link></p>}
+        <p><Link className="sw-link" to="/student/credit">查看信用记录与计分依据</Link></p>
       </div>
     </details>}
     {booking.actions.can_check_in && <form className="sw-confirm space-y-3 rounded-lg border p-3 sm:p-4" onSubmit={checkIn}>

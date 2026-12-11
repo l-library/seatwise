@@ -69,7 +69,7 @@ function actions(state: Booking['state']): Booking['actions'] {
 bookings.set('bkg_demo_no_show', { owner: 'student', value: {
   id: 'bkg_demo_no_show', zone: { id: 'zn_east', name: '东区' }, seat: { id: 'seat_e1', label: 'E-01' },
   slot: { start: `${day(-1)}T10:00:00+08:00`, end: `${day(-1)}T11:00:00+08:00` }, state: 'NO_SHOW',
-  settle_reason: 'NO_SHOW', policy_version: 12, credit_delta: -5, created_at: `${day(-1)}T09:00:00+08:00`, actions: actions('NO_SHOW'),
+  settle_reason: 'NO_SHOW', policy_version: 12, created_at: `${day(-1)}T09:00:00+08:00`, actions: actions('NO_SHOW'),
 } })
 
 function json<T>(data: T, status = 200) {
@@ -124,25 +124,16 @@ function venueOpen({ zone, status, closures }: Facility, slot: Slot) {
   return start.slice(0, 10) === end.slice(0, 10) && start.slice(11, 16) >= zone.open_from && end.slice(11, 16) <= zone.open_to &&
     !closures?.some(({ from, to }) => overlaps(slot, { start: from, end: to }))
 }
-function alternatives(facility: Facility, slot: Slot): Schema['Alternative'][] {
-  const start = Date.parse(slot.start)
-  const end = Date.parse(slot.end)
-  const nearbyId = facility.zone.id === 'zn_east' ? 'zn_north' : facility.zone.id === 'zn_north' ? 'zn_east' : undefined
-  const nearby = nearbyId && zones.get(nearbyId)
-  // Only the two seeded demo areas have a configured walking distance between them.
-  const options = nearby ? [{ venue: facility, walk: 0 }, { venue: nearby, walk: 3 }] : [{ venue: facility, walk: 0 }]
-  return [0, 30, 60].flatMap((minutes) => {
-    const shift = minutes * 60_000
-    const candidate = { start: shanghaiIso(start + shift), end: shanghaiIso(end + shift) }
-    if (start + shift < Date.now() || candidate.start.slice(0, 10) !== slot.start.slice(0, 10)) return []
-    return options.flatMap(({ venue, walk }): Schema['Alternative'][] => {
-      if (!venueOpen(venue, candidate) || !venue.seats.some((seat) => seat.status === 'ACTIVE' && !occupied(seat.id, candidate))) return []
-      return [{ zone: { id: venue.zone.id, name: venue.zone.name }, slot: candidate,
-        feature_as_of: now(), model_version: 'none', band: 'LOW', coverage: 0, available: false, probability: null,
-        proxy_metric: false, insufficient_reason: 'PREDICTION_DISABLED', walking_minutes: walk,
-        reason: '该区域在此时段还有可预约座位（按当前座位状态检查，非预测）。' }]
-    })
-  }).slice(0, 3)
+function seatAlternatives(facility: Facility, slot: Slot): Schema['SeatAlternative'][] {
+  return facility.seats
+    .filter((seat) => seat.status === 'ACTIVE' && !occupied(seat.id, slot))
+    .slice(0, 3)
+    .map((seat) => ({
+      id: seat.id,
+      label: seat.label,
+      zone: { id: facility.zone.id, name: facility.zone.name },
+      status: 'AVAILABLE',
+    }))
 }
 function occupied(seatId: string, slot: Schema['Slot']) {
   return [...bookings.values()].some(({ value }) => value.seat.id === seatId &&
@@ -179,7 +170,7 @@ function bookingWrite(owner: string, path: string, payload: Record<string, unkno
       : score(owner) < (policy.credit_threshold ?? 0) ? ['CREDIT_TOO_LOW', '本人信用分未达到当前政策阈值。'] : undefined
     if (violation) return problem(409, 'RULE_VIOLATION', violation[1], { violations: [{ code: violation[0], message: violation[1] }] })
     if (occupied(seat.id, slot)) {
-      const options = alternatives(facility, slot)
+      const options = seatAlternatives(facility, slot)
       return problem(409, 'SEAT_TAKEN', options.length ? '该座位已被占用。请选择可用备选或重新查看座位。' :
         '该座位已被占用，附近时段暂无可用备选。请更换区域或时段。', { alternatives: options })
     }
@@ -204,7 +195,10 @@ function bookingWrite(owner: string, path: string, payload: Record<string, unkno
     }
     if (payload.seat_code !== `demo-${value.seat.label}`) return problem(409, 'SEAT_CODE_INVALID', '座位码不正确，请核对后重试。')
     next = { ...value, state: 'IN_USE' }
-  } else if (action === 'release' && value.actions.can_release) next = { ...value, state: 'COMPLETED', settle_reason: 'CHECK_OUT', credit_delta: ledgerBooking(value, owner) }
+  } else if (action === 'release' && value.actions.can_release) {
+    ledgerBooking(value, owner)
+    next = { ...value, state: 'FINISHED', settle_reason: 'CHECK_OUT' }
+  }
   else if (action === 'cancel' && value.actions.can_cancel) next = { ...value, state: 'CANCELLED', settle_reason: 'USER_CANCEL' }
   else if (action === 'away' && value.actions.can_away) next = { ...value, state: 'AWAY' }
   else if (action === 'return' && value.state === 'AWAY') next = { ...value, state: 'IN_USE' }

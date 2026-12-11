@@ -10,6 +10,7 @@ import { displayClock, displayDate, displayTime, shanghaiToday } from '../time'
 import BookingDatePicker from './BookingDatePicker'
 
 type Seat = components['schemas']['Seat']
+type SeatAlternative = components['schemas']['SeatAlternative']
 type Booking = components['schemas']['Booking']
 type Search = { zoneId: string; zoneName: string; start: string; duration: number }
 const times = Array.from({ length: 48 }, (_, index) => `${String(Math.floor(index / 2)).padStart(2, '0')}:${index % 2 ? '30' : '00'}`)
@@ -78,18 +79,17 @@ export default function SeatBookingPage() {
     setRevision((value) => value + 1)
   }
 
-  function selectAlternative({ zone, slot }: components['schemas']['Alternative'], selectedAt: number) {
-    const epoch = Date.parse(slot.start)
-    const minutes = (Date.parse(slot.end) - epoch) / 60_000
-    if (!Number.isFinite(epoch) || epoch < selectedAt || epoch % 1_800_000 || !Number.isSafeInteger(minutes) || minutes < 30 || minutes % 30) {
-      return setValidation('此备选时段已不可用，请重新查看座位。')
+  function selectAlternative(item: SeatAlternative) {
+    if (!search || (item.status && item.status !== 'AVAILABLE')) {
+      return setValidation('此备选座位已不可用，请重新查看座位。')
     }
-    const local = shanghaiLocal(epoch)
-    const nextDate = local.slice(0, 10)
-    const nextTime = local.slice(11)
-    edited()
-    setDate(nextDate); setTime(nextTime); setZoneId(zone.id); setDuration(String(minutes))
-    setSearch({ zoneId: zone.id, zoneName: zone.name, start: slotStart(nextDate, nextTime), duration: minutes })
+    write.edited()
+    setValidation('')
+    setZoneId(item.zone.id)
+    if (item.zone.id !== search.zoneId) {
+      setSearch({ ...search, zoneId: item.zone.id, zoneName: item.zone.name })
+    }
+    setSeat({ id: item.id, label: item.label, status: 'AVAILABLE' })
     setRevision((value) => value + 1)
   }
 
@@ -172,10 +172,11 @@ export default function SeatBookingPage() {
         <button type="button" className="sw-button" disabled={write.pending} onClick={() => { setSeat(undefined); write.edited() }}>取消选择</button>
       </div>
       <RequestError error={write.error} />
-      {problem?.alternatives?.length ? <ul aria-label="备选区域与时段" className="space-y-3">{problem.alternatives.map((item, index) =>
-        <li key={index} className="space-y-1">
-          <p>{item.reason}</p>
-          <button type="button" className="sw-button" disabled={write.pending} onClick={() => selectAlternative(item, Date.now())}>查看备选：{item.zone.name} · {displayTime(item.slot.start)}</button>
+      {problem?.alternatives?.length ? <ul aria-label="同一时段的备选座位" className="space-y-3">{problem.alternatives.map((item) =>
+        <li key={item.id}>
+          <button type="button" className="sw-button" disabled={write.pending} onClick={() => selectAlternative(item)}>
+            选择备选座位：{item.zone.name} · {item.label}
+          </button>
         </li>)}</ul> : problem?.code === 'SEAT_TAKEN' && <p>暂无可用备选，请重新选择区域或时段。</p>}
       {problem?.suggested_slots?.length ? <ul aria-label="备选时段">{problem.suggested_slots.map((item, index) =>
         <li key={index}>{displayTime(item.start)} 至 {displayTime(item.end)}</li>)}</ul> : null}

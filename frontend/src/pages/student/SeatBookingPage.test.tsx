@@ -80,7 +80,7 @@ test('北京时间当天已过的半小时选项不能用于查看或提交', as
   expect(fetcher.mock.calls.some(([url, init]) => url === '/api/v1/bookings' && init?.method === 'POST')).toBe(false)
 })
 
-test('409 展开真实原因、网络失败重复点击共用幂等键、点击备选重查后换座换键', async () => {
+test('409 展开真实原因、网络失败重复点击共用幂等键、选择备选座位后换键', async () => {
   vi.setSystemTime(new Date('2030-03-19T09:50:00+08:00'))
   vi.stubEnv('DEV', true)
   vi.stubEnv('VITE_SEATWISE_MOCK', 'false')
@@ -115,20 +115,17 @@ test('409 展开真实原因、网络失败重复点击共用幂等键、点击�
   fireEvent.click(screen.getByRole('button', { name: '确认预约' }))
   fireEvent.click(await screen.findByText('查看拒绝原因'))
   expect(screen.getByText('该座位已被占用。请选择可用备选或重新查看座位。').closest('details')?.open).toBe(true)
-  const eastOptions = screen.getAllByRole('button', { name: /查看备选：东区/ })
-  vi.setSystemTime(new Date('2030-03-19T10:00:01+08:00'))
-  fireEvent.click(eastOptions[0])
-  expect(screen.getByText('此备选时段已不可用，请重新查看座位。')).toBeTruthy()
-  expect(fetcher.mock.calls.filter(([url]) => url.startsWith('/api/v1/zones/zn_east/seats'))).toHaveLength(1)
-  fireEvent.click(eastOptions[1])
+  fireEvent.click(screen.getByRole('button', { name: '选择备选座位：东区 · E-02' }))
   expect((await screen.findByRole<HTMLButtonElement>('button', { name: 'E-01 · 已占' })).disabled).toBe(true)
-  fireEvent.click(screen.getByRole('button', { name: 'E-02 · 可约' }))
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'E-02 · 可约' }).getAttribute('aria-pressed')).toBe('true')
   fireEvent.click(screen.getByRole('button', { name: '确认预约' }))
   await screen.findByRole('heading', { name: '预约已提交' })
   expect(keys).toHaveLength(3)
   expect(keys[0]).toMatch(/^[a-f0-9]{8}-[a-f0-9]{4}-7[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/)
   expect(keys[1]).toBe(keys[0])
   expect(keys[2]).not.toBe(keys[0])
+  const bookingRequests = fetcher.mock.calls.filter(([url, init]) => url === '/api/v1/bookings' && init.method === 'POST')
+  expect(bookingRequests.at(-1)?.[1].body).toContain('"seat_id":"seat_e2"')
 })
 
 test('取消选择保留查询结果，再次选择使用新座位', async () => {

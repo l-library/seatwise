@@ -198,14 +198,14 @@ test('临时闭馆关闭重叠地图并阻止新预约，不释放已有预约�
   await bookAt('seat_e2', '2032-03-18T10:00:00+08:00')
   const conflict = await bookAt('seat_e2', '2032-03-18T10:00:00+08:00').catch((error) => error)
   expect(conflict).toMatchObject({ status: 409, code: 'SEAT_TAKEN' })
-  const alternatives = conflict.problem.alternatives as { zone: { id: string }; slot: { start: string; end: string }; reason: string }[]
+  const alternatives = conflict.problem.alternatives as { id: string; label: string; zone: { id: string }; status: string }[]
   expect(alternatives.length).toBeGreaterThan(0)
   expect(alternatives.length).toBeLessThanOrEqual(3)
   for (const item of alternatives) {
-    expect(item).toMatchObject({ probability: null, available: false, reason: expect.stringContaining('非预测') })
+    expect(item).toMatchObject({ status: 'AVAILABLE' })
     const current = await apiGet('/zones/{zone_id}/seats', { token, pathParams: { zone_id: item.zone.id },
-      query: { slot_start: item.slot.start, duration_minutes: '30' } })
-    expect(current.seats.some(({ status }) => status === 'AVAILABLE')).toBe(true)
+      query: { slot_start: '2032-03-18T10:00:00+08:00', duration_minutes: '30' } })
+    expect(current.seats.some((seat) => seat.id === item.id && seat.status === 'AVAILABLE')).toBe(true)
   }
   await apiPost('/admin/zones/{zone_id}/closures', {
     from: '2032-03-18T19:30:00+08:00', to: '2032-03-18T22:00:00+08:00', reason: '晚间检修',

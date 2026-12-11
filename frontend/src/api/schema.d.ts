@@ -74,8 +74,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * 区域列表（未验证）
-         * @description 状态：未验证（契约未与实现联调）。返回区域列表与当日开放时段、座位总数、当前可用数。
+         * 区域列表
+         * @description 返回区域列表、开放时段、座位总数与指定日期当前时刻的可用数。
          */
         get: operations["listZones"];
         put?: never;
@@ -94,9 +94,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * 区域座位图（未验证）
-         * @description 状态：未验证（契约未与实现联调）。
-         *     只回座位编号与状态，不回他人预约信息（SRS 7.6.4）。
+         * 区域座位图
+         * @description 只回座位编号与状态，不回他人预约信息（SRS 7.6.4）。
          */
         get: operations["listSeats"];
         put?: never;
@@ -178,16 +177,14 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * 我的预约列表（未验证）
-         * @description 状态：未验证（契约未与实现联调）。仅返回本人预约（UC-08）。
+         * 我的预约列表
+         * @description 仅返回当前学生本人的预约（UC-08）。
          */
         get: operations["listBookings"];
         put?: never;
         /**
-         * 创建预约（未验证）
-         * @description 状态：未验证（契约未与实现联调）。
-         *     Idempotency-Key 必填；事务内先查幂等键，未命中再靠唯一索引 (seat_id, slot_start) 插入、
-         *     SELECT ... FOR UPDATE 锁单座、状态断言校验信用/配额（DESIGN 4.2、ADR-3）。
+         * 创建预约
+         * @description Idempotency-Key 必填；事务内锁定座位行，并以锁定读校验重叠时段、信用、每日时长和区域配额 （DESIGN 4.2、ADR-3）。
          *     冲突返回 409 SEAT_TAKEN 并附 ≤3 个备选；配额满返回 409 RULE_VIOLATION/QUOTA_FULL 并附 suggested_slots。
          */
         post: operations["createBooking"];
@@ -205,8 +202,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * 预约详情（未验证）
-         * @description 状态：未验证（契约未与实现联调）。本人或管理员可读（UC-03/08）。
+         * 预约详情
+         * @description 本人或管理员可读（UC-03/08）。
          */
         get: operations["getBooking"];
         put?: never;
@@ -227,9 +224,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * 签到（未验证）
-         * @description 状态：未验证（契约未与实现联调）。
-         *     PENDING_CHECKIN → IN_USE；服务端校验座位码签名、有效期与座位一致（SRS 7.2.2）。
+         * 签到
+         * @description PENDING_CHECKIN → IN_USE；服务端校验座位码签名、有效期与座位一致（SRS 7.2.2）。
          *     幂等键 (booking_id, CHECK_IN, policy_version)。
          */
         post: operations["checkIn"];
@@ -249,8 +245,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * 暂离（未验证）
-         * @description 状态：未验证（契约未与实现联调）。IN_USE → AWAY，超时未返回由 worker 释放（UC-04）。
+         * 暂离
+         * @description IN_USE → AWAY，超时未返回由 worker 释放（UC-04）。
          */
         post: operations["away"];
         delete?: never;
@@ -269,8 +265,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * 返回座位（未验证）
-         * @description 状态：未验证（契约未与实现联调）。AWAY → IN_USE（UC-04）。
+         * 返回座位
+         * @description AWAY → IN_USE（UC-04）。
          */
         post: operations["returnToSeat"];
         delete?: never;
@@ -289,9 +285,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * 提前离座释放（未验证）
-         * @description 状态：未验证（契约未与实现联调）。
-         *     IN_USE/AWAY → COMPLETED，settle_reason=CHECK_OUT；幂等键 (booking_id, reason, policy_version)。
+         * 提前离座释放
+         * @description IN_USE/AWAY → FINISHED，settle_reason=CHECK_OUT；幂等键 (booking_id, reason, policy_version)。
          */
         post: operations["releaseBooking"];
         delete?: never;
@@ -310,8 +305,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * 取消预约（未验证）
-         * @description 状态：未验证（契约未与实现联调）。PENDING_CHECKIN → CANCELLED，settle_reason=USER_CANCEL。
+         * 取消预约
+         * @description PENDING_CHECKIN → CANCELLED，settle_reason=USER_CANCEL。
          */
         post: operations["cancelBooking"];
         delete?: never;
@@ -328,15 +323,14 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * 我的候补列表（未验证）
-         * @description 状态：未验证（契约未与实现联调）。
+         * 我的候补列表
+         * @description 仅返回当前学生本人的候补队列条目。
          */
         get: operations["listWaitlist"];
         put?: never;
         /**
-         * 加入候补（未验证）
-         * @description 状态：未验证（契约未与实现联调）。
-         *     候补不锁座，priority 由信用优先档位与入队时间决定，不接受手工插队（DESIGN 4.3）。
+         * 加入候补
+         * @description 候补不锁座，priority 由信用优先档位与入队时间决定，不接受手工插队（DESIGN 4.3）。
          *     候补关闭时返回 409 RULE_VIOLATION，violations[0].code=FEATURE_DISABLED（API.md 1.8）。
          */
         post: operations["joinWaitlist"];
@@ -357,8 +351,8 @@ export interface paths {
         put?: never;
         post?: never;
         /**
-         * 退出候补（未验证）
-         * @description 状态：未验证（契约未与实现联调）。
+         * 退出候补
+         * @description 仅本人可退出 WAITING 或 OFFERED 状态的候补。
          */
         delete: operations["leaveWaitlist"];
         options?: never;
@@ -376,9 +370,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * 确认补位（未验证）
-         * @description 状态：未验证（契约未与实现联调）。
-         *     座位释放时服务端取队首生成待确认预约，在 expires_at 之前确认才有效；
+         * 确认补位
+         * @description 座位释放时服务端取队首生成待确认预约，在 expires_at 之前确认才有效；
          *     超时未确认顺延下一位，再调返回 409（API.md 3.4）。
          */
         post: operations["confirmWaitlist"];
@@ -542,7 +535,7 @@ export interface paths {
         };
         /**
          * 当前生效政策（未验证）
-         * @description 状态：未验证（契约未与实现联调）。学生只看到 public_params，管理员与运维看到 8 项全量参数。
+         * @description 状态：未验证（契约未与实现联调）。学生只看到 public_params，管理员与运维看到 9 项全量参数。
          */
         get: operations["getCurrentPolicy"];
         put?: never;
@@ -692,9 +685,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * 强制释放（未验证）
-         * @description 状态：未验证（契约未与实现联调）。
-         *     PENDING_CHECKIN/IN_USE/AWAY → COMPLETED，settle_reason=FORCED_RELEASE；
+         * 强制释放
+         * @description PENDING_CHECKIN/IN_USE/AWAY → FINISHED，settle_reason=FORCED_RELEASE；
          *     理由与操作者进审计（SRS 7.5.5），不自动计分。
          */
         post: operations["forceRelease"];
@@ -1049,13 +1041,13 @@ export interface components {
             /** @example 409 */
             status: number;
             code: components["schemas"]["ErrorCode"];
-            /** @example 座位 st_e2_017 在 2026-11-23T10:00:00+08:00 起 120 分钟内已被预约 */
+            /** @example 座位 st_17 在 2026-11-23T10:00:00+08:00 起 120 分钟内已被预约 */
             detail: string;
             /** @example 4b1c9f2e8a7d */
             trace_id: string;
             errors?: components["schemas"]["FieldError"][];
             violations?: components["schemas"]["Violation"][];
-            alternatives?: components["schemas"]["Alternative"][];
+            alternatives?: components["schemas"]["SeatAlternative"][];
             current_state?: components["schemas"]["BookingState"];
             appeal_id?: string;
             simulation_id?: string;
@@ -1064,7 +1056,7 @@ export interface components {
             suggested_slots?: components["schemas"]["Slot"][];
         };
         /** @enum {string} */
-        ErrorCode: "VALIDATION_FAILED" | "POLICY_PARAM_OUT_OF_RANGE" | "CONFIRMATION_REQUIRED" | "UNAUTHENTICATED" | "FORBIDDEN" | "NOT_FOUND" | "SEAT_TAKEN" | "BOOKING_STATE_CONFLICT" | "RULE_VIOLATION" | "SEAT_CODE_INVALID" | "WAITLIST_FULL" | "APPEAL_ALREADY_OPEN" | "SIMULATION_RUNNING" | "ACCOUNT_LOCKED" | "RATE_LIMITED" | "INTERNAL" | "SERVICE_UNAVAILABLE";
+        ErrorCode: "VALIDATION_FAILED" | "POLICY_PARAM_OUT_OF_RANGE" | "CONFIRMATION_REQUIRED" | "UNAUTHENTICATED" | "FORBIDDEN" | "NOT_FOUND" | "SEAT_TAKEN" | "WAITLIST_ALREADY_JOINED" | "BOOKING_STATE_CONFLICT" | "RULE_VIOLATION" | "SEAT_CODE_INVALID" | "WAITLIST_FULL" | "APPEAL_ALREADY_OPEN" | "SIMULATION_RUNNING" | "ACCOUNT_LOCKED" | "RATE_LIMITED" | "INTERNAL" | "SERVICE_UNAVAILABLE";
         FieldError: {
             /** @example duration_minutes */
             field: string;
@@ -1073,7 +1065,7 @@ export interface components {
         };
         Violation: {
             /** @enum {string} */
-            code: "CREDIT_TOO_LOW" | "DURATION_EXCEEDED" | "DAILY_LIMIT_EXCEEDED" | "QUOTA_FULL" | "SEAT_NOT_AVAILABLE" | "FEATURE_DISABLED";
+            code: "CREDIT_TOO_LOW" | "DURATION_EXCEEDED" | "DAILY_LIMIT_EXCEEDED" | "ACTIVE_BOOKING_EXISTS" | "QUOTA_FULL" | "SEAT_NOT_AVAILABLE" | "FEATURE_DISABLED";
             message: string;
         };
         /** @enum {string} */
@@ -1150,14 +1142,22 @@ export interface components {
         /** @enum {string} */
         SeatStatus: "AVAILABLE" | "BOOKED" | "CLOSED";
         Seat: {
-            /** @example st_e2_017 */
+            /** @example st_17 */
             id: string;
             /** @example E2-17 */
             label: string;
             status: components["schemas"]["SeatStatus"];
         };
+        SeatAlternative: {
+            /** @example st_17 */
+            id: string;
+            /** @example E2-17 */
+            label: string;
+            zone: components["schemas"]["ZoneRef"];
+            status?: components["schemas"]["SeatStatus"];
+        };
         SeatRef: {
-            /** @example st_e2_017 */
+            /** @example st_17 */
             id: string;
             /** @example E2-17 */
             label: string;
@@ -1235,7 +1235,7 @@ export interface components {
          * @description 六状态（SRS 5.6）。
          * @enum {string}
          */
-        BookingState: "PENDING_CHECKIN" | "IN_USE" | "AWAY" | "COMPLETED" | "NO_SHOW" | "CANCELLED";
+        BookingState: "PENDING_CHECKIN" | "IN_USE" | "AWAY" | "FINISHED" | "NO_SHOW" | "CANCELLED";
         /**
          * @description 六类结算原因（SRS 5.7），账本与幂等键都以它为键。
          * @enum {string}
@@ -1249,7 +1249,7 @@ export interface components {
             can_cancel: boolean;
         };
         Booking: {
-            /** @example bkg_7f3a91 */
+            /** @example bkg_1 */
             id: string;
             zone: components["schemas"]["ZoneRef"];
             seat: components["schemas"]["SeatRef"];
@@ -1265,8 +1265,6 @@ export interface components {
             check_in_deadline?: string;
             /** @example 12 */
             policy_version: number;
-            /** @example 0 */
-            credit_delta?: number;
             /**
              * Format: date-time
              * @example 2026-11-23T09:41:12+08:00
@@ -1275,7 +1273,7 @@ export interface components {
             actions: components["schemas"]["BookingActions"];
         };
         BookingCreate: {
-            /** @example st_e2_017 */
+            /** @example st_17 */
             seat_id: string;
             /**
              * Format: date-time
@@ -1310,7 +1308,7 @@ export interface components {
         /** @enum {string} */
         WaitlistStatus: "WAITING" | "OFFERED" | "CONFIRMED" | "EXPIRED" | "CANCELLED";
         WaitlistEntry: {
-            /** @example wl_5f2b */
+            /** @example wl_1 */
             id: string;
             zone: components["schemas"]["ZoneRef"];
             slot: components["schemas"]["Slot"];
@@ -1398,7 +1396,7 @@ export interface components {
         /** @enum {string} */
         AppealReasonType: "SYSTEM_ERROR" | "EXEMPTION" | "OTHER";
         Appeal: {
-            /** @example ap_9c31 */
+            /** @example ap_1 */
             id: string;
             /** @example cle_5531 */
             ledger_entry_id: string;
@@ -1486,10 +1484,12 @@ export interface components {
             /** @example 72 */
             advance_booking_hours: number;
         };
-        /** @description UC-12 的 8 项参数（R9）；保存时只带要改的键，其余继承当前生效版本。 */
+        /** @description UC-12 的 9 项参数（R9、R13）；保存时只带要改的键，其余继承当前生效版本。 */
         PolicyParams: {
             /** @example 15 */
             grace_period_minutes?: number;
+            /** @example 30 */
+            away_timeout_minutes?: number;
             max_booking_minutes?: components["schemas"]["BookingLimits"];
             /** @example 60 */
             credit_threshold?: number;
