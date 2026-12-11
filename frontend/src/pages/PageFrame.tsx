@@ -2,10 +2,8 @@ import { CalendarDays, ChartNoAxesCombined, CircleHelp, Gavel, LayoutGrid, LogOu
 import type { ReactNode } from 'react'
 import { NavLink } from 'react-router'
 import { apiPost } from '../api/client'
-import { authOptions, clearSession, readSession } from '../auth/session'
+import { clearSession, readSession, useSession } from '../auth/session'
 import Brand from './Brand'
-import RequestError from './RequestError'
-import { useWrite } from './requestState'
 
 const navIcons = {
   '/student': Search,
@@ -22,16 +20,14 @@ export default function PageFrame({ title, links = [], children }: {
   links?: ReadonlyArray<{ to: string; label: string }>
   children: ReactNode
 }) {
-  const logout = useWrite()
-  const session = readSession()
-  async function signOut() {
+  const session = useSession()
+  function signOut() {
     const active = readSession()
-    if (!active) return clearSession()
-    const done = await logout.run(async (_, signal) => {
-      await apiPost('/auth/logout', undefined, authOptions(signal))
-      return true
-    })
-    if (done || Date.parse(active.expires_at) <= Date.now()) clearSession(active)
+    if (active) {
+      void apiPost('/auth/logout', undefined, { signal: AbortSignal.timeout(5_000), token: active.access_token })
+        .catch(() => { /* Server logout is best effort; local access is revoked immediately. */ })
+    }
+    clearSession(active)
   }
   return (
     <div className="min-h-svh">
@@ -46,15 +42,14 @@ export default function PageFrame({ title, links = [], children }: {
             })}
           </nav>}
           <div className="ml-auto flex min-w-0 flex-1 items-center justify-end gap-2 text-sm lg:flex-none">
-            <span className="hidden rounded-full bg-canvas px-3 py-0.5 text-xs sw-muted sm:inline">{session?.role}</span>
+            <span className="hidden rounded-full bg-canvas px-3 py-0.5 text-xs sw-muted sm:inline">{session && { STUDENT: '学生', ADMIN: '管理员', OPERATOR: '运维' }[session.role]}</span>
             <span className="max-w-24 truncate text-heading sm:max-w-40" title={session?.user.display_name}>{session?.user.display_name}</span>
             <span className="hidden size-8 items-center justify-center rounded-full bg-blue-100 font-semibold text-blue-800 sm:inline-flex" aria-hidden="true">{session?.user.display_name.slice(0, 1)}</span>
-            <button type="button" className="sw-nav px-2" aria-label="退出登录" title="退出登录" onClick={signOut} disabled={logout.pending}><LogOut aria-hidden="true" size={18} /></button>
+            <button type="button" className="sw-nav px-2" aria-label="退出登录" title="退出登录" onClick={signOut}><LogOut aria-hidden="true" size={18} /></button>
           </div>
         </div>
       </header>
       <main id="main-content" tabIndex={-1} className="mx-auto max-w-288 space-y-5 px-3 py-4 sm:space-y-6 sm:px-4 sm:py-8">
-        <RequestError error={logout.error} />
         {children}
       </main>
     </div>

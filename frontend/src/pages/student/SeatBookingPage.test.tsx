@@ -35,9 +35,14 @@ test('三次点击预约，单击打开我的预约，座位码签到和主动�
   click(find)
   click(await screen.findByRole('button', { name: 'E-01 · 可约' }))
   expect(screen.getByRole('heading', { name: '确认预约信息' })).toBeTruthy()
+  expect(screen.getByText(/提交预约后，请于开始时间后的签到宽限期内/)).toBeTruthy()
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'E-03 · 暂不开放' }).disabled).toBe(true)
+  expect(screen.getByText('学生')).toBeTruthy()
   click(screen.getByRole('button', { name: '确认预约' }))
   expect(await screen.findByRole('heading', { name: '预约已提交' })).toBeTruthy()
   expect(bookingClicks).toBe(3)
+  expect(screen.getByText('东区 · E-01 · 2030-03-18 10:00 – 11:00')).toBeTruthy()
+  expect(screen.getByText(/请于 10:00 – 10:15 到达现场.*逾期未签到将自动释放座位并扣减信用分。/)).toBeTruthy()
 
   fireEvent.click(screen.getByRole('link', { name: '我的预约' }))
   const card = within((await screen.findAllByRole('heading', { name: '东区 · E-01' }))[0].closest('article')!)
@@ -46,8 +51,10 @@ test('三次点击预约，单击打开我的预约，座位码签到和主动�
   fireEvent.click(code)
   fireEvent.change(code, { target: { value: 'demo-E-01' } })
   fireEvent.click(card.getByRole('button', { name: '签到' }))
-  fireEvent.click(await card.findByText('查看拒绝原因'))
-  expect(card.getByText(/尚未到预约开始时间/)).toBeTruthy()
+  expect(await card.findByText(/尚未到预约开始时间/)).toBeTruthy()
+  expect(card.queryByText(/HTTP|PENDING_CHECKIN|追踪编号/)).toBeNull()
+  expect(card.getByText('签到窗口：10:00 – 10:15（逾期未签到将自动释放并扣分）')).toBeTruthy()
+  expect(card.getByText('到达座位后输入现场座位码即可完成签到。')).toBeTruthy()
   vi.setSystemTime(new Date('2030-03-18T10:00:00+08:00'))
   fireEvent.click(card.getByRole('button', { name: '签到' }))
   fireEvent.click(await card.findByRole('button', { name: '暂离' }))
@@ -56,7 +63,8 @@ test('三次点击预约，单击打开我的预约，座位码签到和主动�
   fireEvent.click(card.getByRole('button', { name: '主动离座' }))
   await card.findByText('已结束')
   fireEvent.click(card.getByText('查看释放来源'))
-  expect(card.getByText('本人主动离座（CHECK_OUT）').closest('details')?.open).toBe(true)
+  expect(card.getByText('本人主动离座').closest('details')?.open).toBe(true)
+  expect(card.queryByText(/CHECK_OUT/)).toBeNull()
 })
 
 test('北京时间当天已过的半小时选项不能用于查看或提交', async () => {
@@ -80,7 +88,7 @@ test('北京时间当天已过的半小时选项不能用于查看或提交', as
   expect(fetcher.mock.calls.some(([url, init]) => url === '/api/v1/bookings' && init?.method === 'POST')).toBe(false)
 })
 
-test('409 展开真实原因、网络失败重复点击共用幂等键、点击备选重查后换座换键', async () => {
+test('409 直接显示真实原因、网络失败重复点击共用幂等键、点击备选重查后换座换键', async () => {
   vi.setSystemTime(new Date('2030-03-19T09:50:00+08:00'))
   vi.stubEnv('DEV', true)
   vi.stubEnv('VITE_SEATWISE_MOCK', 'false')
@@ -113,8 +121,8 @@ test('409 展开真实原因、网络失败重复点击共用幂等键、点击�
   failNetwork(new Error('测试网络中断'))
   await screen.findByRole('alert')
   fireEvent.click(screen.getByRole('button', { name: '确认预约' }))
-  fireEvent.click(await screen.findByText('查看拒绝原因'))
-  expect(screen.getByText('该座位已被占用。请选择可用备选或重新查看座位。').closest('details')?.open).toBe(true)
+  expect(await screen.findByText('该座位已被占用。请选择可用备选或重新查看座位。')).toBeTruthy()
+  expect(screen.queryByText(/HTTP 409|SEAT_TAKEN/)).toBeNull()
   const eastOptions = screen.getAllByRole('button', { name: /查看备选：东区/ })
   vi.setSystemTime(new Date('2030-03-19T10:00:01+08:00'))
   fireEvent.click(eastOptions[0])
@@ -167,4 +175,31 @@ test('超出日期范围的时长不会发出查询或导致确认页崩溃', as
   fireEvent.click(find)
   expect(screen.getByRole('alert').textContent).toMatch(/有效日期/)
   expect(fetcher.mock.calls.some(([url]) => /\/seats/.test(url))).toBe(false)
+})
+
+
+test.each([true, false])('跨日成功卡片显示结束日期，签到截止字段存在：%s', async (hasDeadline) => {
+  vi.setSystemTime(new Date('2030-03-25T20:50:00+08:00'))
+  vi.stubEnv('VITE_SEATWISE_MOCK', 'false')
+  const identity = { role: 'STUDENT' as const, access_token: 'token', expires_at: '2030-03-26T06:00:00+08:00', user: { id: 'student', display_name: '学生', credit_score: 100 } }
+  writeSession(identity)
+  vi.stubGlobal('fetch', async (url: string) => {
+    if (url.startsWith('/api/v1/zones?')) return Response.json({ items: [{ id: 'night', name: '夜读区', open_from: '00:00', open_to: '23:59', seat_total: 1, seat_available: 1 }] })
+    if (url.startsWith('/api/v1/zones/night/seats')) return Response.json({ seats: [{ id: 'night-01', label: 'N-01', status: 'AVAILABLE' }] })
+    return Response.json({ id: 'night-booking', zone: { id: 'night', name: '夜读区' }, seat: { id: 'night-01', label: 'N-01' },
+      slot: { start: '2030-03-25T23:30:00+08:00', end: '2030-03-26T00:30:00+08:00' }, state: 'PENDING_CHECKIN', policy_version: 12,
+      ...(hasDeadline ? { check_in_deadline: '2030-03-25T23:45:00+08:00' } : {}),
+      actions: { can_check_in: true, can_away: false, can_release: false, can_cancel: true },
+    }, { status: 201 })
+  })
+  renderStudent()
+  const find = screen.getByRole<HTMLButtonElement>('button', { name: '查看座位' })
+  await waitFor(() => expect(find.disabled).toBe(false))
+  fireEvent.change(screen.getByRole('combobox', { name: '开始时间' }), { target: { value: '23:30' } })
+  fireEvent.click(find)
+  fireEvent.click(await screen.findByRole('button', { name: 'N-01 · 可约' }))
+  expect(screen.getByText('23:30 – 2030-03-26 00:30')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: '确认预约' }))
+  expect(await screen.findByText('夜读区 · N-01 · 2030-03-25 23:30 – 2030-03-26 00:30')).toBeTruthy()
+  expect(screen.getByText(hasDeadline ? /请于 23:30 – 23:45 到达现场/ : /请在预约开始后的签到宽限期内到达现场/)).toBeTruthy()
 })

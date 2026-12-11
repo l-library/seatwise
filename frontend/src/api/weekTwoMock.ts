@@ -1,3 +1,4 @@
+import { readSession } from '../auth/session'
 import { demoZoneStatus } from './demo'
 import type { components } from './schema'
 
@@ -26,6 +27,7 @@ const accounts = new Map<string, { role: Schema['Role']; name: string }>([
   ['admin', { role: 'ADMIN', name: '演示管理员' }],
 ])
 const sessions = new Map<string, Session>()
+let canRestoreSession = true
 const replay = new Map<string, { fingerprint: string; response: Response }>()
 const zones = new Map<string, Facility>([
   ['zn_east', { zone: { id: 'zn_east', name: '东区', open_from: '08:00', open_to: '22:00', seat_total: 3, seat_available: 2 }, capacity: 12, status: demoZoneStatus.open, seats: [
@@ -482,6 +484,14 @@ function read(path: string, search: URLSearchParams, me: Session) {
 
 export async function mockFetch(url: string, init: RequestInit = {}): Promise<Response> {
   init.signal?.throwIfAborted()
+  // Restore once on first use, never resurrect a token revoked by demo logout.
+  if (canRestoreSession && sessions.size === 0) {
+    canRestoreSession = false
+    const restored = readSession()
+    if (restored && Date.parse(restored.expires_at) > Date.now() && restored.access_token.startsWith('demo-token_') && accounts.get(restored.user.id)?.role === restored.role) {
+      sessions.set(restored.access_token, restored)
+    }
+  }
   const { pathname, searchParams } = new URL(url, 'https://seatwise.local')
   if (!pathname.startsWith(`${base}/`)) return missing()
   const path = pathname.slice(base.length)

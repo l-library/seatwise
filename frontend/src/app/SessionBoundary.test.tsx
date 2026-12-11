@@ -9,13 +9,14 @@ const issue = (token: string) => ({ access_token: token, role: 'ADMIN' as const,
   expires_at: new Date(Date.now() + 8 * 3_600_000).toISOString(), user: { id: 'admin', display_name: '测试管理员', credit_score: 100 } })
 const unauthorized = () => new Response(null, { status: 401 })
 const panes = () => {
+  window.history.replaceState(null, '', '/admin')
   const router = createMemoryRouter(routes, { initialEntries: ['/earlier', '/admin'] })
   render(<RouterProvider router={router} />)
   return router
 }
 const data = () => Response.json({ window: { from: '2030-03-01', to: '2030-03-02' }, metric_version: '保护数据', metrics: [] })
 
-afterEach(() => { cleanup(); clearSession(); vi.unstubAllEnvs(); vi.useRealTimers() })
+afterEach(() => { cleanup(); clearSession(); window.history.replaceState(null, '', '/'); vi.unstubAllEnvs(); vi.useRealTimers() })
 
 test('活动路由收到当前 bearer 401 后移除保护数据并替换而非追加历史', async () => {
   vi.stubEnv('VITE_SEATWISE_MOCK', 'false')
@@ -32,6 +33,8 @@ test('活动路由收到当前 bearer 401 后移除保护数据并替换而非�
   expect(router.state.historyAction).toBe('REPLACE')
   expect(screen.queryByText(/保护数据/)).toBeNull()
   expect(readSession()).toBeNull()
+  expect(screen.getByText('登录已过期，请重新登录。')).toBeTruthy()
+  expect(window.sessionStorage.getItem('seatwise.auth.return_to')).toBe('/admin')
   await act(() => router.navigate(-1))
   expect(router.state.location.pathname).toBe('/earlier')
 })
@@ -66,7 +69,7 @@ test('旧会话迟到的 401 不会清空后来在登录表单创建的新会话
   expect(readSession()?.access_token).toBe('new')
 })
 
-test('退出请求失败时若会话已过期仍替换为登录路由', async () => {
+test('退出请求挂起时立即清理本地会话并替换路由，后续失败不影响退出', async () => {
   vi.stubEnv('VITE_SEATWISE_MOCK', 'false')
   const start = new Date('2030-03-18T09:00:00+08:00')
   vi.setSystemTime(start)
@@ -77,9 +80,26 @@ test('退出请求失败时若会话已过期仍替换为登录路由', async ()
     : Promise.resolve(url.startsWith('/api/v1/admin/overview') ? data() : Response.json({ items: [], rows: [] })))
   const router = panes()
   fireEvent.click(await screen.findByRole('button', { name: '退出登录' }))
-  vi.setSystemTime(start.getTime() + 8 * 3_600_000)
-  await act(async () => fail(new Error('连接中断')))
   await screen.findByRole('button', { name: '登录' })
   expect(router.state.historyAction).toBe('REPLACE')
   expect(router.state.location.pathname).toBe('/login')
+  expect(readSession()).toBeNull()
+  expect(window.sessionStorage.getItem('seatwise.auth.session')).toBeNull()
+  expect(screen.queryByText('登录已过期，请重新登录。')).toBeNull()
+  await act(async () => fail(new Error('连接中断')))
+  expect(router.state.location.pathname).toBe('/login')
+})
+
+
+test('活动会话超时自动回登录页并保留当前路径及筛选', async () => {
+  vi.stubEnv('VITE_SEATWISE_MOCK', 'false')
+  vi.stubGlobal('fetch', (url: string) => Promise.resolve(url.startsWith('/api/v1/admin/overview') ? data() : Response.json({ items: [], rows: [] })))
+  window.history.replaceState(null, '', '/admin?from=test#overview')
+  writeSession({ ...issue('short'), expires_at: new Date(Date.now() + 1_000).toISOString() })
+  const router = createMemoryRouter(routes, { initialEntries: ['/admin?from=test#overview'] })
+  render(<RouterProvider router={router} />)
+  await screen.findByText(/保护数据/)
+  await screen.findByText('登录已过期，请重新登录。', {}, { timeout: 2_000 })
+  expect(router.state.location.pathname).toBe('/login')
+  expect(window.sessionStorage.getItem('seatwise.auth.return_to')).toBe('/admin?from=test#overview')
 })

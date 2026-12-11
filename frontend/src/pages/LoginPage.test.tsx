@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
-import { MemoryRouter } from 'react-router'
+import { createMemoryRouter, MemoryRouter, RouterProvider } from 'react-router'
 import { afterEach, expect, test, vi } from 'vitest'
 import { clearSession, readSession } from '../auth/session'
 import LoginPage from './LoginPage'
@@ -48,8 +48,37 @@ test('即使生产配置了演示 flag，也不显示演示身份，真实登录
   fireEvent.change(screen.getByLabelText('密码'), { target: { value: 'demo' } })
   fireEvent.click(screen.getByRole('button', { name: '登录' }))
   const error = within(await screen.findByRole('alert'))
-  fireEvent.click(error.getByText('查看失败原因'))
-  expect(error.getByText('账号或密码不匹配。').closest('details')?.open).toBe(true)
+  expect(error.getByText('账号或密码不匹配。')).toBeTruthy()
+  expect(error.queryByText('技术信息')).toBeNull()
+  expect(error.queryByText(/HTTP|UNAUTHENTICATED|login-test/)).toBeNull()
   expect(fetcher).toHaveBeenCalledWith('/api/v1/auth/login', expect.objectContaining({ method: 'POST' }))
   expect(readSession()).toBeNull()
+})
+
+
+test.each([
+  ['/student/bookings?page=2#check-in', '/student/bookings?page=2#check-in'],
+  ['/admin', '/student'], ['/student-other', '/student'],
+  ['https://example.com/student', '/student'], ['//example.com/student', '/student'],
+  ['/student/../admin', '/student'], ['/student/%2e%2e/admin', '/student'],
+])('过期后重新登录，只回跳本角色页面：%s', async (returnTo, expected) => {
+  vi.stubEnv('VITE_SEATWISE_MOCK', 'false')
+  window.sessionStorage.setItem('seatwise.auth.expired', 'true')
+  window.sessionStorage.setItem('seatwise.auth.return_to', returnTo)
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({
+    access_token: 'new-token', role: 'STUDENT', expires_at: new Date(Date.now() + 3_600_000).toISOString(),
+    user: { id: 'student', display_name: '学生', credit_score: 100 },
+  })))
+  const router = createMemoryRouter([{ path: '/login', Component: LoginPage }, { path: '*', element: <p>已返回</p> }], { initialEntries: ['/login'] })
+  render(<RouterProvider router={router} />)
+  expect(screen.getByText('登录已过期，请重新登录。')).toBeTruthy()
+  expect(screen.getByText('校园图书馆座位预约、现场签到与信用管理平台。')).toBeTruthy()
+  fireEvent.change(screen.getByLabelText('账号'), { target: { value: 'student' } })
+  fireEvent.change(screen.getByLabelText('密码'), { target: { value: 'demo' } })
+  fireEvent.click(screen.getByRole('button', { name: '登录' }))
+  await screen.findByText('已返回')
+  const location = router.state.location
+  expect(location.pathname + location.search + location.hash).toBe(expected)
+  expect(window.sessionStorage.getItem('seatwise.auth.expired')).toBeNull()
+  expect(window.sessionStorage.getItem('seatwise.auth.return_to')).toBeNull()
 })

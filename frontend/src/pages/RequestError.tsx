@@ -1,7 +1,9 @@
 import { Link } from 'react-router'
 import { ApiError } from '../api/client'
+import { useSession } from '../auth/session'
 
 export default function RequestError({ error, retry }: { error: unknown; retry?: () => void }) {
+  const role = useSession()?.role
   if (error === undefined) return null
   const api = error instanceof ApiError ? error : undefined
   const problem = api?.problem
@@ -12,18 +14,18 @@ export default function RequestError({ error, retry }: { error: unknown; retry?:
     : api && api.status < 500 ? '请核对信息后重试。' : '请检查服务连接后重试。'
   return (
     <div className="sw-error" role="alert">
-      <p className="font-semibold">{api?.title ?? '请求未完成'}。{next}</p>
-      <details className="mt-2">
-        <summary>查看{api?.status === 409 || api?.status === 403 ? '拒绝' : '失败'}原因</summary>
-        <p>{api?.detail || (error instanceof Error ? error.message : '没有收到更多错误信息。')}</p>
+      <p className="font-semibold">{api?.detail || `${api?.title ?? '请求未完成'}。${next}`}</p>
+      {problem?.errors?.map(({ field, message }, index) => <p key={index}>{role && role !== 'STUDENT' && field ? `${field}：${message}` : message}</p>)}
+      {problem?.violations?.map(({ message }, index) => <p key={index}>{message}</p>)}
+      {problem?.retry_after_seconds !== undefined && <p>请在 {problem.retry_after_seconds} 秒后重试。</p>}
+      {(role === 'ADMIN' || role === 'OPERATOR') && <details className="mt-2">
+        <summary>技术信息</summary>
         {api && <p>HTTP {api.status}{api.code ? ` · ${api.code}` : ''}</p>}
-        {problem?.errors?.map(({ field, message }, index) => <p key={index}>{field}：{message}</p>)}
-        {problem?.violations?.map(({ code, message }, index) => <p key={index}>{message}（{code}）</p>)}
+        {!api && error instanceof Error && <p>{error.message}</p>}
         {problem?.current_state && <p>当前状态：{problem.current_state}</p>}
         {problem?.appeal_id && <p>已有工单：{problem.appeal_id}</p>}
-        {problem?.retry_after_seconds !== undefined && <p>请在 {problem.retry_after_seconds} 秒后重试。</p>}
         {api?.trace_id && <p>追踪编号：{api.trace_id}</p>}
-      </details>
+      </details>}
       {api?.status === 401 ? <Link className="sw-link" to="/login">重新登录</Link>
         : retry && <button type="button" className="sw-button mt-2" onClick={retry}>重试</button>}
     </div>
