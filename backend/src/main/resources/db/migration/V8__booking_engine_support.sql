@@ -1,36 +1,7 @@
--- SRS 5.4/5.6/5.7 and 7.3.1: persist policy snapshots and lifecycle deadlines for booking writes.
--- API.md 3.6 defaults; a configured away timeout is required for UC-04.
-INSERT INTO policy_version (version, params, status, effective_at, operator, reason)
-SELECT
-    COALESCE(MAX(version), 0) + 1,
-    JSON_OBJECT(
-        'grace_period_minutes', 15,
-        'away_timeout_minutes', 30,
-        'max_booking_minutes', JSON_OBJECT('single', 240, 'daily', 480),
-        'credit_threshold', 60,
-        'oversell_ratio_max', 0,
-        'waitlist_capacity_per_slot', 20,
-        'waitlist_confirm_timeout_minutes', 10,
-        'credit_priority_tiers', JSON_ARRAY(
-            JSON_OBJECT('min_score', 95, 'advance_booking_hours', 72),
-            JSON_OBJECT('min_score', 85, 'advance_booking_hours', 48)
-        ),
-        'peak_rotation_interval_minutes', 120,
-        'credit_rule_deltas', JSON_OBJECT(
-            'NO_SHOW', -5,
-            'AWAY_TIMEOUT', -2,
-            'CHECK_OUT', 1,
-            'SESSION_END', 0,
-            'USER_CANCEL', 0,
-            'FORCED_RELEASE', 0
-        )
-    ),
-    'ACTIVE',
-    UTC_TIMESTAMP(),
-    'system',
-    'Initial policy'
-FROM policy_version
-HAVING COALESCE(SUM(CASE WHEN status = 'ACTIVE' THEN 1 ELSE 0 END), 0) = 0;
+-- V6 provides the active policy baseline; preserve its version and rule keys.
+UPDATE policy_version
+SET params = JSON_SET(params, '$.away_timeout_minutes', 30)
+WHERE JSON_EXTRACT(params, '$.away_timeout_minutes') IS NULL;
 
 ALTER TABLE booking
     ADD COLUMN policy_version INT UNSIGNED NULL COMMENT '预约创建时的政策版本',

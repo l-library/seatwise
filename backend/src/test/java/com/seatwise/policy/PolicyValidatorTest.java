@@ -13,6 +13,7 @@ class PolicyValidatorTest {
     private static Map<String, Object> baseline() {
         Map<String, Object> params = new LinkedHashMap<>();
         params.put("grace_period_minutes", 15);
+        params.put("away_timeout_minutes", 30);
         params.put("max_booking_minutes", Map.of("single", 240, "daily", 480));
         params.put("credit_threshold", 60);
         params.put("oversell_ratio_max", 0.05);
@@ -40,6 +41,18 @@ class PolicyValidatorTest {
 
         assertEquals(List.of(Map.of("field", "grace_period_minutes",
                 "message", "必须在 5 到 30 之间")), errors);
+    }
+
+    @Test
+    void awayTimeoutOutsideRangeIsRejected() {
+        Map<String, Object> params = baseline();
+        params.put("away_timeout_minutes", 61);
+
+        List<Map<String, String>> errors = PolicyValidator.validate(params);
+
+        assertTrue(errors.contains(Map.of(
+                "field", "away_timeout_minutes",
+                "message", "必须在 5 到 60 之间")));
     }
 
     @Test

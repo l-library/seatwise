@@ -1,5 +1,8 @@
 package com.seatwise.booking;
 
+import com.seatwise.common.IdempotencyService;
+import com.seatwise.common.PageResponse;
+import com.seatwise.common.Times;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
@@ -7,12 +10,15 @@ import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.jdbc.support.KeyHolder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.event.TransactionPhase;
 import org.springframework.transaction.event.TransactionalEventListener;
@@ -20,17 +26,21 @@ import org.springframework.transaction.event.TransactionalEventListener;
 @Service
 public class WaitlistService {
 
+    private static final Logger log = LoggerFactory.getLogger(WaitlistService.class);
     private final BookingEngineService bookingEngineService;
     private final JdbcTemplate jdbcTemplate;
     private final ApplicationEventPublisher eventPublisher;
+    private final IdempotencyService idempotencyService;
 
     public WaitlistService(
             BookingEngineService bookingEngineService,
             JdbcTemplate jdbcTemplate,
-            ApplicationEventPublisher eventPublisher) {
+            ApplicationEventPublisher eventPublisher,
+            IdempotencyService idempotencyService) {
         this.bookingEngineService = bookingEngineService;
         this.jdbcTemplate = jdbcTemplate;
         this.eventPublisher = eventPublisher;
+        this.idempotencyService = idempotencyService;
     }
 
     @Transactional
@@ -99,6 +109,26 @@ public class WaitlistService {
         return getEntry(id.longValue());
     }
 
+    public PageResponse<WaitlistEntry> listForUser(String userId, int requestedPage, int requestedSize) {
+        int size = Math.min(Math.max(requestedSize, 1), 100);
+        int page = Math.max(requestedPage, 0);
+        List<Long> ids = jdbcTemplate.query(
+                """
+                SELECT id FROM waiting_list_entry
+                WHERE user_id = ? ORDER BY enqueued_at DESC, id DESC LIMIT ? OFFSET ?
+                """,
+                (resultSet, rowNumber) -> resultSet.getLong(1),
+                userId,
+                size,
+                (long) page * size);
+        List<WaitlistEntry> entries = ids.stream().map(this::getEntry).toList();
+        Long total = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM waiting_list_entry WHERE user_id = ?",
+                Long.class,
+                userId);
+        return new PageResponse<>(entries, page, size, total == null ? 0 : total);
+    }
+
     @Transactional
     public void leave(long entryId, String userId) {
         WaitlistEntry entry = getEntryForUpdate(entryId);
@@ -120,14 +150,15 @@ public class WaitlistService {
             String userId,
             String idempotencyKey) {
         requireIdempotencyKey(idempotencyKey);
-        Replay replay = findReplay(idempotencyKey);
+        IdempotencyService.Replay replay = idempotencyService.findClientKey(idempotencyKey).orElse(null);
         if (replay != null) {
             if (!"CONFIRM".equals(replay.operation())) {
                 throw new BookingEngineException(
                         "VALIDATION_FAILED",
                         "Idempotency-Key has already been used for a different operation");
             }
-            BookingEngineService.BookingRecord booking = bookingEngineService.getBooking(replay.bookingId());
+            BookingEngineService.BookingRecord booking =
+                    bookingEngineService.getBooking(Long.parseLong(replay.resultRef()));
             requireOwner(booking.userId(), userId);
             return booking;
         }
@@ -144,13 +175,10 @@ public class WaitlistService {
             throw new BookingEngineException("BOOKING_STATE_CONFLICT", "Waitlist offer is no longer valid");
         }
         BookingEngineService.BookingRecord booking = bookingEngineService.getBooking(entry.offeredBookingId());
-        jdbcTemplate.update(
-                """
-                INSERT INTO idempotency (client_key, business_key, op, version, result_ref)
-                VALUES (?, ?, 'CONFIRM', ?, ?)
-                """,
+        idempotencyService.recordClientKey(
                 idempotencyKey,
                 Long.toString(entryId),
+                "CONFIRM",
                 Integer.toString(booking.policyVersion()),
                 Long.toString(booking.id()));
         return booking;
@@ -185,18 +213,72 @@ public class WaitlistService {
         return expired;
     }
 
-    @TransactionalEventListener(phase = TransactionPhase.BEFORE_COMMIT)
     @Transactional
+    public int processAvailableWaitlists(int requestedBatchSize, LocalDateTime now) {
+        int batchSize = Math.min(requestedBatchSize, 200);
+        if (batchSize < 1) {
+            throw new IllegalArgumentException("Batch size must be positive");
+        }
+        List<WaitlistSlot> slots = jdbcTemplate.query(
+                """
+                SELECT zone_id, slot_start, slot_end
+                FROM waiting_list_entry
+                WHERE status = 'WAITING' AND slot_start > ?
+                GROUP BY zone_id, slot_start, slot_end
+                ORDER BY MIN(enqueued_at), zone_id, slot_start
+                LIMIT ?
+                """,
+                (resultSet, rowNumber) -> new WaitlistSlot(
+                        resultSet.getString("zone_id"),
+                        resultSet.getTimestamp("slot_start").toLocalDateTime(),
+                        resultSet.getTimestamp("slot_end").toLocalDateTime()),
+                now,
+                batchSize);
+        int offered = 0;
+        for (WaitlistSlot slot : slots) {
+            List<Long> seatIds = jdbcTemplate.query(
+                    "SELECT id FROM seat WHERE zone_id = ? AND status = 'ACTIVE' ORDER BY label",
+                    (resultSet, rowNumber) -> resultSet.getLong(1),
+                    slot.zoneId());
+            for (Long seatId : seatIds) {
+                if (bookingEngineService.seatAvailable(seatId, slot.slotStart(), slot.slotEnd())
+                        && tryOffer(new SeatReleasedEvent(
+                                slot.zoneId(),
+                                seatId,
+                                slot.slotStart(),
+                                slot.slotEnd()))) {
+                    offered++;
+                    break;
+                }
+            }
+        }
+        return offered;
+    }
+
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void onSeatReleased(SeatReleasedEvent event) {
+        try {
+            tryOffer(event);
+        } catch (RuntimeException exception) {
+            log.error(
+                    "Could not process waitlist after seat {} was released for {}",
+                    event.seatId(),
+                    event.slotStart(),
+                    exception);
+        }
+    }
+
+    private boolean tryOffer(SeatReleasedEvent event) {
         if (!event.slotStart().isAfter(LocalDateTime.now(ZoneOffset.UTC))) {
-            return;
+            return false;
         }
         List<Long> lockedSeats = jdbcTemplate.query(
                 "SELECT id FROM seat WHERE id = ? AND status = 'ACTIVE' FOR UPDATE",
                 (resultSet, rowNumber) -> resultSet.getLong(1),
                 event.seatId());
         if (lockedSeats.isEmpty()) {
-            return;
+            return false;
         }
         BookingEngineService.Policy policy = bookingEngineService.currentPolicy();
         List<Long> queue = jdbcTemplate.query(
@@ -222,104 +304,40 @@ public class WaitlistService {
             if (duration > policy.singleBookingMinutes()
                     || bookingEngineService.dailyMinutes(entry.userId(), event.slotStart()) + duration
                             > policy.dailyBookingMinutes()
-                    || !seatAvailable(event.seatId(), event.slotStart(), event.slotEnd())) {
+                    || !bookingEngineService.seatAvailable(event.seatId(), event.slotStart(), event.slotEnd())) {
                 continue;
             }
-            long bookingId = createOffer(entry, event.seatId(), policy);
+            BookingEngineService.BookingRecord offeredBooking = bookingEngineService.createWaitlistOffer(
+                    entry.userId(),
+                    event.seatId(),
+                    entry.slotStart(),
+                    entry.slotEnd(),
+                    policy);
             jdbcTemplate.update(
                     """
                     UPDATE waiting_list_entry
                     SET status = 'OFFERED', offered_booking_id = ?, expires_at = ?
                     WHERE id = ? AND status = 'WAITING'
                     """,
-                    bookingId,
+                    offeredBooking.id(),
                     LocalDateTime.now(ZoneOffset.UTC).plusMinutes(policy.waitlistConfirmTimeoutMinutes()),
                     entryId);
-            jdbcTemplate.update(
-                    "INSERT INTO booking_event (booking_id, event, actor) VALUES (?, 'WAITLIST_OFFERED', 'worker')",
-                    bookingId);
-            jdbcTemplate.update(
-                    """
-                    INSERT INTO idempotency (business_key, op, version, result_ref)
-                    VALUES (?, 'WAITLIST_OFFER', ?, ?)
-                    """,
+            idempotencyService.recordBusinessResult(
                     Long.toString(entryId),
+                    "WAITLIST_OFFER",
                     Integer.toString(policy.version()),
-                    Long.toString(bookingId));
-            return;
+                    Long.toString(offeredBooking.id()));
+            return true;
         }
-    }
-
-    private long createOffer(
-            WaitlistEntry entry,
-            long seatId,
-            BookingEngineService.Policy policy) {
-        LocalDateTime deadline = entry.slotStart().plusMinutes(policy.gracePeriodMinutes());
-        KeyHolder keyHolder = new GeneratedKeyHolder();
-        jdbcTemplate.update(connection -> {
-            java.sql.PreparedStatement statement = connection.prepareStatement(
-                    """
-                    INSERT INTO booking
-                        (user_id, seat_id, slot_start, slot_end, state, policy_version,
-                         grace_period_minutes, check_in_deadline)
-                    VALUES (?, ?, ?, ?, 'PENDING_CHECKIN', ?, ?, ?)
-                    """,
-                    new String[] {"id"});
-            statement.setString(1, entry.userId());
-            statement.setLong(2, seatId);
-            statement.setObject(3, entry.slotStart());
-            statement.setObject(4, entry.slotEnd());
-            statement.setInt(5, policy.version());
-            statement.setInt(6, policy.gracePeriodMinutes());
-            statement.setObject(7, deadline);
-            return statement;
-        }, keyHolder);
-        Number id = keyHolder.getKey();
-        if (id == null) {
-            throw new IllegalStateException("Database did not return the offered booking ID");
-        }
-        return id.longValue();
-    }
-
-    private boolean seatAvailable(long seatId, LocalDateTime start, LocalDateTime end) {
-        Integer active = jdbcTemplate.queryForObject(
-                "SELECT COUNT(*) FROM seat WHERE id = ? AND status = 'ACTIVE'",
-                Integer.class,
-                seatId);
-        if (active == null || active == 0) {
-            return false;
-        }
-        Integer count = jdbcTemplate.queryForObject(
-                """
-                SELECT COUNT(*) FROM booking
-                WHERE seat_id = ? AND state IN ('PENDING_CHECKIN', 'IN_USE', 'AWAY')
-                  AND slot_start < ? AND slot_end > ?
-                """,
-                Integer.class,
-                seatId,
-                end,
-                start);
-        return count != null && count == 0;
+        return false;
     }
 
     private void cancelOffer(WaitlistEntry entry) {
         if (entry.offeredBookingId() == null) {
             return;
         }
-        int updated = jdbcTemplate.update(
-                """
-                UPDATE booking SET state = 'CANCELLED', settle_reason = 'USER_CANCEL',
-                    updated_at = CURRENT_TIMESTAMP
-                WHERE id = ? AND state = 'PENDING_CHECKIN'
-                """,
-                entry.offeredBookingId());
-        if (updated == 1) {
-            jdbcTemplate.update(
-                    "INSERT INTO booking_event (booking_id, event, actor) "
-                            + "VALUES (?, 'WAITLIST_OFFER_CANCELLED', 'worker')",
-                    entry.offeredBookingId());
-            publishReleased(entry);
-        }
+        bookingEngineService.cancelWaitlistOffer(entry.offeredBookingId());
+        publishReleased(entry);
     }
 
     private void publishReleased(WaitlistEntry entry) {
@@ -347,7 +365,7 @@ public class WaitlistService {
 
     private static String waitlistQuery() {
         return """
-                SELECT id, zone_id, slot_start, slot_end, user_id, priority, status,
+                SELECT id, zone_id, slot_start, slot_end, user_id, priority, status, enqueued_at,
                        offered_booking_id, expires_at
                 FROM waiting_list_entry
                 """;
@@ -367,17 +385,25 @@ public class WaitlistService {
                 resultSet.getInt("priority"),
                 resultSet.getString("status"),
                 nullableBookingId,
-                expiresAt == null ? null : expiresAt.toLocalDateTime());
+                expiresAt == null ? null : expiresAt.toLocalDateTime(),
+                resultSet.getTimestamp("enqueued_at").toLocalDateTime());
     }
 
-    private Replay findReplay(String key) {
-        List<Replay> results = jdbcTemplate.query(
-                "SELECT op, result_ref FROM idempotency WHERE client_key = ?",
-                (resultSet, rowNumber) -> new Replay(
-                        resultSet.getString("op"),
-                        Long.valueOf(resultSet.getString("result_ref"))),
-                key);
-        return results.isEmpty() ? null : results.get(0);
+    public MapView toView(WaitlistEntry entry) {
+        String zoneName = jdbcTemplate.queryForObject(
+                "SELECT name FROM zone WHERE id = ?",
+                String.class,
+                entry.zoneId());
+        return new MapView(
+                "wl_" + entry.id(),
+                entry.zoneId(),
+                zoneName,
+                Times.utc(entry.slotStart()),
+                Times.utc(entry.slotEnd()),
+                entry.priority(),
+                Times.utc(entry.enqueuedAt()),
+                entry.status(),
+                Times.utc(entry.expiresAt()));
     }
 
     private static int priorityForScore(List<BookingEngineService.CreditTier> tiers, int score) {
@@ -418,9 +444,23 @@ public class WaitlistService {
             int priority,
             String status,
             Long offeredBookingId,
-            LocalDateTime expiresAt) {
+            LocalDateTime expiresAt,
+            LocalDateTime enqueuedAt) {
     }
 
-    private record Replay(String operation, long bookingId) {
+    public record MapView(
+            String id,
+            String zoneId,
+            String zoneName,
+            String slotStart,
+            String slotEnd,
+            int priority,
+            String enqueuedAt,
+            String status,
+            String expiresAt) {
     }
+
+    private record WaitlistSlot(String zoneId, LocalDateTime slotStart, LocalDateTime slotEnd) {
+    }
+
 }

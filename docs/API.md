@@ -49,7 +49,7 @@
   "title": "该座位刚被占用",
   "status": 409,
   "code": "SEAT_TAKEN",
-  "detail": "座位 st_e2_017 在 2026-11-23T10:00:00+08:00 起 120 分钟内已被预约",
+  "detail": "座位 st_17 在 2026-11-23T10:00:00+08:00 起 120 分钟内已被预约",
   "trace_id": "4b1c9f2e8a7d"
 }
 ```
@@ -64,11 +64,12 @@
 | `UNAUTHENTICATED` | 401 | 无令牌或令牌过期 | — |
 | `FORBIDDEN` | 403 | 角色不够、访问他人资源 | — |
 | `NOT_FOUND` | 404 | 资源不存在 | — |
-| `SEAT_TAKEN` | 409 | 唯一索引冲突 | `alternatives[]`，≤ 3 条 |
+| `SEAT_TAKEN` | 409 | 座位时段与已有活动预约重叠 | `alternatives[]`，≤ 3 个完整座位对象 |
 | `BOOKING_STATE_CONFLICT` | 409 | 当前状态不允许该迁移 | `current_state` |
 | `RULE_VIOLATION` | 409 | 信用、时长、配额、闭馆等业务规则 | `violations[]`：`{code, message}` |
 | `SEAT_CODE_INVALID` | 409 | 签到码签名不符或过期 | — |
 | `WAITLIST_FULL` | 409 | 候补队列已满 | — |
+| `WAITLIST_ALREADY_JOINED` | 409 | 已加入该区域时段的候补队列 | — |
 | `APPEAL_ALREADY_OPEN` | 409 | 同一账本条目已有未结申诉 | `appeal_id` |
 | `SIMULATION_RUNNING` | 409 | 同一参数组合的模拟正在跑 | `simulation_id` |
 | `ACCOUNT_LOCKED` | 423 | 连续登录失败被锁定 | `retry_after_seconds` |
@@ -117,7 +118,7 @@
 | 校历端口失联 ≥ 7 天 | 同上 | `available: false`，`insufficient_reason: "COVERAGE_INSUFFICIENT"` |
 | 工件回滚中 | 同上 | `available: false`，`insufficient_reason: "MODEL_UNAVAILABLE"` |
 | 候补关闭 | `POST /waitlist` | 409 `RULE_VIOLATION`，`violations[0].code = FEATURE_DISABLED` |
-| 超额准入关闭 | `GET /zones/{id}/seats` 的 `quota` 字段、`POST /bookings` | 配额按 1.0 返回，预约不再因超发被拒 |
+| 超额准入关闭 | `GET /zones/{id}/seats` 的 `quota` 字段、`POST /bookings` | `quota` 为 1.0；区域达到座位容量后返回 `QUOTA_FULL` |
 
 `available: false` 时六个口径字段照常返回，`probability` 为 `null`。
 
@@ -208,9 +209,9 @@
   "slot": { "start": "2026-11-23T10:00:00+08:00", "end": "2026-11-23T12:00:00+08:00" },
   "quota": 1.0,
   "seats": [
-    { "id": "st_e2_017", "label": "E2-17", "status": "AVAILABLE" },
-    { "id": "st_e2_018", "label": "E2-18", "status": "BOOKED" },
-    { "id": "st_e2_019", "label": "E2-19", "status": "CLOSED" }
+    { "id": "st_17", "label": "E2-17", "status": "AVAILABLE" },
+    { "id": "st_18", "label": "E2-18", "status": "BOOKED" },
+    { "id": "st_19", "label": "E2-19", "status": "CLOSED" }
   ]
 }
 ```
@@ -265,29 +266,28 @@
 `POST /bookings`，`Idempotency-Key` 必填：
 
 ```json
-{ "seat_id": "st_e2_017", "slot_start": "2026-11-23T10:00:00+08:00", "duration_minutes": 120 }
+{ "seat_id": "st_17", "slot_start": "2026-11-23T10:00:00+08:00", "duration_minutes": 120 }
 ```
 
-201 加 `Location: /api/v1/bookings/bkg_7f3a91`：
+201 加 `Location: /api/v1/bookings/bkg_1`：
 
 ```json
 {
-  "id": "bkg_7f3a91",
+  "id": "bkg_1",
   "zone": { "id": "zn_east", "name": "东区" },
-  "seat": { "id": "st_e2_017", "label": "E2-17" },
+  "seat": { "id": "st_17", "label": "E2-17" },
   "slot": { "start": "2026-11-23T10:00:00+08:00", "end": "2026-11-23T12:00:00+08:00" },
   "state": "PENDING_CHECKIN",
   "settle_reason": null,
   "grace_period_minutes": 15,
   "check_in_deadline": "2026-11-23T10:15:00+08:00",
   "policy_version": 12,
-  "credit_delta": 0,
   "created_at": "2026-11-23T09:41:12+08:00",
   "actions": { "can_check_in": true, "can_away": false, "can_release": false, "can_cancel": true }
 }
 ```
 
-冲突走 409 `SEAT_TAKEN`，`alternatives[]` 直接给 3 个备选，服务端已经换过座位校验，客户端不用重算。配额已满走 409 `RULE_VIOLATION`，`QUOTA_FULL`，响应加 `suggested_slots[]`（同日替代时段，最多 3 条）。
+冲突走 409 `SEAT_TAKEN`，`alternatives[]` 最多给 3 个完整座位对象，服务端已经换过座位校验，客户端不用重算。配额已满走 409 `RULE_VIOLATION`，`QUOTA_FULL`，响应加 `suggested_slots[]`（同日替代时段，最多 3 条）。
 
 `actions` 由状态机推导，客户端不自己判断状态能不能点。签到、暂离、返回、释放、取消都返回同一个预约对象，避免客户端拼装；变化的只有 `state`、`settle_reason`、时间戳与 `actions`。
 
@@ -306,7 +306,7 @@
 
 ### 3.4 候补
 
-`POST /waitlist`，请求 `{"zone_id": "zn_east", "slot_start": "...", "duration_minutes": 120}`，201 返回 `{id, zone, slot, priority, enqueued_at, status, expires_at}`。`status` 取 `WAITING`、`OFFERED`、`CONFIRMED`、`EXPIRED`、`CANCELLED`。候补不锁座，`priority` 由 `credit_priority_tiers` 与入队时间决定，不接受手工插队。
+`POST /waitlist`，请求 `{"zone_id": "east", "slot_start": "...", "duration_minutes": 120}`，201 返回 `{id, zone, slot, priority, enqueued_at, status, expires_at}`。预约与候补公开 ID 使用 `bkg_<数字>`、`st_<数字>`、`wl_<数字>`。`status` 取 `WAITING`、`OFFERED`、`CONFIRMED`、`EXPIRED`、`CANCELLED`。候补不锁座，`priority` 由 `credit_priority_tiers` 与入队时间决定，不接受手工插队。
 
 座位释放时服务端取队首生成待确认预约，`POST /waitlist/{entry_id}/confirm` 在 `expires_at` 之前调用才有效；超时未确认，服务端顺延下一位，再调返回 409 `BOOKING_STATE_CONFLICT`。
 
@@ -330,7 +330,7 @@
       "reason_code": "NO_SHOW",
       "delta": -5,
       "score_after": 87,
-      "booking_id": "bkg_6c20d4",
+      "booking_id": "bkg_2",
       "policy_version": 12,
       "description": "超过宽限期 15 分钟未签到",
       "reversal_of": null,

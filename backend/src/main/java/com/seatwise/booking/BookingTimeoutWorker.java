@@ -25,6 +25,8 @@ public class BookingTimeoutWorker {
     public void releaseExpiredBookings() {
         Instant now = Instant.now();
         bookingEngineService.releaseExpiredBookings(200, now);
-        waitlistService.expireOffers(200, LocalDateTime.ofInstant(now, ZoneOffset.UTC));
+        LocalDateTime utcNow = LocalDateTime.ofInstant(now, ZoneOffset.UTC);
+        waitlistService.expireOffers(200, utcNow);
+        waitlistService.processAvailableWaitlists(200, utcNow);
     }
 }

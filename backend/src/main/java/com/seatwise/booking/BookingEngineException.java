@@ -1,27 +1,50 @@
 package com.seatwise.booking;
 
+import com.seatwise.common.ProblemException;
 import java.util.List;
+import java.util.Map;
+import org.springframework.http.HttpStatus;
 
-public class BookingEngineException extends RuntimeException {
+public class BookingEngineException extends ProblemException {
 
-    private final String code;
-    private final List<Long> alternatives;
+    private final List<BookingEngineService.SeatAlternative> alternatives;
 
     public BookingEngineException(String code, String message) {
-        this(code, message, List.of());
+        this(code, message, List.of(), Map.of());
     }
 
-    public BookingEngineException(String code, String message, List<Long> alternatives) {
-        super(message);
-        this.code = code;
+    public BookingEngineException(
+            String code,
+            String message,
+            List<BookingEngineService.SeatAlternative> alternatives) {
+        this(code, message, alternatives, Map.of("alternatives", alternatives));
+    }
+
+    public BookingEngineException(String code, String message, Map<String, Object> extras) {
+        this(code, message, List.of(), extras);
+    }
+
+    private BookingEngineException(
+            String code,
+            String message,
+            List<BookingEngineService.SeatAlternative> alternatives,
+            Map<String, Object> extras) {
+        super(statusFor(code), code, message, extras);
         this.alternatives = List.copyOf(alternatives);
     }
 
-    public String code() {
-        return code;
+    public List<BookingEngineService.SeatAlternative> alternatives() {
+        return alternatives;
     }
 
-    public List<Long> alternatives() {
-        return alternatives;
+    private static HttpStatus statusFor(String code) {
+        return switch (code) {
+            case "VALIDATION_FAILED" -> HttpStatus.BAD_REQUEST;
+            case "FORBIDDEN" -> HttpStatus.FORBIDDEN;
+            case "NOT_FOUND" -> HttpStatus.NOT_FOUND;
+            case "SEAT_TAKEN", "BOOKING_STATE_CONFLICT", "RULE_VIOLATION",
+                    "SEAT_CODE_INVALID", "WAITLIST_FULL", "WAITLIST_ALREADY_JOINED" -> HttpStatus.CONFLICT;
+            default -> HttpStatus.INTERNAL_SERVER_ERROR;
+        };
     }
 }

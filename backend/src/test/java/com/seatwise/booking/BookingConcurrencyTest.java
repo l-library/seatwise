@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.seatwise.credit.CreditRules;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
@@ -20,10 +21,18 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders;
+import org.springframework.test.web.servlet.result.MockMvcResultMatchers;
 
-@SpringBootTest
+@SpringBootTest(properties = {
+        "spring.datasource.url=jdbc:h2:mem:booking-concurrency;MODE=MySQL;DB_CLOSE_DELAY=-1;LOCK_TIMEOUT=10000"
+})
+@AutoConfigureMockMvc
 @ActiveProfiles("test")
 class BookingConcurrencyTest {
 
@@ -38,6 +47,9 @@ class BookingConcurrencyTest {
 
     @Autowired
     private JdbcTemplate jdbcTemplate;
+
+    @Autowired
+    private MockMvc mockMvc;
 
     private long seatId;
 
@@ -177,6 +189,17 @@ class BookingConcurrencyTest {
         assertEquals(BookingState.NO_SHOW, bookingState(booking.id()));
         assertEquals(1, jdbcTemplate.queryForObject("SELECT COUNT(*) FROM credit_ledger", Integer.class));
         assertEquals(-5, jdbcTemplate.queryForObject("SELECT SUM(delta) FROM credit_ledger", Integer.class));
+        assertEquals(
+                "R_NO_SHOW",
+                jdbcTemplate.queryForObject("SELECT rule_code FROM credit_ledger", String.class));
+        assertEquals(
+                booking.policyVersion(),
+                jdbcTemplate.queryForObject("SELECT policy_version FROM credit_ledger", Integer.class));
+        assertEquals(
+                Long.toString(booking.id()),
+                jdbcTemplate.queryForObject("SELECT booking_id FROM credit_ledger", String.class));
+        assertTrue(CreditRules.appealable(
+                jdbcTemplate.queryForObject("SELECT rule_code FROM credit_ledger", String.class)));
     }
 
     @Test
@@ -279,6 +302,156 @@ class BookingConcurrencyTest {
     }
 
     @Test
+    void fullZoneQuotaReturnsSuggestedSlots() throws Exception {
+        OffsetDateTime start = LocalDateTime.now(ZoneOffset.UTC)
+                .toLocalDate()
+                .plusDays(1)
+                .atTime(10, 0)
+                .atOffset(ZoneOffset.UTC);
+        List<Long> seatIds = jdbcTemplate.query(
+                "SELECT id FROM seat ORDER BY label",
+                (resultSet, rowNumber) -> resultSet.getLong(1));
+        for (int index = 0; index < seatIds.size(); index++) {
+            bookingEngineService.create(
+                    "quota-user-" + index,
+                    seatIds.get(index),
+                    start,
+                    60,
+                    UUID.randomUUID().toString());
+        }
+
+        BookingEngineException exception = assertThrows(
+                BookingEngineException.class,
+                () -> bookingEngineService.create(
+                        "quota-user-extra",
+                        seatIds.get(0),
+                        start,
+                        60,
+                        UUID.randomUUID().toString()));
+
+        assertEquals("RULE_VIOLATION", exception.code());
+        assertTrue(exception.extras().containsKey("suggested_slots"));
+        assertTrue(exception.extras().containsKey("violations"));
+
+        mockMvc.perform(MockMvcRequestBuilders.post("/api/v1/bookings")
+                        .header("Authorization", "Bearer STUDENT:quota-api-user")
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"seat_id":"st_%d","slot_start":"%s","duration_minutes":60}
+                                """.formatted(seatIds.get(0), start)))
+                .andExpect(MockMvcResultMatchers.status().isConflict())
+                .andExpect(MockMvcResultMatchers.content()
+                        .contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(MockMvcResultMatchers.jsonPath("$.violations[0].code").value("QUOTA_FULL"))
+                .andExpect(MockMvcResultMatchers.jsonPath("$.suggested_slots").isArray());
+    }
+
+    @Test
+    void concurrentQuotaBookingsAcrossSeatsCannotExceedZoneCapacity() throws Exception {
+        OffsetDateTime start = alignedStart(2);
+        List<Long> seatIds = jdbcTemplate.query(
+                "SELECT id FROM seat ORDER BY label",
+                (resultSet, rowNumber) -> resultSet.getLong(1));
+        CountDownLatch ready = new CountDownLatch(20);
+        CountDownLatch begin = new CountDownLatch(1);
+        ExecutorService executor = Executors.newFixedThreadPool(20);
+        List<Future<Boolean>> attempts = new ArrayList<>();
+        try {
+            for (int index = 0; index < 20; index++) {
+                long requestedSeat = seatIds.get(index % seatIds.size());
+                String user = "quota-concurrent-" + index;
+                attempts.add(executor.submit(() -> {
+                    ready.countDown();
+                    begin.await();
+                    try {
+                        bookingEngineService.create(
+                                user,
+                                requestedSeat,
+                                start,
+                                60,
+                                UUID.randomUUID().toString());
+                        return true;
+                    } catch (BookingEngineException exception) {
+                        if ("RULE_VIOLATION".equals(exception.code())) {
+                            return false;
+                        }
+                        throw exception;
+                    }
+                }));
+            }
+            assertTrue(ready.await(10, TimeUnit.SECONDS));
+            begin.countDown();
+            long successes = 0;
+            for (Future<Boolean> attempt : attempts) {
+                if (attempt.get(30, TimeUnit.SECONDS)) {
+                    successes++;
+                }
+            }
+            assertEquals(4, successes);
+            assertEquals(
+                    4,
+                    jdbcTemplate.queryForObject(
+                            "SELECT COUNT(*) FROM booking "
+                                    + "WHERE state IN ('PENDING_CHECKIN', 'IN_USE', 'AWAY')",
+                            Integer.class));
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
+    void bookingAndWaitlistControllersExposeUserScopedEndpoints() throws Exception {
+        OffsetDateTime start = LocalDateTime.now(ZoneOffset.UTC)
+                .toLocalDate()
+                .plusDays(1)
+                .atTime(10, 0)
+                .atOffset(ZoneOffset.UTC);
+
+        mockMvc.perform(MockMvcRequestBuilders.post("/api/v1/bookings")
+                        .header("Authorization", "Bearer STUDENT:api-user")
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
+                        .contentType("application/json")
+                        .content("""
+                                {"seat_id":"st_%d","slot_start":"%s","duration_minutes":60}
+                                """.formatted(seatId, start)))
+                .andExpect(MockMvcResultMatchers.status().isCreated())
+                .andExpect(MockMvcResultMatchers.jsonPath("$.id").value(org.hamcrest.Matchers.startsWith("bkg_")))
+                .andExpect(MockMvcResultMatchers.jsonPath("$.actions.can_cancel").value(true));
+
+        mockMvc.perform(MockMvcRequestBuilders.get("/api/v1/bookings")
+                        .header("Authorization", "Bearer STUDENT:api-user"))
+                .andExpect(MockMvcResultMatchers.status().isOk())
+                .andExpect(MockMvcResultMatchers.jsonPath("$.total").value(1));
+        mockMvc.perform(MockMvcRequestBuilders.get("/api/v1/bookings")
+                        .header("Authorization", "Bearer STUDENT:other-user"))
+                .andExpect(MockMvcResultMatchers.status().isOk())
+                .andExpect(MockMvcResultMatchers.jsonPath("$.total").value(0));
+        mockMvc.perform(MockMvcRequestBuilders.get("/api/v1/zones")
+                        .header("Authorization", "Bearer STUDENT:api-user"))
+                .andExpect(MockMvcResultMatchers.status().isOk())
+                .andExpect(MockMvcResultMatchers.jsonPath("$.items[0].seat_total").value(4));
+        mockMvc.perform(MockMvcRequestBuilders.get("/api/v1/zones/east/seats")
+                        .header("Authorization", "Bearer STUDENT:api-user")
+                        .param("slot_start", start.toString())
+                        .param("duration_minutes", "60"))
+                .andExpect(MockMvcResultMatchers.status().isOk())
+                .andExpect(MockMvcResultMatchers.jsonPath("$.quota").value(1.0))
+                .andExpect(MockMvcResultMatchers.jsonPath("$.seats[0].status").value("BOOKED"))
+                .andExpect(MockMvcResultMatchers.jsonPath("$.seats[1].status").value("AVAILABLE"));
+
+        mockMvc.perform(MockMvcRequestBuilders.post("/api/v1/waitlist")
+                        .header("Authorization", "Bearer STUDENT:waitlist-api-user")
+                        .contentType("application/json")
+                        .content("""
+                                {"zone_id":"east","slot_start":"%s","duration_minutes":60}
+                                """.formatted(start)))
+                .andExpect(MockMvcResultMatchers.status().isCreated())
+                .andExpect(MockMvcResultMatchers.jsonPath("$.id").value(org.hamcrest.Matchers.startsWith("wl_")))
+                .andExpect(MockMvcResultMatchers.jsonPath("$.status").value("WAITING"));
+    }
+
+    @Test
     void releasedSeatOffersToHighestCreditPriorityAndExpiredOffersAdvanceTheQueue() {
         OffsetDateTime start = alignedStart(2);
         BookingEngineService.BookingRecord holder =
@@ -307,7 +480,7 @@ class BookingConcurrencyTest {
 
         WaitlistService.WaitlistEntry firstOffer = jdbcTemplate.queryForObject(
                 "SELECT id, zone_id, slot_start, slot_end, user_id, priority, status, "
-                        + "offered_booking_id, expires_at FROM waiting_list_entry WHERE id = ?",
+                        + "offered_booking_id, expires_at, enqueued_at FROM waiting_list_entry WHERE id = ?",
                 (resultSet, rowNumber) ->
                         new WaitlistService.WaitlistEntry(
                                 resultSet.getLong("id"),
@@ -318,7 +491,8 @@ class BookingConcurrencyTest {
                                 resultSet.getInt("priority"),
                                 resultSet.getString("status"),
                                 resultSet.getLong("offered_booking_id"),
-                                resultSet.getTimestamp("expires_at").toLocalDateTime()),
+                                resultSet.getTimestamp("expires_at").toLocalDateTime(),
+                                resultSet.getTimestamp("enqueued_at").toLocalDateTime()),
                 higher.id());
         assertEquals(
                 1,
@@ -331,6 +505,22 @@ class BookingConcurrencyTest {
                         "SELECT status FROM waiting_list_entry WHERE id = ?",
                         String.class,
                         lower.id()));
+    }
+
+    @Test
+    void waitlistWorkerReconcilesOpenSeatsAfterMissedReleaseEvents() {
+        OffsetDateTime start = alignedStart(2);
+        WaitlistService.WaitlistEntry entry = waitlistService.join("recovery-user", "east", start, 60);
+
+        assertEquals(1, waitlistService.processAvailableWaitlists(
+                20,
+                LocalDateTime.now(ZoneOffset.UTC)));
+        assertEquals(
+                "OFFERED",
+                jdbcTemplate.queryForObject(
+                        "SELECT status FROM waiting_list_entry WHERE id = ?",
+                        String.class,
+                        entry.id()));
     }
 
     @Test

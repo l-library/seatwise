@@ -114,9 +114,9 @@ paths:
         - bearerAuth: []
   /zones:
     get:
-      summary: 区域列表（未验证）
+      summary: 区域列表
       deprecated: false
-      description: 状态：未验证（契约未与实现联调）。返回区域列表与当日开放时段、座位总数、当前可用数。
+      description: 返回区域列表、开放时段、座位总数与指定日期当前时刻的可用数。
       operationId: listZones
       tags:
         - 2 找座与预测
@@ -145,10 +145,9 @@ paths:
         - bearerAuth: []
   /zones/{zone_id}/seats:
     get:
-      summary: 区域座位图（未验证）
+      summary: 区域座位图
       deprecated: false
       description: |
-        状态：未验证（契约未与实现联调）。
         只回座位编号与状态，不回他人预约信息（SRS 7.6.4）。
       operationId: listSeats
       tags:
@@ -370,9 +369,9 @@ paths:
         - bearerAuth: []
   /bookings:
     get:
-      summary: 我的预约列表（未验证）
+      summary: 我的预约列表
       deprecated: false
-      description: 状态：未验证（契约未与实现联调）。仅返回本人预约（UC-08）。
+      description: 仅返回当前学生本人的预约（UC-08）。
       operationId: listBookings
       tags:
         - 3 预约与使用
@@ -410,14 +409,11 @@ paths:
       security:
         - bearerAuth: []
     post:
-      summary: 创建预约（未验证）
+      summary: 创建预约
       deprecated: false
       description: >
-        状态：未验证（契约未与实现联调）。
-
-        Idempotency-Key 必填；事务内先查幂等键，未命中再靠唯一索引 (seat_id, slot_start) 插入、
-
-        SELECT ... FOR UPDATE 锁单座、状态断言校验信用/配额（DESIGN 4.2、ADR-3）。
+        Idempotency-Key 必填；事务内锁定座位行，并以锁定读校验重叠时段、信用、每日时长和区域配额
+        （DESIGN 4.2、ADR-3）。
 
         冲突返回 409 SEAT_TAKEN 并附 ≤3 个备选；配额满返回 409 RULE_VIOLATION/QUOTA_FULL 并附
         suggested_slots。
@@ -480,9 +476,9 @@ paths:
         - bearerAuth: []
   /bookings/{booking_id}:
     get:
-      summary: 预约详情（未验证）
+      summary: 预约详情
       deprecated: false
-      description: 状态：未验证（契约未与实现联调）。本人或管理员可读（UC-03/08）。
+      description: 本人或管理员可读（UC-03/08）。
       operationId: getBooking
       tags:
         - 3 预约与使用
@@ -494,7 +490,7 @@ paths:
           example: ''
           schema:
             type: string
-            example: bkg_7f3a91
+            example: bkg_1
       responses:
         '200':
           description: 预约详情
@@ -516,10 +512,9 @@ paths:
         - bearerAuth: []
   /bookings/{booking_id}/check-in:
     post:
-      summary: 签到（未验证）
+      summary: 签到
       deprecated: false
       description: |
-        状态：未验证（契约未与实现联调）。
         PENDING_CHECKIN → IN_USE；服务端校验座位码签名、有效期与座位一致（SRS 7.2.2）。
         幂等键 (booking_id, CHECK_IN, policy_version)。
       operationId: checkIn
@@ -533,7 +528,7 @@ paths:
           example: ''
           schema:
             type: string
-            example: bkg_7f3a91
+            example: bkg_1
         - name: Idempotency-Key
           in: header
           description: 客户端重试去重用的 UUID v7；服务端幂等键是 (业务键, op, version)（API.md 1.6）。
@@ -580,9 +575,9 @@ paths:
         - bearerAuth: []
   /bookings/{booking_id}/away:
     post:
-      summary: 暂离（未验证）
+      summary: 暂离
       deprecated: false
-      description: 状态：未验证（契约未与实现联调）。IN_USE → AWAY，超时未返回由 worker 释放（UC-04）。
+      description: IN_USE → AWAY，超时未返回由 worker 释放（UC-04）。
       operationId: away
       tags:
         - 3 预约与使用
@@ -594,7 +589,7 @@ paths:
           example: ''
           schema:
             type: string
-            example: bkg_7f3a91
+            example: bkg_1
         - name: Idempotency-Key
           in: header
           description: 客户端重试去重用的 UUID v7；服务端幂等键是 (业务键, op, version)（API.md 1.6）。
@@ -627,9 +622,9 @@ paths:
         - bearerAuth: []
   /bookings/{booking_id}/return:
     post:
-      summary: 返回座位（未验证）
+      summary: 返回座位
       deprecated: false
-      description: 状态：未验证（契约未与实现联调）。AWAY → IN_USE（UC-04）。
+      description: AWAY → IN_USE（UC-04）。
       operationId: returnToSeat
       tags:
         - 3 预约与使用
@@ -641,7 +636,7 @@ paths:
           example: ''
           schema:
             type: string
-            example: bkg_7f3a91
+            example: bkg_1
         - name: Idempotency-Key
           in: header
           description: 客户端重试去重用的 UUID v7；服务端幂等键是 (业务键, op, version)（API.md 1.6）。
@@ -674,11 +669,9 @@ paths:
         - bearerAuth: []
   /bookings/{booking_id}/release:
     post:
-      summary: 提前离座释放（未验证）
+      summary: 提前离座释放
       deprecated: false
       description: >
-        状态：未验证（契约未与实现联调）。
-
         IN_USE/AWAY → FINISHED，settle_reason=CHECK_OUT；幂等键 (booking_id, reason,
         policy_version)。
       operationId: releaseBooking
@@ -692,7 +685,7 @@ paths:
           example: ''
           schema:
             type: string
-            example: bkg_7f3a91
+            example: bkg_1
         - name: Idempotency-Key
           in: header
           description: 客户端重试去重用的 UUID v7；服务端幂等键是 (业务键, op, version)（API.md 1.6）。
@@ -730,9 +723,9 @@ paths:
         - bearerAuth: []
   /bookings/{booking_id}/cancel:
     post:
-      summary: 取消预约（未验证）
+      summary: 取消预约
       deprecated: false
-      description: 状态：未验证（契约未与实现联调）。PENDING_CHECKIN → CANCELLED，settle_reason=USER_CANCEL。
+      description: PENDING_CHECKIN → CANCELLED，settle_reason=USER_CANCEL。
       operationId: cancelBooking
       tags:
         - 3 预约与使用
@@ -744,7 +737,7 @@ paths:
           example: ''
           schema:
             type: string
-            example: bkg_7f3a91
+            example: bkg_1
         - name: Idempotency-Key
           in: header
           description: 客户端重试去重用的 UUID v7；服务端幂等键是 (业务键, op, version)（API.md 1.6）。
@@ -777,9 +770,9 @@ paths:
         - bearerAuth: []
   /waitlist:
     get:
-      summary: 我的候补列表（未验证）
+      summary: 我的候补列表
       deprecated: false
-      description: 状态：未验证（契约未与实现联调）。
+      description: 仅返回当前学生本人的候补队列条目。
       operationId: listWaitlist
       tags:
         - 4 候补
@@ -817,11 +810,9 @@ paths:
       security:
         - bearerAuth: []
     post:
-      summary: 加入候补（未验证）
+      summary: 加入候补
       deprecated: false
       description: >
-        状态：未验证（契约未与实现联调）。
-
         候补不锁座，priority 由信用优先档位与入队时间决定，不接受手工插队（DESIGN 4.3）。
 
         候补关闭时返回 409 RULE_VIOLATION，violations[0].code=FEATURE_DISABLED（API.md
@@ -861,9 +852,9 @@ paths:
         - bearerAuth: []
   /waitlist/{entry_id}:
     delete:
-      summary: 退出候补（未验证）
+      summary: 退出候补
       deprecated: false
-      description: 状态：未验证（契约未与实现联调）。
+      description: 仅本人可退出 WAITING 或 OFFERED 状态的候补。
       operationId: leaveWaitlist
       tags:
         - 4 候补
@@ -875,7 +866,7 @@ paths:
           example: ''
           schema:
             type: string
-            example: wl_5f2b
+            example: wl_1
       responses:
         '204':
           description: 已退出
@@ -893,10 +884,9 @@ paths:
         - bearerAuth: []
   /waitlist/{entry_id}/confirm:
     post:
-      summary: 确认补位（未验证）
+      summary: 确认补位
       deprecated: false
       description: |
-        状态：未验证（契约未与实现联调）。
         座位释放时服务端取队首生成待确认预约，在 expires_at 之前确认才有效；
         超时未确认顺延下一位，再调返回 409（API.md 3.4）。
       operationId: confirmWaitlist
@@ -910,7 +900,7 @@ paths:
           example: ''
           schema:
             type: string
-            example: wl_5f2b
+            example: wl_1
         - name: Idempotency-Key
           in: header
           description: 客户端重试去重用的 UUID v7；服务端幂等键是 (业务键, op, version)（API.md 1.6）。
@@ -1122,7 +1112,7 @@ paths:
           example: ''
           schema:
             type: string
-            example: ap_9c31
+            example: ap_1
       responses:
         '200':
           description: 申诉详情
@@ -1644,10 +1634,9 @@ paths:
         - bearerAuth: []
   /admin/bookings/{booking_id}/force-release:
     post:
-      summary: 强制释放（未验证）
+      summary: 强制释放
       deprecated: false
       description: |
-        状态：未验证（契约未与实现联调）。
         PENDING_CHECKIN/IN_USE/AWAY → FINISHED，settle_reason=FORCED_RELEASE；
         理由与操作者进审计（SRS 7.5.5），不自动计分。
       operationId: forceRelease
@@ -1661,7 +1650,7 @@ paths:
           example: ''
           schema:
             type: string
-            example: bkg_7f3a91
+            example: bkg_1
         - name: Idempotency-Key
           in: header
           description: 客户端重试去重用的 UUID v7；服务端幂等键是 (业务键, op, version)（API.md 1.6）。
@@ -1885,7 +1874,7 @@ paths:
           example: ''
           schema:
             type: string
-            example: st_e2_017
+            example: st_17
       requestBody:
         content:
           application/json:
@@ -2025,7 +2014,7 @@ paths:
           example: ''
           schema:
             type: string
-            example: ap_9c31
+            example: ap_1
       requestBody:
         content:
           application/json:
@@ -2401,7 +2390,7 @@ components:
           $ref: '#/components/schemas/ErrorCode'
         detail:
           type: string
-          example: 座位 st_e2_017 在 2026-11-23T10:00:00+08:00 起 120 分钟内已被预约
+          example: 座位 st_17 在 2026-11-23T10:00:00+08:00 起 120 分钟内已被预约
         trace_id:
           type: string
           example: 4b1c9f2e8a7d
@@ -2417,7 +2406,7 @@ components:
           type: array
           maxItems: 3
           items:
-            $ref: '#/components/schemas/Alternative'
+            $ref: '#/components/schemas/SeatAlternative'
         current_state:
           $ref: '#/components/schemas/BookingState'
         appeal_id:
@@ -2442,6 +2431,7 @@ components:
         - FORBIDDEN
         - NOT_FOUND
         - SEAT_TAKEN
+        - WAITLIST_ALREADY_JOINED
         - BOOKING_STATE_CONFLICT
         - RULE_VIOLATION
         - SEAT_CODE_INVALID
@@ -2476,6 +2466,7 @@ components:
             - CREDIT_TOO_LOW
             - DURATION_EXCEEDED
             - DAILY_LIMIT_EXCEEDED
+            - ACTIVE_BOOKING_EXISTS
             - QUOTA_FULL
             - SEAT_NOT_AVAILABLE
             - FEATURE_DISABLED
@@ -2623,10 +2614,27 @@ components:
       properties:
         id:
           type: string
-          example: st_e2_017
+          example: st_17
         label:
           type: string
           example: E2-17
+        status:
+          $ref: '#/components/schemas/SeatStatus'
+    SeatAlternative:
+      type: object
+      required:
+        - id
+        - label
+        - zone
+      properties:
+        id:
+          type: string
+          example: st_17
+        label:
+          type: string
+          example: E2-17
+        zone:
+          $ref: '#/components/schemas/ZoneRef'
         status:
           $ref: '#/components/schemas/SeatStatus'
     SeatRef:
@@ -2637,7 +2645,7 @@ components:
       properties:
         id:
           type: string
-          example: st_e2_017
+          example: st_17
         label:
           type: string
           example: E2-17
@@ -2846,7 +2854,7 @@ components:
       properties:
         id:
           type: string
-          example: bkg_7f3a91
+          example: bkg_1
         zone:
           $ref: '#/components/schemas/ZoneRef'
         seat:
@@ -2869,9 +2877,6 @@ components:
         policy_version:
           type: integer
           example: 12
-        credit_delta:
-          type: integer
-          example: 0
         created_at:
           type: string
           format: date-time
@@ -2887,7 +2892,7 @@ components:
       properties:
         seat_id:
           type: string
-          example: st_e2_017
+          example: st_17
         slot_start:
           type: string
           format: date-time
@@ -2958,7 +2963,7 @@ components:
       properties:
         id:
           type: string
-          example: wl_5f2b
+          example: wl_1
         zone:
           $ref: '#/components/schemas/ZoneRef'
         slot:
@@ -3150,7 +3155,7 @@ components:
       properties:
         id:
           type: string
-          example: ap_9c31
+          example: ap_1
         ledger_entry_id:
           type: string
           example: cle_5531
@@ -4150,21 +4155,21 @@ components:
       required: true
       schema:
         type: string
-        example: bkg_7f3a91
+        example: bkg_1
     WaitlistEntryIdPath:
       name: entry_id
       in: path
       required: true
       schema:
         type: string
-        example: wl_5f2b
+        example: wl_1
     AppealIdPath:
       name: appeal_id
       in: path
       required: true
       schema:
         type: string
-        example: ap_9c31
+        example: ap_1
     PolicyVersionPath:
       name: version
       in: path
@@ -4237,7 +4242,7 @@ components:
       description: 新建资源的地址。
       schema:
         type: string
-        example: /api/v1/bookings/bkg_7f3a91
+        example: /api/v1/bookings/bkg_1
     IdempotentReplay:
       description: 命中幂等重放时为 true，返回首次的状态码与响应体。
       schema:

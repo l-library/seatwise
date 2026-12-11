@@ -19,3 +19,5 @@ seatwise:
     worker:
       enabled: false
       interval-ms: 15000
+    oversell:
+      enabled: false

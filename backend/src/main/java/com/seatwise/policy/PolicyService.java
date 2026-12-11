@@ -41,6 +41,23 @@ public class PolicyService {
     public record Activation(Map<String, Object> body, boolean replay) {
     }
 
+    public record BookingPolicy(
+            int version,
+            int gracePeriodMinutes,
+            int awayTimeoutMinutes,
+            int singleBookingMinutes,
+            int dailyBookingMinutes,
+            int creditThreshold,
+            double oversellRatioMax,
+            int waitlistCapacity,
+            int waitlistConfirmTimeoutMinutes,
+            List<CreditPriorityTier> creditPriorityTiers,
+            Map<String, Integer> creditRuleDeltas) {
+    }
+
+    public record CreditPriorityTier(int minimumScore, int advanceBookingHours) {
+    }
+
     public Map<String, Object> current(CurrentUser user) {
         return view(active(), user);
     }
@@ -135,6 +152,14 @@ public class PolicyService {
         return repository.findByVersion(version).map(row -> ruleDeltas(parse(row.params())));
     }
 
+    public BookingPolicy bookingPolicy() {
+        return toBookingPolicy(active());
+    }
+
+    public BookingPolicy bookingPolicy(int version) {
+        return toBookingPolicy(find(version));
+    }
+
     /** 当前生效版本的计分规则分值；没有生效版本时返回空 map，由 CreditRules 用默认值。 */
     public Map<String, Integer> activeRuleDeltas() {
         return repository.findActive()
@@ -166,6 +191,68 @@ public class PolicyService {
             body.put("params", params);
         }
         return body;
+    }
+
+    private BookingPolicy toBookingPolicy(PolicyRepository.Row row) {
+        Map<String, Object> params = parse(row.params());
+        Map<?, ?> limits = requiredMap(params, "max_booking_minutes");
+        Object ratio = params.get("oversell_ratio_max");
+        if (!(ratio instanceof Number ratioValue)) {
+            throw new IllegalStateException("Policy parameter is missing or invalid: oversell_ratio_max");
+        }
+        Object tiersValue = params.get("credit_priority_tiers");
+        if (!(tiersValue instanceof List<?> tiers)) {
+            throw new IllegalStateException("Policy parameter is missing or invalid: credit_priority_tiers");
+        }
+        List<CreditPriorityTier> parsedTiers = tiers.stream()
+                .map(value -> {
+                    if (!(value instanceof Map<?, ?> tier)) {
+                        throw new IllegalStateException("Policy credit_priority_tiers contains an invalid entry");
+                    }
+                    return new CreditPriorityTier(
+                            requiredInt(tier, "min_score"),
+                            requiredInt(tier, "advance_booking_hours"));
+                })
+                .toList();
+        return new BookingPolicy(
+                row.version(),
+                requiredInt(params, "grace_period_minutes"),
+                optionalInt(params, "away_timeout_minutes", 30),
+                requiredInt(limits, "single"),
+                requiredInt(limits, "daily"),
+                requiredInt(params, "credit_threshold"),
+                ratioValue.doubleValue(),
+                requiredInt(params, "waitlist_capacity_per_slot"),
+                requiredInt(params, "waitlist_confirm_timeout_minutes"),
+                parsedTiers,
+                ruleDeltas(params));
+    }
+
+    private static Map<?, ?> requiredMap(Map<String, Object> source, String name) {
+        Object value = source.get(name);
+        if (!(value instanceof Map<?, ?> map)) {
+            throw new IllegalStateException("Policy parameter is missing or invalid: " + name);
+        }
+        return map;
+    }
+
+    private static int requiredInt(Map<?, ?> source, String name) {
+        Object value = source.get(name);
+        if (!(value instanceof Number number)) {
+            throw new IllegalStateException("Policy parameter is missing or invalid: " + name);
+        }
+        return number.intValue();
+    }
+
+    private static int optionalInt(Map<?, ?> source, String name, int fallback) {
+        Object value = source.get(name);
+        if (value == null) {
+            return fallback;
+        }
+        if (!(value instanceof Number number)) {
+            throw new IllegalStateException("Policy parameter is invalid: " + name);
+        }
+        return number.intValue();
     }
 
     private Map<String, Object> summary(PolicyRepository.Row row) {

@@ -22,17 +22,21 @@ public class ApiExceptionHandler {
     private static final Logger log = LoggerFactory.getLogger(ApiExceptionHandler.class);
     private static final SecureRandom RANDOM = new SecureRandom();
 
-    private static final Map<String, String> TITLES = Map.of(
-            "UNAUTHENTICATED", "未认证",
-            "FORBIDDEN", "无权访问",
-            "NOT_FOUND", "资源不存在",
-            "VALIDATION_FAILED", "参数校验失败",
-            "POLICY_PARAM_OUT_OF_RANGE", "政策参数越界",
-            "CONFIRMATION_REQUIRED", "缺少二次确认",
-            "APPEAL_ALREADY_OPEN", "已有未结申诉",
-            "BOOKING_STATE_CONFLICT", "当前状态不允许该操作",
-            "RULE_VIOLATION", "业务规则不满足",
-            "SERVICE_UNAVAILABLE", "服务暂不可用");
+    private static final Map<String, String> TITLES = Map.ofEntries(
+            Map.entry("UNAUTHENTICATED", "未认证"),
+            Map.entry("FORBIDDEN", "无权访问"),
+            Map.entry("NOT_FOUND", "资源不存在"),
+            Map.entry("VALIDATION_FAILED", "参数校验失败"),
+            Map.entry("POLICY_PARAM_OUT_OF_RANGE", "政策参数越界"),
+            Map.entry("CONFIRMATION_REQUIRED", "缺少二次确认"),
+            Map.entry("APPEAL_ALREADY_OPEN", "已有未结申诉"),
+            Map.entry("BOOKING_STATE_CONFLICT", "当前状态不允许该操作"),
+            Map.entry("RULE_VIOLATION", "业务规则不满足"),
+            Map.entry("SEAT_TAKEN", "该座位刚被占用"),
+            Map.entry("SEAT_CODE_INVALID", "签到码无效"),
+            Map.entry("WAITLIST_FULL", "候补队列已满"),
+            Map.entry("WAITLIST_ALREADY_JOINED", "已加入该候补队列"),
+            Map.entry("SERVICE_UNAVAILABLE", "服务暂不可用"));
 
     @ExceptionHandler(ProblemException.class)
     public ResponseEntity<ProblemDetail> problem(ProblemException ex) {

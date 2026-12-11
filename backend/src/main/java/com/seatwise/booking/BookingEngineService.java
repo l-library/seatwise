@@ -1,19 +1,30 @@
 package com.seatwise.booking;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import java.io.IOException;
+import com.seatwise.audit.AuditWriter;
+import com.seatwise.common.PageResponse;
+import com.seatwise.common.PublicIds;
+import com.seatwise.common.Times;
+import com.seatwise.common.IdempotencyService;
+import com.seatwise.credit.CreditLedgerService;
+import com.seatwise.credit.CreditRule;
+import com.seatwise.credit.CreditRules;
+import com.seatwise.credit.CreditService;
+import com.seatwise.policy.PolicyService;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.LocalTime;
 import java.time.OffsetDateTime;
+import java.time.ZoneId;
 import java.time.ZoneOffset;
-import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
+import java.util.ArrayList;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
+import java.time.format.DateTimeFormatter;
 import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.jdbc.support.KeyHolder;
@@ -32,6 +43,7 @@ public class BookingEngineService {
                     resultSet.getString("user_id"),
                     resultSet.getLong("seat_id"),
                     resultSet.getString("zone_id"),
+                    resultSet.getString("zone_name"),
                     resultSet.getString("seat_label"),
                     resultSet.getTimestamp("slot_start").toLocalDateTime(),
                     resultSet.getTimestamp("slot_end").toLocalDateTime(),
@@ -45,18 +57,34 @@ public class BookingEngineService {
                     resultSet.getTimestamp("created_at").toLocalDateTime());
 
     private final JdbcTemplate jdbcTemplate;
-    private final ObjectMapper objectMapper;
     private final SeatCodeVerifier seatCodeVerifier;
     private final ApplicationEventPublisher eventPublisher;
+    private final IdempotencyService idempotencyService;
+    private final CreditService creditService;
+    private final CreditLedgerService creditLedgerService;
+    private final PolicyService policyService;
+    private final AuditWriter auditWriter;
+    private final boolean oversellEnabled;
 
     public BookingEngineService(
             JdbcTemplate jdbcTemplate,
             SeatCodeVerifier seatCodeVerifier,
-            ApplicationEventPublisher eventPublisher) {
+            ApplicationEventPublisher eventPublisher,
+            CreditService creditService,
+            CreditLedgerService creditLedgerService,
+            PolicyService policyService,
+            AuditWriter auditWriter,
+            IdempotencyService idempotencyService,
+            @Value("${seatwise.booking.oversell.enabled:false}") boolean oversellEnabled) {
         this.jdbcTemplate = jdbcTemplate;
-        this.objectMapper = new ObjectMapper();
         this.seatCodeVerifier = seatCodeVerifier;
         this.eventPublisher = eventPublisher;
+        this.creditService = creditService;
+        this.creditLedgerService = creditLedgerService;
+        this.policyService = policyService;
+        this.auditWriter = auditWriter;
+        this.idempotencyService = idempotencyService;
+        this.oversellEnabled = oversellEnabled;
     }
 
     @Transactional
@@ -73,10 +101,10 @@ public class BookingEngineService {
             throw new BookingEngineException("VALIDATION_FAILED", "Booking slots must align to 30 minutes");
         }
 
-        Replay replay = findReplay(idempotencyKey);
+        IdempotencyService.Replay replay = idempotencyService.findClientKey(idempotencyKey).orElse(null);
         if (replay != null) {
             requireReplayOperation(replay, "CREATE");
-            BookingRecord booking = getBooking(replay.bookingId());
+            BookingRecord booking = getBooking(Long.parseLong(replay.resultRef()));
             if (!booking.userId().equals(userId)) {
                 throw new BookingEngineException("FORBIDDEN", "Idempotency key belongs to another user");
             }
@@ -84,30 +112,41 @@ public class BookingEngineService {
         }
 
         Policy policy = currentPolicy();
-        Long businessReplay = findBusinessReplay(
+        Optional<String> businessReplay = idempotencyService.findBusinessResult(
                 userId + ":" + seatId + ":" + start,
                 "CREATE",
                 Integer.toString(policy.version()));
-        if (businessReplay != null) {
-            return getBooking(businessReplay);
+        if (businessReplay.isPresent()) {
+            return getBooking(Long.parseLong(businessReplay.get()));
         }
         if (durationMinutes > policy.singleBookingMinutes()) {
-            throw new BookingEngineException("RULE_VIOLATION", "Single booking duration exceeds policy");
+            throw ruleViolation("DURATION_EXCEEDED", "Single booking duration exceeds policy");
         }
         if (creditScore(userId) < policy.creditThreshold()) {
-            throw new BookingEngineException("RULE_VIOLATION", "Credit score is below the booking threshold");
+            throw ruleViolation("CREDIT_TOO_LOW", "Credit score is below the booking threshold");
         }
         if (hasActiveBooking(userId)) {
-            throw new BookingEngineException("RULE_VIOLATION", "User already has an active booking");
+            throw ruleViolation("ACTIVE_BOOKING_EXISTS", "User already has an active booking");
         }
         LocalDateTime end = start.plusMinutes(durationMinutes);
         if (dailyMinutes(userId, start) + durationMinutes > policy.dailyBookingMinutes()) {
-            throw new BookingEngineException("RULE_VIOLATION", "Daily booking duration exceeds policy");
+            throw ruleViolation("DAILY_LIMIT_EXCEEDED", "Daily booking duration exceeds policy");
         }
 
         Seat seat = lockSeat(seatId);
         if (!"ACTIVE".equals(seat.status())) {
-            throw new BookingEngineException("RULE_VIOLATION", "Seat is not active");
+            throw ruleViolation("SEAT_NOT_AVAILABLE", "Seat is not active");
+        }
+        lockZone(seat.zoneId());
+        if (quotaFull(seat.zoneId(), start, end, policy)) {
+            throw new BookingEngineException(
+                    "RULE_VIOLATION",
+                    "Zone capacity is full for the requested slot",
+                    Map.of(
+                            "violations", List.of(Map.of(
+                                    "code", "QUOTA_FULL",
+                                    "message", "该区域此时段已达到预约配额")),
+                            "suggested_slots", suggestedSlots(seat.zoneId(), requestedStart, durationMinutes)));
         }
         if (hasOverlappingBooking(seatId, start, end)) {
             throw new BookingEngineException(
@@ -134,15 +173,15 @@ public class BookingEngineService {
                     policy.gracePeriodMinutes(),
                     deadline);
         } catch (DuplicateKeyException exception) {
-            Long concurrentReplay = findBusinessReplayForUpdate(
+            Optional<String> concurrentReplay = idempotencyService.findBusinessResultForUpdate(
                     userId + ":" + seatId + ":" + start,
                     "CREATE",
                     Integer.toString(policy.version()));
-            if (concurrentReplay != null) {
-                return getBooking(concurrentReplay);
+            if (concurrentReplay.isPresent()) {
+                return getBooking(Long.parseLong(concurrentReplay.get()));
             }
             if (hasActiveBookingForUpdate(userId)) {
-                throw new BookingEngineException("RULE_VIOLATION", "User already has an active booking");
+                throw ruleViolation("ACTIVE_BOOKING_EXISTS", "User already has an active booking");
             }
             if (hasOverlappingBookingForUpdate(seatId, start, end)) {
                 throw new BookingEngineException(
@@ -243,6 +282,65 @@ public class BookingEngineService {
     }
 
     @Transactional
+    public BookingRecord forceRelease(
+            long bookingId,
+            String operatorId,
+            String reason,
+            String idempotencyKey) {
+        if (reason == null || reason.isBlank()) {
+            throw new BookingEngineException("VALIDATION_FAILED", "A force-release reason is required");
+        }
+        return transition(bookingId, operatorId, idempotencyKey, SettleReason.FORCED_RELEASE.name(), booking -> {
+            if (!BookingStateMachine.canSettle(booking.state(), SettleReason.FORCED_RELEASE)) {
+                throw stateConflict(booking);
+            }
+            settle(booking, SettleReason.FORCED_RELEASE, operatorId);
+            auditWriter.record(
+                    operatorId,
+                    "FORCE_RELEASE_BOOKING",
+                    "BOOKING",
+                    Long.toString(bookingId),
+                    reason,
+                    Map.of("previous_state", booking.state().name()));
+        });
+    }
+
+    @Transactional
+    BookingRecord createWaitlistOffer(
+            String userId,
+            long seatId,
+            LocalDateTime slotStart,
+            LocalDateTime slotEnd,
+            Policy policy) {
+        LocalDateTime deadline = slotStart.plusMinutes(policy.gracePeriodMinutes());
+        long bookingId = insertBooking(
+                """
+                INSERT INTO booking
+                    (user_id, seat_id, slot_start, slot_end, state, policy_version,
+                     grace_period_minutes, check_in_deadline)
+                VALUES (?, ?, ?, ?, 'PENDING_CHECKIN', ?, ?, ?)
+                """,
+                userId,
+                seatId,
+                slotStart,
+                slotEnd,
+                policy.version(),
+                policy.gracePeriodMinutes(),
+                deadline);
+        insertEvent(bookingId, "WAITLIST_OFFERED", "worker");
+        return getBooking(bookingId);
+    }
+
+    @Transactional
+    void cancelWaitlistOffer(long bookingId) {
+        BookingRecord booking = getBookingForUpdate(bookingId);
+        if (booking.state() == BookingState.PENDING_CHECKIN) {
+            settle(booking, SettleReason.USER_CANCEL, "worker");
+            insertEvent(bookingId, "WAITLIST_OFFER_CANCELLED", "worker");
+        }
+    }
+
+    @Transactional
     public int releaseExpiredBookings(int requestedBatchSize, Instant now) {
         if (requestedBatchSize < 1) {
             throw new IllegalArgumentException("Batch size must be positive");
@@ -326,10 +424,10 @@ public class BookingEngineService {
             String operation,
             BookingTransition action) {
         requireIdempotencyKey(idempotencyKey);
-        Replay replay = findReplay(idempotencyKey);
+        IdempotencyService.Replay replay = idempotencyService.findClientKey(idempotencyKey).orElse(null);
         if (replay != null) {
             requireReplayOperation(replay, operation);
-            BookingRecord replayedBooking = getBooking(replay.bookingId());
+            BookingRecord replayedBooking = getBooking(Long.parseLong(replay.resultRef()));
             if (!replayedBooking.userId().equals(userId)) {
                 throw new BookingEngineException("FORBIDDEN", "Idempotency key belongs to another user");
             }
@@ -380,20 +478,35 @@ public class BookingEngineService {
         BookingState next = BookingStateMachine.settle(booking.state(), reason);
         updateBookingState(booking, next, reason, actor);
         Policy policy = policyForVersion(booking.policyVersion());
-        int delta = policy.creditDeltas().getOrDefault(reason.name(), 0);
+        String ruleCode = ruleCode(reason);
+        CreditRule rule = ruleCode == null
+                ? null
+                : CreditRules.resolveOne(ruleCode, policy.creditRuleDeltas());
+        int delta = rule == null ? 0 : rule.delta();
         if (delta != 0) {
             String key = booking.id() + ":" + reason.name() + ":" + booking.policyVersion();
-            jdbcTemplate.update(
-                    """
-                    INSERT INTO credit_ledger (user_id, reason, delta, idempotency_key)
-                    VALUES (?, ?, ?, ?)
-                    """,
+            creditLedgerService.append(new CreditLedgerService.AppendCommand(
                     booking.userId(),
                     reason.name(),
+                    ruleCode,
+                    Long.toString(booking.id()),
+                    booking.policyVersion(),
                     delta,
-                    key);
+                    rule.description(),
+                    key));
         }
         insertEvent(booking.id(), "SETTLED_" + reason.name(), actor);
+    }
+
+    private static String ruleCode(SettleReason reason) {
+        return switch (reason) {
+            case NO_SHOW -> "R_NO_SHOW";
+            case AWAY_TIMEOUT -> "R_AWAY_TIMEOUT";
+            case CHECK_OUT -> "R_CHECK_OUT";
+            case SESSION_END -> "R_SESSION_END";
+            case USER_CANCEL -> "R_USER_CANCEL";
+            case FORCED_RELEASE -> null;
+        };
     }
 
     private void insertEvent(long bookingId, String event, String actor) {
@@ -410,11 +523,7 @@ public class BookingEngineService {
             String operation,
             String version,
             long bookingId) {
-        jdbcTemplate.update(
-                """
-                INSERT INTO idempotency (client_key, business_key, op, version, result_ref)
-                VALUES (?, ?, ?, ?, ?)
-                """,
+        idempotencyService.recordClientKey(
                 clientKey,
                 businessKey,
                 operation,
@@ -439,40 +548,6 @@ public class BookingEngineService {
         return key.longValue();
     }
 
-    private Replay findReplay(String clientKey) {
-        List<Replay> result = jdbcTemplate.query(
-                "SELECT op, result_ref FROM idempotency WHERE client_key = ?",
-                (row, rowNumber) -> new Replay(row.getString("op"), Long.valueOf(row.getString("result_ref"))),
-                clientKey);
-        return result.isEmpty() ? null : result.get(0);
-    }
-
-    private Long findBusinessReplay(String businessKey, String operation, String version) {
-        List<String> result = jdbcTemplate.query(
-                """
-                SELECT result_ref FROM idempotency
-                WHERE business_key = ? AND op = ? AND version = ?
-                """,
-                (row, rowNumber) -> row.getString(1),
-                businessKey,
-                operation,
-                version);
-        return result.isEmpty() ? null : Long.valueOf(result.get(0));
-    }
-
-    private Long findBusinessReplayForUpdate(String businessKey, String operation, String version) {
-        List<String> result = jdbcTemplate.query(
-                """
-                SELECT result_ref FROM idempotency
-                WHERE business_key = ? AND op = ? AND version = ? FOR UPDATE
-                """,
-                (row, rowNumber) -> row.getString(1),
-                businessKey,
-                operation,
-                version);
-        return result.isEmpty() ? null : Long.valueOf(result.get(0));
-    }
-
     private boolean hasActiveBookingForUpdate(String userId) {
         return !jdbcTemplate.query(
                 "SELECT id FROM booking WHERE user_id = ? AND state IN (" + ACTIVE_STATES + ") LIMIT 1 FOR UPDATE",
@@ -493,7 +568,7 @@ public class BookingEngineService {
                 start).isEmpty();
     }
 
-    private static void requireReplayOperation(Replay replay, String expectedOperation) {
+    private static void requireReplayOperation(IdempotencyService.Replay replay, String expectedOperation) {
         if (!expectedOperation.equals(replay.operation())) {
             throw new BookingEngineException(
                     "VALIDATION_FAILED",
@@ -514,43 +589,49 @@ public class BookingEngineService {
 
     private static String bookingQuery() {
         return """
-                SELECT b.id, b.user_id, b.seat_id, s.zone_id, s.label AS seat_label,
+                SELECT b.id, b.user_id, b.seat_id, s.zone_id, z.name AS zone_name, s.label AS seat_label,
                        b.slot_start, b.slot_end, b.state, b.settle_reason, b.policy_version,
                        b.grace_period_minutes, b.check_in_deadline, b.created_at
                 FROM booking b JOIN seat s ON s.id = b.seat_id
+                JOIN zone z ON z.id = s.zone_id
                 """;
     }
 
     private Seat lockSeat(long seatId) {
-        return jdbcTemplate.queryForObject(
+        List<Seat> seats = jdbcTemplate.query(
                 "SELECT zone_id, label, status FROM seat WHERE id = ? FOR UPDATE",
                 (resultSet, rowNumber) ->
                         new Seat(resultSet.getString(1), resultSet.getString(2), resultSet.getString(3)),
                 seatId);
+        if (seats.isEmpty()) {
+            throw new BookingEngineException("NOT_FOUND", "Seat does not exist");
+        }
+        return seats.get(0);
+    }
+
+    private void lockZone(String zoneId) {
+        List<String> zones = jdbcTemplate.query(
+                "SELECT id FROM zone WHERE id = ? FOR UPDATE",
+                (resultSet, rowNumber) -> resultSet.getString(1),
+                zoneId);
+        if (zones.isEmpty()) {
+            throw new BookingEngineException("NOT_FOUND", "Zone does not exist");
+        }
     }
 
     private boolean hasOverlappingBooking(long seatId, LocalDateTime start, LocalDateTime end) {
-        Integer count = jdbcTemplate.queryForObject(
-                ("""
-                SELECT COUNT(*) FROM booking
-                WHERE seat_id = ? AND state IN (%s)
-                  AND slot_start < ? AND slot_end > ?
-                """).formatted(ACTIVE_STATES),
-                Integer.class,
-                seatId,
-                end,
-                start);
-        return count != null && count > 0;
+        return hasOverlappingBookingForUpdate(seatId, start, end);
     }
 
-    private List<Long> availableAlternatives(
+    private List<SeatAlternative> availableAlternatives(
             String zoneId,
             LocalDateTime start,
             LocalDateTime end,
             long unavailableSeatId) {
         return jdbcTemplate.query(
                 ("""
-                SELECT s.id FROM seat s
+                SELECT s.id, s.label, z.id AS zone_id, z.name AS zone_name
+                FROM seat s JOIN zone z ON z.id = s.zone_id
                 WHERE s.zone_id = ? AND s.status = 'ACTIVE' AND s.id <> ?
                   AND NOT EXISTS (
                       SELECT 1 FROM booking b
@@ -559,11 +640,95 @@ public class BookingEngineService {
                   )
                 ORDER BY s.label LIMIT 3
                 """).formatted(ACTIVE_STATES),
-                (resultSet, rowNumber) -> resultSet.getLong(1),
+                (resultSet, rowNumber) -> new SeatAlternative(
+                        PublicIds.seat(resultSet.getLong("id")),
+                        resultSet.getString("label"),
+                        new ZoneReference(
+                                resultSet.getString("zone_id"),
+                                resultSet.getString("zone_name"))),
                 zoneId,
                 unavailableSeatId,
                 end,
                 start);
+    }
+
+    private boolean quotaFull(String zoneId, LocalDateTime start, LocalDateTime end, Policy policy) {
+        Integer capacity = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM seat WHERE zone_id = ? AND status = 'ACTIVE'",
+                Integer.class,
+                zoneId);
+        if (capacity == null || capacity == 0) {
+            return true;
+        }
+        double oversellRatio = oversellEnabled ? policy.oversellRatioMax() : 0;
+        int limit = (int) Math.floor(capacity * (1 + oversellRatio));
+        Integer activeCount = jdbcTemplate.queryForObject(
+                """
+                SELECT COUNT(*) FROM booking b
+                JOIN seat s ON s.id = b.seat_id
+                WHERE s.zone_id = ? AND b.state IN ('PENDING_CHECKIN', 'IN_USE', 'AWAY')
+                  AND b.slot_start < ? AND b.slot_end > ?
+                """,
+                Integer.class,
+                zoneId,
+                end,
+                start);
+        return activeCount != null && activeCount >= limit;
+    }
+
+    private List<Map<String, String>> suggestedSlots(
+            String zoneId,
+            OffsetDateTime requestedStart,
+            int durationMinutes) {
+        List<ZoneHours> hours = jdbcTemplate.query(
+                "SELECT open_from, open_to FROM zone WHERE id = ?",
+                (resultSet, rowNumber) -> new ZoneHours(
+                        resultSet.getTime("open_from").toLocalTime(),
+                        resultSet.getTime("open_to").toLocalTime()),
+                zoneId);
+        if (hours.isEmpty()) {
+            return List.of();
+        }
+        LocalDateTime localDate = requestedStart.toLocalDate().atStartOfDay();
+        LocalDateTime localEndOfDay = localDate.plusDays(1);
+        ZoneHours zoneHours = hours.get(0);
+        List<Map<String, String>> suggestions = new ArrayList<>();
+        for (LocalDateTime candidate = localDate.with(zoneHours.openFrom());
+                !candidate.plusMinutes(durationMinutes).toLocalTime().isAfter(zoneHours.openTo())
+                        && candidate.plusMinutes(durationMinutes).isBefore(localEndOfDay.plusSeconds(1));
+                candidate = candidate.plusMinutes(30)) {
+            if (candidate.equals(requestedStart.toLocalDateTime())) {
+                continue;
+            }
+            LocalDateTime candidateUtc = candidate.atOffset(requestedStart.getOffset())
+                    .withOffsetSameInstant(ZoneOffset.UTC)
+                    .toLocalDateTime();
+            LocalDateTime candidateEnd = candidateUtc.plusMinutes(durationMinutes);
+            if (zoneHasAvailableSeat(zoneId, candidateUtc, candidateEnd)) {
+                suggestions.add(Map.of(
+                        "start", Times.utc(candidateUtc),
+                        "end", Times.utc(candidateEnd)));
+                if (suggestions.size() == 3) {
+                    break;
+                }
+            }
+        }
+        return List.copyOf(suggestions);
+    }
+
+    private boolean zoneHasAvailableSeat(String zoneId, LocalDateTime start, LocalDateTime end) {
+        List<Long> seatIds = jdbcTemplate.query(
+                "SELECT id FROM seat WHERE zone_id = ? AND status = 'ACTIVE' ORDER BY label",
+                (resultSet, rowNumber) -> resultSet.getLong(1),
+                zoneId);
+        return seatIds.stream().anyMatch(seatId -> !hasOverlappingBooking(seatId, start, end));
+    }
+
+    private static BookingEngineException ruleViolation(String code, String message) {
+        return new BookingEngineException(
+                "RULE_VIOLATION",
+                message,
+                Map.of("violations", List.of(Map.of("code", code, "message", message))));
     }
 
     boolean hasActiveBooking(String userId) {
@@ -574,12 +739,16 @@ public class BookingEngineService {
         return count != null && count > 0;
     }
 
+    boolean seatAvailable(long seatId, LocalDateTime start, LocalDateTime end) {
+        List<Long> activeSeats = jdbcTemplate.query(
+                "SELECT id FROM seat WHERE id = ? AND status = 'ACTIVE'",
+                (resultSet, rowNumber) -> resultSet.getLong(1),
+                seatId);
+        return !activeSeats.isEmpty() && !hasOverlappingBooking(seatId, start, end);
+    }
+
     int creditScore(String userId) {
-        Integer delta = jdbcTemplate.queryForObject(
-                "SELECT COALESCE(SUM(delta), 0) FROM credit_ledger WHERE user_id = ?",
-                Integer.class,
-                userId);
-        return 100 + (delta == null ? 0 : delta);
+        return creditService.account(userId).score();
     }
 
     int dailyMinutes(String userId, LocalDateTime requestedStart) {
@@ -607,77 +776,136 @@ public class BookingEngineService {
         return total;
     }
 
-    Policy currentPolicy() {
-        return loadPolicy(
+    public PageResponse<BookingRecord> listForUser(String userId, int requestedPage, int requestedSize) {
+        int size = Math.min(Math.max(requestedSize, 1), 100);
+        int page = Math.max(requestedPage, 0);
+        List<BookingRecord> items = jdbcTemplate.query(
+                bookingQuery() + " WHERE b.user_id = ? ORDER BY b.created_at DESC, b.id DESC LIMIT ? OFFSET ?",
+                BOOKING_MAPPER,
+                userId,
+                size,
+                (long) page * size);
+        Long total = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM booking WHERE user_id = ?",
+                Long.class,
+                userId);
+        return new PageResponse<>(items, page, size, total == null ? 0 : total);
+    }
+
+    public BookingRecord getForUser(long bookingId, String userId) {
+        BookingRecord booking = getBooking(bookingId);
+        if (!booking.userId().equals(userId)) {
+            throw new BookingEngineException("FORBIDDEN", "Booking belongs to another user");
+        }
+        return booking;
+    }
+
+    public List<ZoneSummary> listZones(LocalDate date) {
+        ZoneId zone = ZoneId.of("Asia/Shanghai");
+        LocalDate targetDate = date == null ? LocalDate.now(zone) : date;
+        LocalDateTime reference = targetDate.atTime(LocalTime.now(zone))
+                .atZone(zone)
+                .withZoneSameInstant(ZoneOffset.UTC)
+                .toLocalDateTime();
+        return jdbcTemplate.query(
                 """
-                SELECT version, params FROM policy_version
-                WHERE status = 'ACTIVE' ORDER BY version DESC LIMIT 1
-                """);
+                SELECT z.id, z.name, z.open_from, z.open_to,
+                       COUNT(CASE WHEN s.status = 'ACTIVE' THEN 1 END) AS seat_total,
+                       SUM(CASE WHEN s.status = 'ACTIVE' AND NOT EXISTS (
+                           SELECT 1 FROM booking b
+                           WHERE b.seat_id = s.id AND b.state IN ('PENDING_CHECKIN', 'IN_USE', 'AWAY')
+                             AND b.slot_start <= ? AND b.slot_end > ?
+                       ) THEN 1 ELSE 0 END) AS seat_available
+                FROM zone z
+                LEFT JOIN seat s ON s.zone_id = z.id
+                GROUP BY z.id, z.name, z.open_from, z.open_to
+                ORDER BY z.id
+                """,
+                (resultSet, rowNumber) -> new ZoneSummary(
+                        resultSet.getString("id"),
+                        resultSet.getString("name"),
+                        resultSet.getTime("open_from").toLocalTime().format(DateTimeFormatter.ofPattern("HH:mm")),
+                        resultSet.getTime("open_to").toLocalTime().format(DateTimeFormatter.ofPattern("HH:mm")),
+                        resultSet.getInt("seat_total"),
+                        resultSet.getInt("seat_available")),
+                reference,
+                reference);
+    }
+
+    public SeatMap seatMap(String zoneId, OffsetDateTime requestedStart, int durationMinutes) {
+        LocalDateTime start = requestedStart.withOffsetSameInstant(ZoneOffset.UTC).toLocalDateTime();
+        if (durationMinutes < 30 || durationMinutes % 30 != 0
+                || start.getMinute() % 30 != 0 || start.getSecond() != 0 || start.getNano() != 0) {
+            throw new BookingEngineException("VALIDATION_FAILED", "Booking slots must align to 30 minutes");
+        }
+        LocalDateTime end = start.plusMinutes(durationMinutes);
+        List<ZoneReference> zones = jdbcTemplate.query(
+                "SELECT id, name FROM zone WHERE id = ?",
+                (resultSet, rowNumber) -> new ZoneReference(
+                        resultSet.getString("id"),
+                        resultSet.getString("name")),
+                zoneId);
+        if (zones.isEmpty()) {
+            throw new BookingEngineException("NOT_FOUND", "Zone does not exist");
+        }
+        List<SeatMapItem> seats = jdbcTemplate.query(
+                """
+                SELECT s.id, s.label,
+                       CASE
+                           WHEN s.status <> 'ACTIVE' THEN 'CLOSED'
+                           WHEN EXISTS (
+                               SELECT 1 FROM booking b
+                               WHERE b.seat_id = s.id AND b.state IN ('PENDING_CHECKIN', 'IN_USE', 'AWAY')
+                                 AND b.slot_start < ? AND b.slot_end > ?
+                           ) THEN 'BOOKED'
+                           ELSE 'AVAILABLE'
+                       END AS seat_status
+                FROM seat s
+                WHERE s.zone_id = ?
+                ORDER BY s.label
+                """,
+                (resultSet, rowNumber) -> new SeatMapItem(
+                        PublicIds.seat(resultSet.getLong("id")),
+                        resultSet.getString("label"),
+                        resultSet.getString("seat_status")),
+                end,
+                start,
+                zoneId);
+        Policy policy = currentPolicy();
+        double quota = 1 + (oversellEnabled ? policy.oversellRatioMax() : 0);
+        return new SeatMap(zones.get(0), Times.utc(start), Times.utc(end), quota, seats);
+    }
+
+    Policy currentPolicy() {
+        return toBookingPolicy(policyService.bookingPolicy());
     }
 
     private Policy policyForVersion(int version) {
-        return loadPolicy("SELECT version, params FROM policy_version WHERE version = ?", version);
+        return toBookingPolicy(policyService.bookingPolicy(version));
     }
 
-    private Policy loadPolicy(String query) {
-        return loadPolicy(query, new Object[0]);
-    }
-
-    private Policy loadPolicy(String query, Object... parameters) {
-        return jdbcTemplate.queryForObject(query, (resultSet, rowNumber) -> {
-            try {
-                JsonNode params = objectMapper.readTree(resultSet.getString("params"));
-                return new Policy(
-                        resultSet.getInt("version"),
-                        requiredInt(params, "grace_period_minutes"),
-                        requiredInt(params, "away_timeout_minutes"),
-                        requiredInt(params.path("max_booking_minutes"), "single"),
-                        requiredInt(params.path("max_booking_minutes"), "daily"),
-                        requiredInt(params, "credit_threshold"),
-                        requiredInt(params, "waitlist_capacity_per_slot"),
-                        requiredInt(params, "waitlist_confirm_timeout_minutes"),
-                        creditDeltas(params.path("credit_rule_deltas")),
-                        creditTiers(params.path("credit_priority_tiers")));
-            } catch (IOException exception) {
-                throw new IllegalStateException("Active policy contains invalid JSON", exception);
-            }
-        }, parameters);
-    }
-
-    private static int requiredInt(JsonNode node, String name) {
-        JsonNode value = node.get(name);
-        if (value == null || !value.canConvertToInt()) {
-            throw new IllegalStateException("Policy parameter is missing or invalid: " + name);
-        }
-        return value.intValue();
-    }
-
-    private static Map<String, Integer> creditDeltas(JsonNode node) {
-        Map<String, Integer> deltas = new HashMap<>();
-        node.fields().forEachRemaining(entry -> {
-            if (!entry.getValue().canConvertToInt()) {
-                throw new IllegalStateException("Invalid credit delta for " + entry.getKey());
-            }
-            deltas.put(entry.getKey(), entry.getValue().intValue());
-        });
-        return Map.copyOf(deltas);
-    }
-
-    private static List<CreditTier> creditTiers(JsonNode node) {
-        if (!node.isArray()) {
-            throw new IllegalStateException("Policy credit_priority_tiers must be an array");
-        }
-        List<CreditTier> tiers = new ArrayList<>();
-        for (JsonNode tier : node) {
-            tiers.add(new CreditTier(requiredInt(tier, "min_score")));
-        }
-        return List.copyOf(tiers);
+    private static Policy toBookingPolicy(PolicyService.BookingPolicy policy) {
+        return new Policy(
+                policy.version(),
+                policy.gracePeriodMinutes(),
+                policy.awayTimeoutMinutes(),
+                policy.singleBookingMinutes(),
+                policy.dailyBookingMinutes(),
+                policy.creditThreshold(),
+                policy.oversellRatioMax(),
+                policy.waitlistCapacity(),
+                policy.waitlistConfirmTimeoutMinutes(),
+                policy.creditRuleDeltas(),
+                policy.creditPriorityTiers().stream()
+                        .map(tier -> new CreditTier(tier.minimumScore(), tier.advanceBookingHours()))
+                        .toList());
     }
 
     private static BookingEngineException stateConflict(BookingRecord booking) {
         return new BookingEngineException(
                 "BOOKING_STATE_CONFLICT",
-                "Booking cannot transition from " + booking.state());
+                "Booking cannot transition from " + booking.state(),
+                Map.of("current_state", booking.state().name()));
     }
 
     private static void requireIdempotencyKey(String key) {
@@ -699,22 +927,49 @@ public class BookingEngineService {
             int singleBookingMinutes,
             int dailyBookingMinutes,
             int creditThreshold,
+            double oversellRatioMax,
             int waitlistCapacity,
             int waitlistConfirmTimeoutMinutes,
-            Map<String, Integer> creditDeltas,
+            Map<String, Integer> creditRuleDeltas,
             List<CreditTier> creditPriorityTiers) {
     }
 
-    record CreditTier(int minimumScore) {
-    }
-
-    private record Replay(String operation, long bookingId) {
+    record CreditTier(int minimumScore, int advanceBookingHours) {
     }
 
     private record Seat(String zoneId, String label, String status) {
     }
 
+    private record ZoneHours(LocalTime openFrom, LocalTime openTo) {
+    }
+
     private record Slot(LocalDateTime start, LocalDateTime end) {
+    }
+
+    public record ZoneReference(String id, String name) {
+    }
+
+    public record ZoneSummary(
+            String id,
+            String name,
+            String openFrom,
+            String openTo,
+            int seatTotal,
+            int seatAvailable) {
+    }
+
+    public record SeatMap(
+            ZoneReference zone,
+            String slotStart,
+            String slotEnd,
+            double quota,
+            List<SeatMapItem> seats) {
+    }
+
+    public record SeatMapItem(String id, String label, String status) {
+    }
+
+    public record SeatAlternative(String id, String label, ZoneReference zone) {
     }
 
     @FunctionalInterface
@@ -727,6 +982,7 @@ public class BookingEngineService {
             String userId,
             long seatId,
             String zoneId,
+            String zoneName,
             String seatLabel,
             LocalDateTime slotStart,
             LocalDateTime slotEnd,
