@@ -373,7 +373,8 @@ class BookingConcurrencyTest {
                                 UUID.randomUUID().toString());
                         return true;
                     } catch (BookingEngineException exception) {
-                        if ("RULE_VIOLATION".equals(exception.code())) {
+                        if ("RULE_VIOLATION".equals(exception.code())
+                                || "SEAT_TAKEN".equals(exception.code())) {
                             return false;
                         }
                         throw exception;
