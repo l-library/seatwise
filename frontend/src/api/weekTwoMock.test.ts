@@ -12,6 +12,48 @@ async function login(username: string) {
   return (await apiPost('/auth/login', { username, password: 'demo' }, {})).access_token
 }
 
+test('公开规则与完整生产目录同版本解析默认值、部分覆盖与零正值，学生不返回全量参数', async () => {
+  const admin = { token: await login('admin') }
+  const student = { token: await login('student') }
+  const initial = await apiGet('/policies/current', admin)
+  const defaults = { R_NO_SHOW: -5, R_AWAY_TIMEOUT: -2, R_CHECK_OUT: 1, R_SESSION_END: 0, R_USER_CANCEL: 0 }
+  const catalog = (await apiGet('/credit/rules', admin)).items
+  expect(catalog).toEqual([
+    { code: 'R_NO_SHOW', description: '超过宽限期未签到', delta: -5, window_days: 180, appealable: true },
+    { code: 'R_AWAY_TIMEOUT', description: '暂离超时未返回', delta: -2, window_days: 180, appealable: true },
+    { code: 'R_CHECK_OUT', description: '主动离座释放', delta: 1, window_days: 180, appealable: false },
+    { code: 'R_SESSION_END', description: '时段结束正常结算', delta: 0, window_days: 180, appealable: false },
+    { code: 'R_USER_CANCEL', description: '取消预约', delta: 0, window_days: 180, appealable: false },
+  ])
+  expect(initial.params?.credit_rule_deltas).toEqual({})
+  expect(initial.public_params.credit_rule_deltas).toEqual(defaults)
+  expect(await apiGet('/policies/current', student)).not.toHaveProperty('params')
+  const changes = { R_NO_SHOW: 0, R_AWAY_TIMEOUT: 3 }
+  const draft = await apiPost('/policies', { params: { credit_rule_deltas: changes }, reason: '部分覆盖零正分值' }, admin)
+  const detail = await apiGet('/policies/{version}', { ...admin, pathParams: { version: String(draft.policy_version) } })
+  expect(detail.params?.credit_rule_deltas).toEqual(changes)
+  expect(detail.public_params.credit_rule_deltas).toEqual({ ...defaults, ...changes })
+  expect((await apiGet('/credit/rules', student)).items).toEqual(catalog)
+  const activate = (version: number) => apiPost('/policies/{version}/activate', { confirm: true, reason: '验证同版本生效规则' },
+    { ...admin, pathParams: { version: String(version) }, idempotencyKey: newIdempotencyKey() })
+  try {
+    await activate(draft.policy_version)
+    const current = await apiGet('/policies/current', student)
+    expect(current.policy_version).toBe(draft.policy_version)
+    expect(current).not.toHaveProperty('params')
+    expect(current.public_params.credit_rule_deltas).toEqual({ ...defaults, ...changes })
+    expect(Object.fromEntries((await apiGet('/credit/rules', student)).items.map((rule) => [rule.code, rule.delta])))
+      .toEqual(current.public_params.credit_rule_deltas)
+    expect((await apiGet('/policies/{version}', { ...admin, pathParams: { version: String(initial.policy_version) } })).public_params.credit_rule_deltas).toEqual(defaults)
+    for (const code of ['DEMO_AWAY_TIMEOUT', 'DEMO_CHECK_OUT', 'DEMO_SESSION_END', 'DEMO_CANCEL']) {
+      await expect(apiPost('/policies', { params: { credit_rule_deltas: { [code]: -1 } }, reason: '演示别名不是生产规则' }, admin))
+        .rejects.toMatchObject({ status: 400 })
+    }
+  } finally {
+    await activate(initial.policy_version)
+  }
+})
+
 test('停用与时段关闭状态分开，管理权限独立执行且不能人工设置 BOOKED', async () => {
   const token = await login('admin')
   const student = await login('student2')

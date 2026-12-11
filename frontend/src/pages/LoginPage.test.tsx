@@ -41,7 +41,7 @@ test('即使生产配置了演示 flag，也不显示演示身份，真实登录
     type: 'about:blank', title: '身份验证失败', status: 401, code: 'UNAUTHENTICATED', detail: '账号或密码不匹配。', trace_id: 'login-test',
   }, { status: 401, headers: { 'Content-Type': 'application/problem+json' } }))
   vi.stubGlobal('fetch', fetcher)
-  render(<MemoryRouter><LoginPage /></MemoryRouter>)
+  render(<MemoryRouter initialEntries={['/login']}><LoginPage /></MemoryRouter>)
   expect(screen.queryByText('演示/mock，未真实联调')).toBeNull()
   expect(screen.queryByText(/演示账号/)).toBeNull()
   fireEvent.change(screen.getByLabelText('账号'), { target: { value: 'student' } })
@@ -50,6 +50,7 @@ test('即使生产配置了演示 flag，也不显示演示身份，真实登录
   const error = within(await screen.findByRole('alert'))
   expect(error.getByText('账号或密码不匹配。')).toBeTruthy()
   expect(error.queryByText('技术信息')).toBeNull()
+  expect(error.queryByRole('link', { name: '重新登录' })).toBeNull()
   expect(error.queryByText(/HTTP|UNAUTHENTICATED|login-test/)).toBeNull()
   expect(fetcher).toHaveBeenCalledWith('/api/v1/auth/login', expect.objectContaining({ method: 'POST' }))
   expect(readSession()).toBeNull()

@@ -1,7 +1,7 @@
 import type { components } from '../api/schema'
 
 export const creditReasons: Record<string, string> = {
-  NO_SHOW: '超过签到宽限期未签到', AWAY_TIMEOUT: '暂离超时未归',
+  NO_SHOW: '未按时签到', AWAY_TIMEOUT: '暂离超时未归',
   CHECK_OUT: '按时主动离座', APPEAL_REVERSAL: '申诉通过冲正',
 }
 

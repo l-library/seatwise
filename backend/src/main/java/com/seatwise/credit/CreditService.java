@@ -21,10 +21,13 @@ public class CreditService {
 
     private final CreditLedgerRepository ledgerRepository;
     private final PolicyService policyService;
+    private final CreditRuleService creditRuleService;
 
-    public CreditService(CreditLedgerRepository ledgerRepository, PolicyService policyService) {
+    public CreditService(CreditLedgerRepository ledgerRepository, PolicyService policyService,
+            CreditRuleService creditRuleService) {
         this.ledgerRepository = ledgerRepository;
         this.policyService = policyService;
+        this.creditRuleService = creditRuleService;
     }
 
     public CreditAccount account(String userId) {
@@ -49,7 +52,7 @@ public class CreditService {
     }
 
     public Map<String, Object> rules() {
-        return Map.of("items", CreditRules.resolve(policyService.activeRuleDeltas()));
+        return Map.of("items", creditRuleService.resolve(policyService.activeRuleDeltas()));
     }
 
     private static String tierOf(int score) {

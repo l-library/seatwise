@@ -80,7 +80,7 @@ export function consumeLoginReturn(role: Role, fallback?: unknown): string {
   const returnTo = fallback ?? readLoginNotice().returnTo
   clearLoginNotice()
   const home = roleHome(role)
-  if (typeof returnTo === 'string' && returnTo.startsWith('/')) {
+  if (typeof returnTo === 'string' && returnTo.startsWith('/') && !/^\/[\\/]/.test(returnTo)) {
     try {
       const target = new URL(returnTo, window.location.origin)
       if (target.origin === window.location.origin && (target.pathname === home || target.pathname.startsWith(`${home}/`))) {

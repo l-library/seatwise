@@ -1,6 +1,5 @@
-import { createBrowserRouter, redirect, replace, type RouteObject } from 'react-router'
+import { createBrowserRouter, redirect, type RouteObject } from 'react-router'
 import SessionBoundary from './SessionBoundary'
-import { readSession } from '../auth/session'
 import AdminShell from '../pages/AdminShell'
 import LoginPage from '../pages/LoginPage'
 import NotFoundPage from '../pages/NotFoundPage'
@@ -14,15 +13,11 @@ import BookingsPage from '../pages/student/BookingsPage'
 import CreditPage from '../pages/student/CreditPage'
 import SeatBookingPage from '../pages/student/SeatBookingPage'
 
-export function requireSession(): void {
-  if (readSession() === null) throw replace('/login')
-}
-
 export const routes: RouteObject[] = [
   { path: '/', loader: () => redirect('/login') },
   { path: '/login', Component: LoginPage },
   {
-    loader: requireSession, Component: SessionBoundary,
+    Component: SessionBoundary,
     children: [
       {
         path: '/student', Component: StudentShell,

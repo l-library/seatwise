@@ -6,10 +6,10 @@ import ForbiddenPage from './ForbiddenPage'
 
 afterEach(() => { cleanup(); clearSession() })
 
-test.each([undefined, 'STUDENT', 'ADMIN', 'OPERATOR'] as const)('无权访问此页面（403） 导航按登录角色返回首页：%s', (role?: Role) => {
+test.each([undefined, 'STUDENT', 'ADMIN', 'OPERATOR'] as const)('无权访问页导航按登录角色返回首页：%s', (role?: Role) => {
   if (role) writeSession({ role, access_token: 'token', expires_at: new Date(Date.now() + 3_600_000).toISOString(), user: { id: 'user', display_name: '用户', credit_score: 100 } })
   render(<MemoryRouter><ForbiddenPage /></MemoryRouter>)
-  expect(screen.getByRole('heading', { name: '无权访问此页面（403）' })).toBeTruthy()
+  expect(screen.getByRole('heading', { name: '无权访问该页面' })).toBeTruthy()
   expect(screen.getByRole('link', { name: role ? '返回首页' : '返回登录页' }).getAttribute('href')).toBe(role ? roleHome(role) : '/login')
 })
 

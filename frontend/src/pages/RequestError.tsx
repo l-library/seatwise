@@ -1,9 +1,10 @@
-import { Link } from 'react-router'
+import { Link, useLocation } from 'react-router'
 import { ApiError } from '../api/client'
 import { useSession } from '../auth/session'
 
 export default function RequestError({ error, retry }: { error: unknown; retry?: () => void }) {
   const role = useSession()?.role
+  const location = useLocation()
   if (error === undefined) return null
   const api = error instanceof ApiError ? error : undefined
   const problem = api?.problem
@@ -18,7 +19,8 @@ export default function RequestError({ error, retry }: { error: unknown; retry?:
       {problem?.errors?.map(({ field, message }, index) => <p key={index}>{role && role !== 'STUDENT' && field ? `${field}：${message}` : message}</p>)}
       {problem?.violations?.map(({ message }, index) => <p key={index}>{message}</p>)}
       {problem?.retry_after_seconds !== undefined && <p>请在 {problem.retry_after_seconds} 秒后重试。</p>}
-      {(role === 'ADMIN' || role === 'OPERATOR') && <details className="mt-2">
+      {role === 'ADMIN' && api?.trace_id && <p>错误编号：{api.trace_id}（如需排查可发给运维）</p>}
+      {role === 'OPERATOR' && <details className="mt-2">
         <summary>技术信息</summary>
         {api && <p>HTTP {api.status}{api.code ? ` · ${api.code}` : ''}</p>}
         {!api && error instanceof Error && <p>{error.message}</p>}
@@ -26,7 +28,8 @@ export default function RequestError({ error, retry }: { error: unknown; retry?:
         {problem?.appeal_id && <p>已有工单：{problem.appeal_id}</p>}
         {api?.trace_id && <p>追踪编号：{api.trace_id}</p>}
       </details>}
-      {api?.status === 401 ? <Link className="sw-link" to="/login">重新登录</Link>
+      {api?.status === 401
+        ? location.pathname !== '/login' && <Link className="sw-link" to="/login">重新登录</Link>
         : retry && <button type="button" className="sw-button mt-2" onClick={retry}>重试</button>}
     </div>
   )

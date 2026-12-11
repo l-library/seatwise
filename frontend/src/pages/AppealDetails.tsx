@@ -6,8 +6,8 @@ import { appealReasons, appealStatuses, creditReasons } from './appealLabels'
 export default function AppealDetails({ appeal }: { appeal: components['schemas']['Appeal'] }) {
   const evidence = appeal.evidence
   return <div className="space-y-2 break-words">
-    <p>{appealStatuses[appeal.status]} · 提交于 {displayTime(appeal.created_at)}</p>
-    <p>{appealReasons[appeal.reason_type]}：{appeal.description}</p>
+    <h3 className="font-semibold text-heading">{appealReasons[appeal.reason_type]}申诉 · {appealStatuses[appeal.status]} · 提交于 {displayTime(appeal.created_at)}</h3>
+    <p>{appeal.description}</p>
     <details>
       <summary>查看扣分事实与历史规则</summary>
       {evidence ? <>
@@ -18,8 +18,8 @@ export default function AppealDetails({ appeal }: { appeal: components['schemas'
           : <p>历史规则快照缺失</p>}
       </> : <p>历史扣分记录缺失</p>}
     </details>
-    {appeal.reply && <p className="whitespace-pre-wrap">裁决回复：{appeal.reply}</p>}
-    {appeal.decided_by && <p>裁决人：{appeal.decided_by}</p>}
-    {appeal.decided_at && <p>裁决时间：{displayTime(appeal.decided_at)}</p>}
+    {appeal.reply && <p className="whitespace-pre-wrap">处理结果：{appeal.reply}</p>}
+    {appeal.decided_by && <p>处理人：{appeal.decided_by}</p>}
+    {appeal.decided_at && <p>处理时间：{displayTime(appeal.decided_at)}</p>}
   </div>
 }

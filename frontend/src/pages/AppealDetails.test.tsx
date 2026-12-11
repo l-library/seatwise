@@ -18,7 +18,7 @@ test('历史扣分记录整体缺失时明确标注', () => {
 test('仅规则快照缺失时保留历史事实并明确标注', () => {
   render(<AppealDetails appeal={{ ...appeal, evidence }} />)
   expect(screen.getByText('历史规则快照缺失')).toBeTruthy()
-  expect(screen.getByText(/超过签到宽限期未签到/)).toBeTruthy()
+  expect(screen.getByText(/未按时签到/)).toBeTruthy()
   expect(screen.getByText('实际记账值：-5 分')).toBeTruthy()
 })
 

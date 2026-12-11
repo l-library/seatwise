@@ -18,6 +18,60 @@ const data = () => Response.json({ window: { from: '2030-03-01', to: '2030-03-02
 
 afterEach(() => { cleanup(); clearSession(); window.history.replaceState(null, '', '/'); vi.unstubAllEnvs(); vi.useRealTimers() })
 
+test.each([
+  ['/student/bookings', '/student/bookings'],
+  ['/student/bookings?page=2#check-in', '/student/bookings?page=2#check-in'],
+  ['/student/bookings?next=https%3A%2F%2Fexample.com&seat=%5CE-01#check-in', '/student/bookings?next=https%3A%2F%2Fexample.com&seat=%5CE-01#check-in'],
+  ['/admin?tab=overview#metrics', '/student'],
+])('未登录打开真实保护路由，登录后只回本角色深链：%s', async (target, expected) => {
+  vi.stubEnv('VITE_SEATWISE_MOCK', 'false')
+  const fetcher = vi.fn(mockFetch)
+  vi.stubGlobal('fetch', fetcher)
+  const router = createMemoryRouter(routes, { initialEntries: [target] })
+  render(<RouterProvider router={router} />)
+  await screen.findByRole('button', { name: '登录' })
+  expect(router.state.location.pathname).toBe('/login')
+  expect(router.state.location.state.returnTo).toBe(target)
+  expect(fetcher).not.toHaveBeenCalled()
+  fireEvent.change(screen.getByLabelText('账号'), { target: { value: 'student' } })
+  fireEvent.change(screen.getByLabelText('密码'), { target: { value: 'demo' } })
+  fireEvent.click(screen.getByRole('button', { name: '登录' }))
+  await waitFor(() => {
+    const location = router.state.location
+    expect(location.pathname + location.search + location.hash).toBe(expected)
+  })
+  expect(screen.queryByText('登录已过期，请重新登录。')).toBeNull()
+})
+
+test.each([
+  'https://example.com/student/bookings', '//example.com/student/bookings', '/student/../admin', '/student-other',
+  `//${window.location.host}/student/bookings?x=1#signin`,
+  `/\\${window.location.host}/student/bookings?x=1#signin`,
+  `/%2f${window.location.host}/student/bookings?x=1#signin`,
+  `/%5c${window.location.host}/student/bookings?x=1#signin`,
+  `%2f%2f${window.location.host}/student/bookings?x=1#signin`,
+])('真实登录路由拒绝不安全 returnTo：%s', async (returnTo) => {
+  vi.stubEnv('VITE_SEATWISE_MOCK', 'false')
+  vi.stubGlobal('fetch', mockFetch)
+  const router = createMemoryRouter(routes, { initialEntries: [{ pathname: '/login', state: { returnTo } }] })
+  render(<RouterProvider router={router} />)
+  fireEvent.change(screen.getByLabelText('账号'), { target: { value: 'student' } })
+  fireEvent.change(screen.getByLabelText('密码'), { target: { value: 'demo' } })
+  fireEvent.click(screen.getByRole('button', { name: '登录' }))
+  await waitFor(() => expect(router.state.location.pathname).toBe('/student'))
+})
+
+test('删除重复 loader 后，已登录学生仍不能挂载管理员页面或请求管理数据', async () => {
+  vi.stubEnv('VITE_SEATWISE_MOCK', 'false')
+  const fetcher = vi.fn(mockFetch)
+  vi.stubGlobal('fetch', fetcher)
+  const login = await mockFetch('/api/v1/auth/login', { method: 'POST', body: JSON.stringify({ username: 'student', password: 'demo' }) })
+  writeSession(await login.json())
+  render(<RouterProvider router={createMemoryRouter(routes, { initialEntries: ['/admin'] })} />)
+  expect(await screen.findByRole('heading', { name: '无权访问该页面' })).toBeTruthy()
+  expect(fetcher).not.toHaveBeenCalled()
+})
+
 test('活动路由收到当前 bearer 401 后移除保护数据并替换而非追加历史', async () => {
   vi.stubEnv('VITE_SEATWISE_MOCK', 'false')
   const demo = await mockFetch('/api/v1/auth/login', { method: 'POST', body: JSON.stringify({ username: 'admin', password: 'demo' }) })

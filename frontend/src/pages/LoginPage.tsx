@@ -26,7 +26,7 @@ export default function LoginPage() {
       const session = await apiPost('/auth/login', { username: username.trim(), password }, { signal })
       signal.throwIfAborted()
       writeSession(session)
-      return consumeLoginReturn(session.role, expired ? location.state?.returnTo : undefined)
+      return consumeLoginReturn(session.role, location.state?.returnTo)
     })
     if (path) navigate(path, { replace: true })
   }

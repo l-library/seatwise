@@ -6,6 +6,7 @@ import com.seatwise.common.Auth.CurrentUser;
 import com.seatwise.common.PageResponse;
 import com.seatwise.common.ProblemException;
 import com.seatwise.common.Times;
+import com.seatwise.credit.CreditRuleService;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -27,14 +28,16 @@ public class PolicyService {
     private final PolicyIdempotencyRepository idempotencyRepository;
     private final AuditWriter audit;
     private final ObjectMapper objectMapper;
+    private final CreditRuleService creditRuleService;
 
     public PolicyService(PolicyRepository repository,
             PolicyIdempotencyRepository idempotencyRepository, AuditWriter audit,
-            ObjectMapper objectMapper) {
+            ObjectMapper objectMapper, CreditRuleService creditRuleService) {
         this.repository = repository;
         this.idempotencyRepository = idempotencyRepository;
         this.audit = audit;
         this.objectMapper = objectMapper;
+        this.creditRuleService = creditRuleService;
     }
 
     /** 生效结果：replay 为 true 表示命中幂等键、返回首次结果。 */
@@ -187,10 +190,14 @@ public class PolicyService {
         return body;
     }
 
-    private static Map<String, Object> publicParams(Map<String, Object> params) {
+    private Map<String, Object> publicParams(Map<String, Object> params) {
         Map<String, Object> publicParams = new LinkedHashMap<>();
         publicParams.put("grace_period_minutes", params.get("grace_period_minutes"));
         publicParams.put("max_booking_minutes", params.get("max_booking_minutes"));
+        publicParams.put("credit_threshold", params.get("credit_threshold"));
+        Map<String, Integer> deltas = new LinkedHashMap<>();
+        creditRuleService.resolve(ruleDeltas(params)).forEach(rule -> deltas.put(rule.code(), rule.delta()));
+        publicParams.put("credit_rule_deltas", deltas);
         return publicParams;
     }
 

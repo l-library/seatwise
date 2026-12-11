@@ -22,6 +22,7 @@ function defaultStart() {
   return time < '10:00' ? `${next.slice(0, 10)}T10:00` : next
 }
 const slotStart = (date: string, time: string) => `${date}T${time}:00+08:00`
+const loadPolicy = (signal: AbortSignal) => apiGet('/policies/current', authOptions(signal))
 
 export default function SeatBookingPage() {
   const [initial] = useState(defaultStart)
@@ -40,6 +41,12 @@ export default function SeatBookingPage() {
   const [validation, setValidation] = useState('')
   const [revision, setRevision] = useState(0)
   const write = useWrite()
+  const policy = useQuery(loadPolicy, revision)
+  const params = 'data' in policy && (!booking || booking.policy_version === policy.data.policy_version) ? policy.data.public_params : undefined
+  const grace = params?.grace_period_minutes
+  const noShowDelta = params?.credit_rule_deltas?.R_NO_SHOW
+  const graceText = grace != null ? `预约开始后 ${grace} 分钟内` : '预约开始后的签到宽限期内'
+  const noShowText = noShowDelta != null ? `记爽约（${noShowDelta} 分）` : '按当时生效的爽约规则计分'
   const loadZones = useCallback((signal: AbortSignal) => apiGet('/zones', { ...authOptions(signal), query: { date } }), [date])
   const zones = useQuery(loadZones, revision)
   const loadSeats = useCallback((signal: AbortSignal) => search ? apiGet('/zones/{zone_id}/seats', {
@@ -103,6 +110,9 @@ export default function SeatBookingPage() {
   }
 
   const end = search ? new Date(Date.parse(search.start) + search.duration * 60_000).toISOString() : ''
+  const deadline = booking?.check_in_deadline
+  const deadlineText = deadline && booking
+    ? `${displayDate(deadline) !== displayDate(booking.slot.start) ? '次日 ' : ''}${displayClock(deadline)}` : undefined
 
   return <>
     <section className="sw-card" aria-labelledby="find-seat">
@@ -167,7 +177,8 @@ export default function SeatBookingPage() {
         <dt>时段</dt><dd>{displayClock(search.start)} – {displayDate(search.start) !== displayDate(end) && `${displayDate(end)} `}{displayClock(end)}</dd>
         <dt>时长</dt><dd>{search.duration} 分钟</dd>
       </dl>
-      <p>提交预约后，请于开始时间后的签到宽限期内到达现场输入座位码签到，逾期未签到将自动释放并扣分。</p>
+      {policy.loading ? <p role="status">正在读取签到与计分规则…</p> : 'error' in policy && <RequestError error={policy.error} retry={() => setRevision((value) => value + 1)} />}
+      <p>请在{graceText}到达座位完成签到；逾期{noShowText}并自动释放座位。</p>
       <div className="flex flex-col gap-3 sm:flex-row-reverse">
         <button type="button" className="sw-primary" disabled={write.pending} onClick={confirm}><Check aria-hidden="true" size={20} />{write.pending ? '正在提交…' : '确认预约'}</button>
         <button type="button" className="sw-button" disabled={write.pending} onClick={() => { setSeat(undefined); write.edited() }}>取消选择</button>
@@ -184,9 +195,9 @@ export default function SeatBookingPage() {
     {booking && <section className="sw-card sw-confirm" role="status">
       <h2 className="sw-title flex items-center gap-2"><CircleCheck aria-hidden="true" className="text-blue-500" />预约已提交</h2>
       <p>{booking.zone.name} · {booking.seat.label} · {displayDate(booking.slot.start)} {displayClock(booking.slot.start)} – {displayDate(booking.slot.start) !== displayDate(booking.slot.end) && `${displayDate(booking.slot.end)} `}{displayClock(booking.slot.end)}</p>
-      <p>{booking.check_in_deadline
-        ? `请于 ${displayClock(booking.slot.start)} – ${displayClock(booking.check_in_deadline)} 到达现场，在“我的预约”输入座位上的现场座位码完成签到。逾期未签到将自动释放座位并扣减信用分。`
-        : '请在预约开始后的签到宽限期内到达现场，在“我的预约”输入座位上的现场座位码完成签到。逾期未签到将自动释放座位并扣减信用分。'}</p>
+      <p>{deadlineText
+        ? `请于 ${deadlineText} 前到达座位完成签到（窗口 ${displayClock(booking.slot.start)}–${deadlineText}）。`
+        : `请在${graceText}到达座位完成签到。`}在“我的预约”输入现场座位码即可签到。逾期未签到将自动释放座位并{noShowText}。</p>
       <Link className="sw-link" to="/student/bookings">查看我的预约</Link>
     </section>}
   </>

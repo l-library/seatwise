@@ -3378,7 +3378,7 @@ components:
       required:
         - policy_version
         - effective_at
-        - params
+        - public_params
       properties:
         policy_version:
           type: integer
@@ -3390,15 +3390,25 @@ components:
           type: string
           example: us_2001
         params:
-          $ref: '#/components/schemas/PolicyParams'
+          description: 仅管理员与运维可见的全量参数；学生响应不包含此字段。
+          allOf:
+            - $ref: '#/components/schemas/PolicyParams'
         public_params:
           type: object
-          description: 学生可见的子集：宽限期与单次/当日时长上限。
+          description: 学生可见的子集：宽限期、单次/当日时长上限、预约信用门槛与计分规则分值。
           properties:
             grace_period_minutes:
               type: integer
             max_booking_minutes:
               $ref: '#/components/schemas/BookingLimits'
+            credit_threshold:
+              type: integer
+              example: 60
+            credit_rule_deltas:
+              type: object
+              additionalProperties:
+                type: integer
+              description: '本响应政策版本的完整五条生效计分规则分值（如 R_NO_SHOW: -5）；未配置的规则使用默认值，0 和正值保留。与同一政策版本的 GET /credit/rules 分值一致。'
         status:
           $ref: '#/components/schemas/PolicyStatus'
     PolicySummary:
