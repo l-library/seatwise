@@ -1,0 +1,100 @@
+{
+  "dimensions": [
+    "completeness",
+    "consistency",
+    "validity",
+    "uniqueness",
+    "timeliness",
+    "proxy"
+  ],
+  "records": [
+    {
+      "dataset": "HKUST",
+      "dimension": "completeness",
+      "affected_rows": 61,
+      "action": "keep and report missing days",
+      "detail": "2981/3042 days present"
+    },
+    {
+      "dataset": "HKUST",
+      "dimension": "consistency",
+      "affected_rows": 2887,
+      "action": "store floor sum and deduplicated total separately, never add",
+      "detail": "floor sum vs All-Floors total mismatched days"
+    },
+    {
+      "dataset": "HKUST",
+      "dimension": "validity",
+      "affected_rows": 0,
+      "action": "drop invalid rows",
+      "detail": "non-numeric or negative user counts"
+    },
+    {
+      "dataset": "HKUST",
+      "dimension": "uniqueness",
+      "affected_rows": 0,
+      "action": "keep first duplicate",
+      "detail": "duplicate (Date, Floor, User-Group) keys"
+    },
+    {
+      "dataset": "HKUST",
+      "dimension": "timeliness",
+      "affected_rows": 0,
+      "action": "label data age on every figure",
+      "detail": "latest daily record 2022-05-31"
+    },
+    {
+      "dataset": "HKUST",
+      "dimension": "proxy",
+      "affected_rows": 2981,
+      "action": "mark as proxy metric",
+      "detail": "WiFi association counts are a proxy for demand (R12)"
+    },
+    {
+      "dataset": "KTH",
+      "dimension": "completeness",
+      "affected_rows": 13,
+      "action": "keep gaps visible in coverage",
+      "detail": "13 days below 90% of median samples/day (420)"
+    },
+    {
+      "dataset": "KTH",
+      "dimension": "consistency",
+      "affected_rows": 0,
+      "action": "clip to [0, 100]",
+      "detail": "occupancy percentage outside 0-100"
+    },
+    {
+      "dataset": "KTH",
+      "dimension": "validity",
+      "affected_rows": 0,
+      "action": "drop NaN cells",
+      "detail": "missing occupancy cells"
+    },
+    {
+      "dataset": "KTH",
+      "dimension": "uniqueness",
+      "affected_rows": 0,
+      "action": "keep first sample per timestamp",
+      "detail": "duplicate timestamps"
+    },
+    {
+      "dataset": "KTH",
+      "dimension": "timeliness",
+      "affected_rows": 0,
+      "action": "label data age on every figure",
+      "detail": "latest sample 2025-07-31"
+    },
+    {
+      "dataset": "KTH",
+      "dimension": "proxy",
+      "affected_rows": 95164,
+      "action": "mark as proxy metric",
+      "detail": "camera/WiFi occupancy is a proxy for seat occupancy (R12)"
+    }
+  ],
+  "notes": {
+    "floor_values_vs_dedup_total": "floor sums and deduplicated totals are stored separately, never added",
+    "proxy_metrics": "WiFi/门禁推断值，仅作代理指标，不是真实占座观测（R12）"
+  }
+}

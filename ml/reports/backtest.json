@@ -1,0 +1,139 @@
+{
+  "model_version": "d2-2026w50",
+  "b3_model_version": "b3-2026w50",
+  "split": "fixed time",
+  "provenance": {
+    "demand": "HKUST DataSpace WiFi counts (proxy), All-Floors/Total, 2014-02..2022-05",
+    "occupancy": "KTH occupancy (proxy), 6 zones, up to 2025-05-31",
+    "kth_closure_days": 81,
+    "hkust_zero_days": 62,
+    "b2_labels": "assumed no-show range 8-16%, no real booking labels",
+    "b1_stay": "assumed 45-120 minutes"
+  },
+  "b3": {
+    "n": 303,
+    "window": [
+      "2018-09-01",
+      "2019-06-30"
+    ],
+    "mae_model": 651.6,
+    "mae_persistence": 835.0,
+    "relative_gain": 0.2195,
+    "target_gain": 0.2,
+    "zero_days_clipped": 62
+  },
+  "d1": {
+    "n_test": 34345,
+    "alpha": 0.9,
+    "mae_blend": 0.0813,
+    "mae_persistence": 0.0831,
+    "ratio": 0.9776,
+    "target_ratio": 1.1,
+    "note": "alpha=1 means validation preferred persistence over the ridge correction"
+  },
+  "d2": {
+    "n_test": 34345,
+    "event": "seat availability = 1 - utilisation, 30 min ahead",
+    "base_availability": 0.71,
+    "mae": 0.0704,
+    "calibration": [
+      {
+        "band": "LOW",
+        "n": 6470,
+        "predicted": 0.2503,
+        "actual": 0.2509
+      },
+      {
+        "band": "MEDIUM",
+        "n": 7566,
+        "predicted": 0.5539,
+        "actual": 0.5306
+      },
+      {
+        "band": "HIGH",
+        "n": 20309,
+        "predicted": 0.9176,
+        "actual": 0.9231
+      }
+    ],
+    "calibration_curve": [
+      {
+        "decile": 0,
+        "n": 3435,
+        "predicted": 0.1762,
+        "actual": 0.189
+      },
+      {
+        "decile": 1,
+        "n": 3434,
+        "predicted": 0.3427,
+        "actual": 0.33
+      },
+      {
+        "decile": 2,
+        "n": 3435,
+        "predicted": 0.4883,
+        "actual": 0.4597
+      },
+      {
+        "decile": 3,
+        "n": 3434,
+        "predicted": 0.6243,
+        "actual": 0.604
+      },
+      {
+        "decile": 4,
+        "n": 3434,
+        "predicted": 0.7469,
+        "actual": 0.7343
+      },
+      {
+        "decile": 5,
+        "n": 3435,
+        "predicted": 0.8506,
+        "actual": 0.852
+      },
+      {
+        "decile": 6,
+        "n": 3434,
+        "predicted": 0.9162,
+        "actual": 0.9495
+      },
+      {
+        "decile": 7,
+        "n": 3237,
+        "predicted": 0.9712,
+        "actual": 0.9834
+      },
+      {
+        "decile": 9,
+        "n": 7067,
+        "predicted": 1.0,
+        "actual": 0.9988
+      }
+    ],
+    "max_calibration_deviation": 0.0233,
+    "coverage": 0.9999,
+    "target_deviation": 0.05,
+    "target_coverage": 0.9
+  },
+  "assumptions": {
+    "stay_minutes_range": [
+      45,
+      120
+    ],
+    "no_show_rate_range": [
+      0.08,
+      0.16
+    ],
+    "proxy_metric": true,
+    "proxy_note": "WiFi/门禁推断值，仅作代理指标，不是真实占座观测（R12）"
+  },
+  "gates": {
+    "g1_demand_gain": true,
+    "g2_30min_not_worse": true,
+    "g2_calibration": true,
+    "g2_coverage": true
+  },
+  "passed": true
+}

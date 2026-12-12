@@ -3,7 +3,13 @@ name = "seatwise-ml"
 version = "0.1.0"
 description = "Seatwise's machine learning directory, non-runtime dependencies."
 requires-python = ">=3.14"
-dependencies = []
+dependencies = [
+    "numpy>=2.5.5",
+    "onnx>=1.23.2",
+    "onnxruntime>=1.32.0",
+    "pandas>=3.1.2",
+    "pyarrow>=26.0.1",
+]
 
 [dependency-groups]
 dev = [

@@ -1,0 +1,24 @@
+{
+  "model_version": "b3-2026w50",
+  "feature_names": [
+    "level7_x_dow0",
+    "level7_x_dow1",
+    "level7_x_dow2",
+    "level7_x_dow3",
+    "level7_x_dow4",
+    "level7_x_dow5",
+    "level7_x_dow6"
+  ],
+  "weights": [
+    1.1895263399356202,
+    1.2231231036954386,
+    1.2256081669130239,
+    1.1822002444759863,
+    1.0803548456056544,
+    0.5805607916276995,
+    0.5186265077465771
+  ],
+  "level_window_days": 7,
+  "trained_until": "2018-08-31",
+  "assumption": "prediction = level7 * dow shape; no booking/check-in labels needed"
+}

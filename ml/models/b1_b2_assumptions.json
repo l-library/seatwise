@@ -1,0 +1,21 @@
+{
+  "b1_stay_minutes": {
+    "distribution": "lognormal",
+    "mu": 4.2971,
+    "sigma": 0.2982,
+    "median": 73.5,
+    "mean": 76.8,
+    "p05": 45,
+    "p95": 120,
+    "source": "assumption, no real check-in/check-out labels"
+  },
+  "b2_no_show_rate": {
+    "range": [
+      0.08,
+      0.16
+    ],
+    "mean": 0.12,
+    "source": "assumption, no real booking outcome labels"
+  },
+  "disclosure": "UI must state that B1/B2 come from assumed ranges, not observations"
+}
