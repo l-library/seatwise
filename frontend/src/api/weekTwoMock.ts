@@ -25,6 +25,7 @@ const accounts = new Map<string, { role: Schema['Role']; name: string }>([
   ['student', { role: 'STUDENT', name: '演示学生' }],
   ['student2', { role: 'STUDENT', name: '演示学生二' }],
   ['admin', { role: 'ADMIN', name: '演示管理员' }],
+  ['operator', { role: 'OPERATOR', name: '演示运维' }],
 ])
 const sessions = new Map<string, Session>()
 let canRestoreSession = true
@@ -427,10 +428,69 @@ function policyBody(version: number, role: Schema['Role']) {
     status: policy.summary.status, public_params: { grace_period_minutes, max_booking_minutes, credit_threshold, credit_rule_deltas } })
 }
 
+const models: Schema['ModelInfo'][] = [
+  { model_version: 'demo-demand-v1', family: 'DAILY_DEMAND', status: 'ACTIVE', trained_on: { from: '2025-01-01', to: '2025-05-31' },
+    metrics: { mae: 651, persistence_mae: 835, relative_gain: 0.22 }, gates: { g1: 'PASS' } },
+  { model_version: 'demo-occupancy-v1', family: 'OCCUPANCY', status: 'ACTIVE', metrics: { mae: 0.08, persistence_mae: 0.09, coverage: 0.94, calibration_gap_pp: 3.1 }, gates: { g2: 'PASS', g3: 'PASS' } },
+  { model_version: 'demo-find-v1', family: 'FIND_SEAT', status: 'ACTIVE', metrics: { mae: 0.0295, persistence_mae: 0.0299, relative_gain: 0.013, calibration_gap_pp: 3.1, coverage: 0.94 }, gates: { g2: 'PASS', g3: 'PASS' } },
+  { model_version: 'demo-find-v2', family: 'FIND_SEAT', status: 'CANDIDATE', metrics: { mae: 0.028, persistence_mae: 0.0299, calibration_gap_pp: 2.8, coverage: 0.95 }, gates: { g2: 'PASS', g3: 'PASS' } },
+  { model_version: 'demo-find-uncalibrated', family: 'FIND_SEAT', status: 'CANDIDATE', metrics: { mae: 0.029, persistence_mae: 0.0299, calibration_gap_pp: 8.4, coverage: 0.94 }, gates: { g2: 'FAIL', g3: 'PASS' } },
+]
+const predictionContext: Schema['PredictionContext'] = { data_sources: ['演示区域聚合信号（非真实数据）', '演示开放日历'],
+  assumptions: '仅示范当前开放安排不变时的预测呈现，不保证有座，不代表模型真实精度。' }
+function prediction(facility: Facility, slot: Slot): Schema['Prediction'] {
+  const model = models.find((item) => item.family === 'FIND_SEAT' && item.status === 'ACTIVE')!
+  const open = venueOpen(facility, slot)
+  return { zone: { id: facility.zone.id, name: facility.zone.name }, slot, feature_as_of: new Date(Math.floor(Date.now() / 900_000) * 900_000).toISOString(), model_version: model.model_version,
+    band: facility.zone.id === 'zn_north' ? 'HIGH' : 'MEDIUM', coverage: 0.94, available: open,
+    probability: open && model.gates.g2 === 'PASS' ? (facility.zone.id === 'zn_north' ? 0.78 : 0.56) : null,
+    proxy_metric: true, context: predictionContext, insufficient_reason: open ? null : 'NOT_READY' }
+}
+function predictionRead(zoneId: string, action: string, search: URLSearchParams) {
+  const facility = zones.get(zoneId)
+  if (!facility) return missing()
+  if (action === 'occupancy-timeline') {
+    const from = search.get('from')
+    const to = search.get('to')
+    if (!dateTime(from) || !dateTime(to) || Date.parse(from) % 1_800_000 || Date.parse(to) % 1_800_000 ||
+      Date.parse(to) <= Date.parse(from) || Date.parse(to) - Date.parse(from) > 86_400_000) return invalid('请选择有效的半小时时间范围，最长一天。')
+    const model = models.find((item) => item.family === 'OCCUPANCY' && item.status === 'ACTIVE')!
+    return json<Schema['OccupancyTimeline']>({ zone: { id: zoneId, name: facility.zone.name }, feature_as_of: now(), model_version: model.model_version,
+      available: true, coverage: 0.94, proxy_metric: true, context: predictionContext,
+      series: Array.from({ length: (Date.parse(to) - Date.parse(from)) / 1_800_000 }, (_, index) => ({
+        slot_start: new Date(Date.parse(from) + index * 1_800_000).toISOString(), band: index % 2 ? 'MEDIUM' : 'HIGH', probability: null, coverage: 0.94,
+      })) })
+  }
+  const slot = slotFrom(search.get('slot_start'), Number(search.get('duration_minutes')))
+  if (!slot) return invalid('请选择半小时时段与有效预约时长。')
+  if (action === 'find-seat-probability') return json(prediction(facility, slot))
+  const limit = Number(search.get('limit') ?? 3)
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > 3) return invalid('建议数必须为 1–3。')
+  const items = [...zones.values()].filter((item) => item.zone.id !== zoneId && venueOpen(item, slot)).slice(0, limit).map((item): Schema['Alternative'] => ({
+    ...prediction(item, slot), walking_minutes: 6, reason: '演示聚合信号提示该区域更宽松；实际座位请重新查询。',
+  }))
+  return json<Schema['AlternativeList']>({ items })
+}
+function activateModel(path: string, payload: Record<string, unknown>) {
+  const target = models.find((item) => encodeURIComponent(item.model_version) === path.split('/')[3])
+  if (!target) return missing()
+  if (!text(payload.reason)) return invalid('模型切换理由必填。')
+  if (payload.confirm !== true) return problem(400, 'CONFIRMATION_REQUIRED', '模型切换需要二次确认。')
+  const required = target.family === 'DAILY_DEMAND' ? ['g1'] : ['g2', 'g3']
+  if (!required.every((key) => target.gates[key] === 'PASS') || Object.values(target.gates).some((gate) => gate !== 'PASS')) return invalid('模型未通过该族全部发布闸门。')
+  for (const model of models) if (model.family === target.family && model.status === 'ACTIVE') model.status = 'ROLLED_BACK'
+  target.status = 'ACTIVE'
+  return json<Schema['ModelActivateResponse']>({ model_version: target.model_version, status: 'ACTIVE' })
+}
+
 function read(path: string, search: URLSearchParams, me: Session) {
   const owner = me.user.id
   const [, section, part, action] = path.split('/')
   if (path === '/auth/me') return json<Schema['MeResponse']>({ role: me.role, user: { ...me.user, credit_score: score(owner) } })
+  if (path === '/admin/models') return json<Schema['ModelList']>({ items: models })
+  if (section === 'zones' && ['find-seat-probability', 'alternatives', 'occupancy-timeline'].includes(action)) {
+    return me.role === 'STUDENT' ? predictionRead(part, action, search) : forbidden()
+  }
   if (path === '/zones') {
     const date = search.get('date') ?? day()
     if (!calendarDate(date)) return invalid('日期格式无效。')
@@ -525,7 +585,12 @@ export async function mockFetch(url: string, init: RequestInit = {}): Promise<Re
     sessions.delete(session.access_token)
     return new Response(null, { status: 204 })
   }
-  if (path.startsWith('/admin/') && session.role !== 'ADMIN') return forbidden()
+  const isModel = method === 'POST' && /^\/admin\/models\/[^/]+\/activate$/.test(path)
+  const modelList = method === 'GET' && path === '/admin/models'
+  if (modelList && session.role !== 'ADMIN' && session.role !== 'OPERATOR') return forbidden()
+  if (isModel && session.role !== 'OPERATOR') return forbidden()
+  if (path.startsWith('/admin/') && !modelList && !isModel && session.role !== 'ADMIN') return forbidden()
+  if (session.role === 'OPERATOR' && !modelList && !isModel && path !== '/auth/me' && !path.startsWith('/policies')) return forbidden()
   if (method === 'GET') return read(path, searchParams, session)
   const isBooking = method === 'POST' && /^\/bookings(?:\/[^/]+\/(check-in|release|away|return|cancel))?$/.test(path)
   const isPolicy = method === 'POST' && /^\/policies(?:\/\d+\/activate)?$/.test(path)
@@ -533,7 +598,7 @@ export async function mockFetch(url: string, init: RequestInit = {}): Promise<Re
   const isFacility = (method === 'POST' && (path === '/admin/zones' || /^\/admin\/zones\/[^/]+\/closures$/.test(path))) ||
     (method === 'PATCH' && /^\/admin\/(zones|seats)\/[^/]+$/.test(path))
   const importZone = method === 'POST' ? /^\/admin\/zones\/([^/]+)\/seats\/import$/.exec(path)?.[1] : undefined
-  if (!isBooking && !isPolicy && !isAppeal && !isFacility && !importZone) return missing()
+  if (!isBooking && !isPolicy && !isAppeal && !isFacility && !importZone && !isModel) return missing()
   if (importZone) {
     const file = multipart?.get('file')
     if (!(file instanceof File) || !file.size) return invalid('请选择非空 CSV 文件。')
@@ -543,12 +608,13 @@ export async function mockFetch(url: string, init: RequestInit = {}): Promise<Re
   } else if (multipart) return invalid('请求体必须为 JSON 对象。')
   if ((isPolicy && session.role !== 'ADMIN') || ((isBooking || path === '/appeals') && session.role !== 'STUDENT')) return forbidden()
   const idempotency = headers.get('Idempotency-Key')
-  if (((isBooking || (isPolicy && path.endsWith('/activate'))) && !idempotency) || (idempotency && !uuid7.test(idempotency))) return invalid('Idempotency-Key 必须为 UUID v7。')
+  if (((isBooking || isModel || (isPolicy && path.endsWith('/activate'))) && !idempotency) || (idempotency && !uuid7.test(idempotency))) return invalid('Idempotency-Key 必须为 UUID v7。')
   const owner = session.user.id
   const key = idempotency ?? ''
   const intent = isBooking ? path === '/bookings'
     ? [payload.seat_id, slotFrom(payload.slot_start, payload.duration_minutes)?.start, payload.duration_minutes]
     : path.endsWith('/check-in') ? [payload.seat_code] : []
+    : isModel ? [payload.confirm, typeof payload.reason === 'string' ? payload.reason.trim() : payload.reason]
     : isPolicy && path.endsWith('/activate') ? [payload.confirm, payload.reason] : raw
   const fingerprint = JSON.stringify([method, path, intent])
   const prior = key && replay.get(key)
@@ -559,7 +625,7 @@ export async function mockFetch(url: string, init: RequestInit = {}): Promise<Re
     headers.set('Idempotent-Replay', 'true')
     return new Response(prior.response.clone().body, { status: prior.response.status, headers })
   }
-  const response = isBooking ? bookingWrite(owner, path, payload) : isPolicy ? policyWrite(owner, path, payload)
+  const response = isModel ? activateModel(path, payload) : isBooking ? bookingWrite(owner, path, payload) : isPolicy ? policyWrite(owner, path, payload)
     : isAppeal ? appealWrite(owner, path, payload) : importZone ? importSeats(importZone, raw) : facilityWrite(path, payload)
   if (key && response.ok) replay.set(key, { owner, fingerprint, response: response.clone() })
   return response

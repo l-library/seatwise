@@ -952,7 +952,7 @@ export interface paths {
         put?: never;
         /**
          * 切换生效模型（未验证）
-         * @description 状态：未验证（契约未与实现联调）。回滚 ≤ 10 分钟（SRS 7.3.5）。
+         * @description 状态：未验证（契约未与实现联调）。仅 OPERATOR 可按目标模型的 family 切换该族指针，不影响其他族。服务端校验该族全部发布闸门，未通过返回 400 VALIDATION_FAILED；前端不根据指标自行判定。回滚同样校验闸门，≤ 10 分钟（SRS 7.3.5）。同一逻辑重试复用 Idempotency-Key，返回首次 snapshot；不同 actor 403，同 key 改目标或 reason/confirm 返回 400，均无副作用。
          */
         post: operations["activateModel"];
         delete?: never;
@@ -1181,8 +1181,9 @@ export interface components {
         Band: "LOW" | "MEDIUM" | "HIGH";
         /** @enum {string} */
         InsufficientReason: "PREDICTION_DISABLED" | "COVERAGE_INSUFFICIENT" | "MODEL_UNAVAILABLE" | "NOT_READY";
-        /** @description D2 输出，六项口径字段缺一不可（SRS 7.1.4 / R2）。 */
+        /** @description D2 输出，六项口径字段缺一不可（SRS 7.1.4 / R2）；context 说明数据来源与假设。coverage < 0.90 或 available=false 时不得展示预测数字，G2 未通过时仅保留 band。 */
         Prediction: {
+            context: components["schemas"]["PredictionContext"];
             zone: components["schemas"]["ZoneRef"];
             slot: components["schemas"]["Slot"];
             /**
@@ -1209,6 +1210,11 @@ export interface components {
             proxy_metric: boolean;
             insufficient_reason?: components["schemas"]["InsufficientReason"] | null;
         };
+        /** @description 只描述聚合数据来源与模型假设，不包含个人身份或他人预约。B2 缺真实标签时必须说明其假设区间来自离线配置，不得伪装为实测。 */
+        PredictionContext: {
+            data_sources: string[];
+            assumptions: string;
+        };
         /** @description 错峰或换座候选，概率口径字段同 Prediction，另加步行距离与一句依据（C2）。 */
         Alternative: components["schemas"]["Prediction"] & {
             /** @example 6 */
@@ -1226,7 +1232,10 @@ export interface components {
             probability: number | null;
             coverage: number;
         };
+        /** @description D1 区域占用趋势；band 为占用分档，不是 D2 找座成功率。前端不使用 series.probability 绘制找座概率，不推断单座状态。 */
         OccupancyTimeline: {
+            proxy_metric: boolean;
+            context: components["schemas"]["PredictionContext"];
             zone: components["schemas"]["ZoneRef"];
             /** Format: date-time */
             feature_as_of: string;
@@ -1755,8 +1764,26 @@ export interface components {
             }[];
         };
         /** @enum {string} */
+        ModelFamily: "DAILY_DEMAND" | "OCCUPANCY" | "FIND_SEAT";
+        /** @description 缺失指标不填零。日需求 MAE 单位为人次，占用 MAE 为比例，找座 MAE 为概率误差；不同族不可混比。 */
+        ModelMetrics: {
+            mae?: number;
+            persistence_mae?: number;
+            /** @description 比例，0.20 表示相对 persistence 改善 20%。 */
+            relative_gain?: number;
+            /**
+             * @description 百分点（pp），3.1 表示 3.1 pp，不是 0.031 pp；G2 上限为 5 pp。
+             * @example 3.1
+             */
+            calibration_gap_pp?: number;
+            coverage?: number;
+        } & {
+            [key: string]: unknown;
+        };
+        /** @enum {string} */
         ModelStatus: "CANDIDATE" | "ACTIVE" | "ROLLED_BACK";
         ModelInfo: {
+            family: components["schemas"]["ModelFamily"];
             /** @example d2-2026w47 */
             model_version: string;
             trained_on?: {
@@ -1766,11 +1793,9 @@ export interface components {
                 to?: string;
             };
             status: components["schemas"]["ModelStatus"];
-            /** @description 日粒度看 relative_gain ≥ 0.20；30 分钟前瞻看相对 persistence 与校准偏差（R8）。 */
-            metrics: {
-                [key: string]: unknown;
-            };
-            gates?: {
+            metrics: components["schemas"]["ModelMetrics"];
+            /** @description 服务端发布判定。DAILY_DEMAND 必须含 g1；OCCUPANCY 和 FIND_SEAT 必须含 g2、g3。缺失或任一 FAIL 均不可切换。 */
+            gates: {
                 [key: string]: "PASS" | "FAIL";
             };
         };
@@ -1778,8 +1803,10 @@ export interface components {
             items: components["schemas"]["ModelInfo"][];
         };
         ModelActivateRequest: {
+            /** @description 服务端拒绝纯空白，归一化为去除首尾空白后的值。 */
             reason: string;
-            confirm: boolean;
+            /** @enum {boolean} */
+            confirm: true;
         };
         ModelActivateResponse: {
             model_version: string;
@@ -3698,7 +3725,10 @@ export interface operations {
     activateModel: {
         parameters: {
             query?: never;
-            header?: never;
+            header: {
+                /** @description UUID v7；同一次切换的重试复用，新切换（包括回滚）使用新键。 */
+                "Idempotency-Key": string;
+            };
             path: {
                 /** @example  */
                 model_version: string;

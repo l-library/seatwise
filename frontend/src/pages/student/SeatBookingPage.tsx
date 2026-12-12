@@ -8,6 +8,7 @@ import RequestError from '../RequestError'
 import { useQuery, useWrite } from '../requestState'
 import { displayClock, displayDate, displayTime, shanghaiToday } from '../time'
 import BookingDatePicker from './BookingDatePicker'
+import PredictionPanel from './PredictionPanel'
 
 type Seat = components['schemas']['Seat']
 type SeatAlternative = components['schemas']['SeatAlternative']
@@ -98,6 +99,22 @@ export default function SeatBookingPage() {
       setSearch({ ...search, zoneId: item.zone.id, zoneName: item.zone.name })
     }
     setSeat({ id: item.id, label: item.label, status: 'AVAILABLE' })
+    setRevision((value) => value + 1)
+  }
+
+  function acceptSuggestion(item: components['schemas']['Alternative']) {
+    if (write.pending || booking) return
+    if (Date.parse(item.slot.start) < Date.now() || !availableZones.some((zone) => zone.id === item.zone.id)) {
+      return setValidation('建议已失效或该区域未开放，请重新查看座位。')
+    }
+    const local = shanghaiLocal(Date.parse(item.slot.start))
+    edited()
+    setDate(local.slice(0, 10))
+    setTime(local.slice(11))
+    setZoneId(item.zone.id)
+    const minutes = (Date.parse(item.slot.end) - Date.parse(item.slot.start)) / 60_000
+    setDuration(String(minutes))
+    setSearch({ zoneId: item.zone.id, zoneName: item.zone.name, start: item.slot.start, duration: minutes })
     setRevision((value) => value + 1)
   }
 
@@ -196,6 +213,7 @@ export default function SeatBookingPage() {
       {problem?.suggested_slots?.length ? <ul aria-label="备选时段">{problem.suggested_slots.map((item, index) =>
         <li key={index}>{displayTime(item.start)} 至 {displayTime(item.end)}</li>)}</ul> : null}
     </section>}
+    {search && !booking && <PredictionPanel key={`${search.zoneId}-${search.start}-${search.duration}-${revision}`} search={search} zones={availableZones} disabled={write.pending} accept={acceptSuggestion} />}
     {booking && <section className="sw-card sw-confirm" role="status">
       <h2 className="sw-title flex items-center gap-2"><CircleCheck aria-hidden="true" className="text-blue-500" />预约已提交</h2>
       <p>{booking.zone.name} · {booking.seat.label} · {displayDate(booking.slot.start)} {displayClock(booking.slot.start)} – {displayDate(booking.slot.start) !== displayDate(booking.slot.end) && `${displayDate(booking.slot.end)} `}{displayClock(booking.slot.end)}</p>
