@@ -146,7 +146,7 @@
 | 候补关闭 | `POST /waitlist` | 409 `RULE_VIOLATION`，`violations[0].code = FEATURE_DISABLED` |
 | 超额准入关闭 | `GET /zones/{id}/seats` 的 `quota` 字段、`POST /bookings` | `quota` 为 1.0；区域达到座位容量后返回 `QUOTA_FULL` |
 
-`available: false` 时六个口径字段照常返回，`probability` 为 `null`。
+`available: false` 时六个口径字段照常返回，`probability` 为 `null`。`coverage < 0.90` 同样不得展示预测数字；G2 未通过但 G3 通过时可保持 `available: true`、`probability: null`，只显示分档。
 
 ## 2 端点总表
 
@@ -257,11 +257,12 @@
   "available": true,
   "probability": 0.71,
   "proxy_metric": true,
+  "context": { "data_sources": ["区域聚合占用信号", "开放日历"], "assumptions": "仅在当前开放安排与聚合覆盖持续有效时提供参考，不保证有座。" },
   "insufficient_reason": null
 }
 ```
 
-`band` 取 `LOW`、`MEDIUM`、`HIGH`，G2 未通过时只给 `band`，`probability` 为 `null`。`proxy_metric: true` 表示这个概率吃的特征里有 WiFi 或门禁推断值（R12），界面要标「估算」。
+`context.data_sources` 与 `context.assumptions` 必填，说明聚合数据来源及假设，不得包含个人身份或他人预约。B2 缺真实标签时须声明假设区间来自离线配置，而不是实测。`band` 取 `LOW`、`MEDIUM`、`HIGH`，G2 未通过时只给 `band`，`probability` 为 `null`。`proxy_metric: true` 表示这个概率吃的特征里有 WiFi 或门禁推断值（R12），界面要标「估算」。
 
 `GET /zones/{zone_id}/alternatives?slot_start=...&duration_minutes=120&limit=3` 返回 ≤ 3 个候选区域，每个带概率、步行距离与一句依据（C2）：
 
@@ -278,6 +279,7 @@
       "available": true,
       "probability": 0.55,
       "proxy_metric": true,
+      "context": { "data_sources": ["区域聚合占用信号"], "assumptions": "开放安排不变；仅作找座参考。" },
       "walking_minutes": 6,
       "reason": "北区同一时段历史占用低 12 个百分点"
     }
@@ -285,7 +287,7 @@
 }
 ```
 
-`GET /zones/{zone_id}/occupancy-timeline?from=...&to=...` 返回 30 分钟粒度的 D1 占用轨迹，供座位图做热度底色，字段同上加 `series[]`。
+`GET /zones/{zone_id}/occupancy-timeline?from=...&to=...` 返回 30 分钟粒度的 D1 区域占用轨迹，含 `proxy_metric`、`context` 与 `series[]`。`band` 表示占用分档，不能冒充 D2 找座成功率，也不能推断单座状态；前端不使用此接口的 `series.probability` 展示找座概率。未来两小时的 D2 趋势按每个半小时分别查询 `find-seat-probability`，每个结果独立校验六项口径。
 
 ### 3.3 预约与使用
 
@@ -495,6 +497,7 @@
   "items": [
     {
       "model_version": "b3-2026w47",
+      "family": "DAILY_DEMAND",
       "trained_on": { "from": "2014-02-01", "to": "2022-05-31" },
       "status": "ACTIVE",
       "metrics": { "mae": 651, "persistence_mae": 835, "relative_gain": 0.220 },
@@ -502,9 +505,10 @@
     },
     {
       "model_version": "d2-2026w47",
+      "family": "FIND_SEAT",
       "trained_on": { "from": "2024-12-09", "to": "2025-07-31" },
       "status": "ACTIVE",
-      "metrics": { "mae": 0.0295, "persistence_mae": 0.0299, "relative_gain": 0.013, "calibration_gap_pp": 0.031, "coverage": 0.94 },
+      "metrics": { "mae": 0.0295, "persistence_mae": 0.0299, "relative_gain": 0.013, "calibration_gap_pp": 3.1, "coverage": 0.94 },
       "gates": { "g2": "PASS", "g3": "PASS" }
     }
   ]
@@ -513,7 +517,9 @@
 
 日粒度看 `relative_gain ≥ 0.20`，30 分钟前瞻看相对 persistence 不劣 10% 与校准偏差，两条闸门不共用口径（R8）。
 
-`POST /admin/models/{model_version}/activate` 带 `{"reason": "...", "confirm": true}` 切换生效指针，回滚 ≤ 10 分钟（7.3.5）。`GET /admin/drift` 返回滚动 MAE、份额位移与端口健康，触发条件写在 7.3.6。
+模型按 `family`（`DAILY_DEMAND` / `OCCUPANCY` / `FIND_SEAT`）各有一个生效指针。`metrics` 字段单位：`relative_gain`、`coverage` 为比例；`calibration_gap_pp` 为百分点（`3.1` = 3.1 pp，G2 上限 5 pp）；日需求 MAE 为人次，占用 MAE 为比例，找座 MAE 为概率误差。缺失指标显示未提供，不填零。发布资格由服务端 `gates` 决定，日粒度需 g1，另外两族需 g2、g3，缺失或任一 FAIL 均不可切换。
+
+`POST /admin/models/{model_version}/activate` 带 `{"reason": "...", "confirm": true}` 和必填 UUID v7 `Idempotency-Key`，仅运维可切换目标模型所属族的生效指针，不影响其他族。理由拒绝纯空白，并去除首尾空白后入指纹；服务端校验发布闸门，未通过返回 400 `VALIDATION_FAILED`。同一逻辑操作失败重试复用 key，返回首次 snapshot；同 key 异 actor 403，改目标、reason 或 confirm 为 400，无副作用。新切换或回滚使用新 key，回滚同样校验闸门，≤ 10 分钟（7.3.5）。`GET /admin/drift` 返回滚动 MAE、份额位移与端口健康，触发条件写在 7.3.6。
 
 `GET /admin/flags` 与 `PATCH /admin/flags` 管三元开关：
 

@@ -2290,11 +2290,18 @@ paths:
     post:
       summary: 切换生效模型（未验证）
       deprecated: false
-      description: 状态：未验证（契约未与实现联调）。回滚 ≤ 10 分钟（SRS 7.3.5）。
+      description: 状态：未验证（契约未与实现联调）。仅 OPERATOR 可按目标模型的 family 切换该族指针，不影响其他族。服务端校验该族全部发布闸门，未通过返回 400 VALIDATION_FAILED；前端不根据指标自行判定。回滚同样校验闸门，≤ 10 分钟（SRS 7.3.5）。同一逻辑重试复用 Idempotency-Key，返回首次 snapshot；不同 actor 403，同 key 改目标或 reason/confirm 返回 400，均无副作用。
       operationId: activateModel
       tags:
         - 10 运维
       parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          description: UUID v7；同一次切换的重试复用，新切换（包括回滚）使用新键。
+          schema:
+            type: string
+            format: uuid
         - name: model_version
           in: path
           description: ''
@@ -2766,7 +2773,7 @@ components:
         - NOT_READY
     Prediction:
       type: object
-      description: D2 输出，六项口径字段缺一不可（SRS 7.1.4 / R2）。
+      description: D2 输出，六项口径字段缺一不可（SRS 7.1.4 / R2）；context 说明数据来源与假设。coverage < 0.90 或 available=false 时不得展示预测数字，G2 未通过时仅保留 band。
       required:
         - zone
         - slot
@@ -2776,7 +2783,10 @@ components:
         - coverage
         - available
         - proxy_metric
+        - context
       properties:
+        context:
+          $ref: '#/components/schemas/PredictionContext'
         zone:
           $ref: '#/components/schemas/ZoneRef'
         slot:
@@ -2813,6 +2823,22 @@ components:
           allOf:
             - $ref: '#/components/schemas/InsufficientReason'
           nullable: true
+    PredictionContext:
+      type: object
+      description: 只描述聚合数据来源与模型假设，不包含个人身份或他人预约。B2 缺真实标签时必须说明其假设区间来自离线配置，不得伪装为实测。
+      required:
+        - data_sources
+        - assumptions
+      properties:
+        data_sources:
+          type: array
+          minItems: 1
+          items:
+            type: string
+            minLength: 1
+        assumptions:
+          type: string
+          minLength: 1
     Alternative:
       description: 错峰或换座候选，概率口径字段同 Prediction，另加步行距离与一句依据（C2）。
       allOf:
@@ -2824,6 +2850,7 @@ components:
           properties:
             walking_minutes:
               type: integer
+              minimum: 0
               example: 6
             reason:
               type: string
@@ -2858,6 +2885,7 @@ components:
           type: number
     OccupancyTimeline:
       type: object
+      description: D1 区域占用趋势；band 为占用分档，不是 D2 找座成功率。前端不使用 series.probability 绘制找座概率，不推断单座状态。
       required:
         - zone
         - feature_as_of
@@ -2865,7 +2893,13 @@ components:
         - coverage
         - available
         - series
+        - proxy_metric
+        - context
       properties:
+        proxy_metric:
+          type: boolean
+        context:
+          $ref: '#/components/schemas/PredictionContext'
         zone:
           $ref: '#/components/schemas/ZoneRef'
         feature_as_of:
@@ -3984,6 +4018,35 @@ components:
             type: object
             additionalProperties: true
             properties: {}
+    ModelFamily:
+      type: string
+      enum:
+        - DAILY_DEMAND
+        - OCCUPANCY
+        - FIND_SEAT
+    ModelMetrics:
+      type: object
+      description: 缺失指标不填零。日需求 MAE 单位为人次，占用 MAE 为比例，找座 MAE 为概率误差；不同族不可混比。
+      additionalProperties: true
+      properties:
+        mae:
+          type: number
+          minimum: 0
+        persistence_mae:
+          type: number
+          minimum: 0
+        relative_gain:
+          type: number
+          description: 比例，0.20 表示相对 persistence 改善 20%。
+        calibration_gap_pp:
+          type: number
+          minimum: 0
+          description: 百分点（pp），3.1 表示 3.1 pp，不是 0.031 pp；G2 上限为 5 pp。
+          example: 3.1
+        coverage:
+          type: number
+          minimum: 0
+          maximum: 1
     ModelStatus:
       type: string
       enum:
@@ -3994,9 +4057,13 @@ components:
       type: object
       required:
         - model_version
+        - family
         - status
         - metrics
+        - gates
       properties:
+        family:
+          $ref: '#/components/schemas/ModelFamily'
         model_version:
           type: string
           example: d2-2026w47
@@ -4012,12 +4079,10 @@ components:
         status:
           $ref: '#/components/schemas/ModelStatus'
         metrics:
-          type: object
-          additionalProperties: true
-          description: 日粒度看 relative_gain ≥ 0.20；30 分钟前瞻看相对 persistence 与校准偏差（R8）。
-          properties: {}
+          $ref: '#/components/schemas/ModelMetrics'
         gates:
           type: object
+          description: 服务端发布判定。DAILY_DEMAND 必须含 g1；OCCUPANCY 和 FIND_SEAT 必须含 g2、g3。缺失或任一 FAIL 均不可切换。
           additionalProperties:
             type: string
             enum:
@@ -4041,8 +4106,12 @@ components:
       properties:
         reason:
           type: string
+          minLength: 1
+          description: 服务端拒绝纯空白，归一化为去除首尾空白后的值。
         confirm:
           type: boolean
+          enum:
+            - true
     ModelActivateResponse:
       type: object
       required:

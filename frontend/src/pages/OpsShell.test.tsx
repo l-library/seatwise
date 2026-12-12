@@ -1,0 +1,157 @@
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { MemoryRouter } from 'react-router'
+import { afterEach, expect, test, vi } from 'vitest'
+import type { components } from '../api/schema'
+import { clearSession, writeSession } from '../auth/session'
+import OpsShell from './OpsShell'
+
+type Model = components['schemas']['ModelInfo']
+afterEach(() => { cleanup(); clearSession(); vi.unstubAllEnvs(); vi.unstubAllGlobals() })
+const initial: Model[] = [
+  { model_version: 'daily-active', family: 'DAILY_DEMAND', status: 'ACTIVE', metrics: { relative_gain: 0.22 }, gates: { g1: 'PASS' } },
+  { model_version: 'find-active', family: 'FIND_SEAT', status: 'ACTIVE', metrics: { coverage: 0.94, calibration_gap_pp: 3.1 }, gates: { g2: 'PASS', g3: 'PASS' } },
+  { model_version: 'find-candidate', family: 'FIND_SEAT', status: 'CANDIDATE', metrics: { coverage: 0.95, calibration_gap_pp: 2.8 }, gates: { g2: 'PASS', g3: 'PASS' } },
+  { model_version: 'find-failed', family: 'FIND_SEAT', status: 'CANDIDATE', metrics: { coverage: 0.94, calibration_gap_pp: 8.4 }, gates: { g2: 'FAIL', g3: 'PASS' } },
+  { model_version: 'find-missing-gate', family: 'FIND_SEAT', status: 'CANDIDATE', metrics: {}, gates: { g2: 'PASS' } },
+]
+function session(role: 'OPERATOR' | 'ADMIN' | 'STUDENT' = 'OPERATOR') {
+  vi.stubEnv('VITE_SEATWISE_MOCK', 'false')
+  writeSession({ access_token: 'operator-tests', role, expires_at: new Date(Date.now() + 3_600_000).toISOString(), user: { id: role, display_name: role, credit_score: 100 } })
+}
+function renderOps() { render(<MemoryRouter><OpsShell /></MemoryRouter>) }
+function confirmForm(reason = '核对校准后切换') {
+  fireEvent.change(screen.getByRole('textbox', { name: '模型切换理由' }), { target: { value: reason } })
+  fireEvent.click(screen.getByRole('checkbox', { name: '我已核对发布闸门，确认切换该模型族' }))
+}
+
+test.each(['STUDENT', 'ADMIN'] as const)('%s 无运维界面，且不会请求模型', (role) => {
+  session(role)
+  const fetcher = vi.fn()
+  vi.stubGlobal('fetch', fetcher)
+  renderOps()
+  expect(screen.queryByRole('heading', { name: '模型运维' })).toBeNull()
+  expect(fetcher).not.toHaveBeenCalled()
+})
+
+test('展示模型族、指标单位和服务端闸门；缺失指标不补零，失败或缺失闸门不能切换', async () => {
+  session()
+  vi.stubGlobal('fetch', async () => Response.json({ items: initial }))
+  renderOps()
+  const card = within((await screen.findByRole('heading', { name: 'find-active' })).closest('li')!)
+  expect(card.getByText('3.1 pp')).toBeTruthy()
+  expect(card.getByText('94%')).toBeTruthy()
+  expect(card.getAllByText('未提供')).toHaveLength(3)
+  expect(screen.getByText('22%')).toBeTruthy()
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: '切换到 find-failed' }).disabled).toBe(true)
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: '切换到 find-missing-gate' }).disabled).toBe(true)
+  expect(screen.queryByText(/310 pp|0.031 pp/)).toBeNull()
+})
+
+test('切换需要理由和确认；失败重试复用键、pending 去重、成功重读列表；回滚使用新键且不动其他族', async () => {
+  session()
+  const models = structuredClone(initial)
+  const keys: string[] = []
+  const bodies: string[] = []
+  let fail!: (error: Error) => void
+  const first = new Promise<Response>((_, reject) => { fail = reject })
+  const fetcher = vi.fn(async (url: string, init: RequestInit = {}) => {
+    if (init.method === 'POST') {
+      keys.push(new Headers(init.headers).get('Idempotency-Key')!)
+      bodies.push(String(init.body))
+      if (keys.length === 1) return first
+      const version = url.split('/')[5]
+      const target = models.find((model) => model.model_version === version)!
+      models.forEach((model) => { if (model.family === target.family && model.status === 'ACTIVE') model.status = 'ROLLED_BACK' })
+      target.status = 'ACTIVE'
+      return Response.json({ model_version: target.model_version, status: 'ACTIVE' })
+    }
+    return Response.json({ items: models })
+  })
+  vi.stubGlobal('fetch', fetcher)
+  renderOps()
+  fireEvent.click(await screen.findByRole('button', { name: '切换到 find-candidate' }))
+  const form = screen.getByRole('textbox', { name: '模型切换理由' }).closest('form')!
+  fireEvent.submit(form)
+  expect(screen.getByRole('alert').textContent).toContain('请填写切换理由')
+  expect(keys).toHaveLength(0)
+  confirmForm()
+  fireEvent.submit(form)
+  fireEvent.submit(form)
+  expect(keys).toHaveLength(1)
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: '切换中…' }).closest('fieldset')?.disabled).toBe(true)
+  await act(async () => { fail(new Error('断网')); await first.catch(() => {}) })
+  await screen.findByRole('alert')
+  fireEvent.click(screen.getByRole('button', { name: '确认切换模型' }))
+  await screen.findByText(/服务端已确认切换至 find-candidate/)
+  await screen.findByRole('button', { name: '回滚到 find-active' })
+  expect(keys[1]).toBe(keys[0])
+  expect(bodies[1]).toBe(bodies[0])
+  expect(JSON.parse(bodies[1])).toEqual({ reason: '核对校准后切换', confirm: true })
+  expect(fetcher.mock.calls.filter(([, init]) => init?.method !== 'POST').length).toBeGreaterThanOrEqual(2)
+  expect(models.find((model) => model.model_version === 'daily-active')?.status).toBe('ACTIVE')
+  fireEvent.click(screen.getByRole('button', { name: '回滚到 find-active' }))
+  confirmForm('回滚确认')
+  fireEvent.click(screen.getByRole('button', { name: '确认切换模型' }))
+  await screen.findByText(/服务端已确认切换至 find-active/)
+  expect(keys[2]).not.toBe(keys[0])
+  expect(models.find((model) => model.model_version === 'find-active')?.status).toBe('ACTIVE')
+})
+
+test('加载错误能重试，畸形列表不挂载切换按钮，未知或非数值指标不冒充零', async () => {
+  session()
+  let response: unknown = { items: [{ model_version: 'broken', family: 'FIND_SEAT', status: 'CANDIDATE' }] }
+  vi.stubGlobal('fetch', async () => Response.json(response))
+  renderOps()
+  await screen.findByRole('alert')
+  expect(screen.queryByRole('button', { name: /切换到/ })).toBeNull()
+  response = { items: [{ ...initial[2], metrics: { coverage: '0.95', calibration_gap_pp: -1 } }] }
+  fireEvent.click(screen.getByRole('button', { name: '重试' }))
+  await screen.findByRole('heading', { name: 'find-candidate' })
+  expect(screen.getAllByText('格式无效')).toHaveLength(2)
+})
+
+test.each([403, 409, 500])('切换 HTTP %s 保留确认与输入，不显示成功', async (status) => {
+  session()
+  vi.stubGlobal('fetch', async (_: string, init: RequestInit = {}) => init.method === 'POST'
+    ? Response.json({ type: 'about:blank', title: '切换失败', code: 'INTERNAL', detail: '服务端拒绝本次切换。', trace_id: 'model-error' }, { status })
+    : Response.json({ items: initial }))
+  renderOps()
+  fireEvent.click(await screen.findByRole('button', { name: '切换到 find-candidate' }))
+  confirmForm()
+  fireEvent.click(screen.getByRole('button', { name: '确认切换模型' }))
+  await screen.findByRole('alert')
+  expect(screen.getByRole<HTMLInputElement>('textbox', { name: '模型切换理由' }).value).toBe('核对校准后切换')
+  expect(screen.getByRole<HTMLInputElement>('checkbox').checked).toBe(true)
+  expect(screen.queryByText(/服务端已确认切换至/)).toBeNull()
+  await waitFor(() => expect(screen.getByRole<HTMLButtonElement>('button', { name: '确认切换模型' }).disabled).toBe(false))
+})
+
+test('同一模型族多个生效版本拒绝展示可切换列表', async () => {
+  session()
+  vi.stubGlobal('fetch', async () => Response.json({ items: initial.map((model) => model.model_version === 'find-candidate' ? { ...model, status: 'ACTIVE' } : model) }))
+  renderOps()
+  expect((await screen.findByRole('alert')).textContent).toContain('同一模型族存在多个生效版本')
+  expect(screen.queryByRole('button', { name: /切换到/ })).toBeNull()
+})
+
+test('失败后修改理由是新操作，必须使用新幂等键', async () => {
+  session()
+  const keys: string[] = []
+  vi.stubGlobal('fetch', async (_: string, init: RequestInit = {}) => {
+    if (init.method === 'POST') {
+      keys.push(new Headers(init.headers).get('Idempotency-Key')!)
+      throw new Error('断网')
+    }
+    return Response.json({ items: initial })
+  })
+  renderOps()
+  fireEvent.click(await screen.findByRole('button', { name: '切换到 find-candidate' }))
+  confirmForm()
+  fireEvent.click(screen.getByRole('button', { name: '确认切换模型' }))
+  await screen.findByRole('alert')
+  fireEvent.change(screen.getByRole('textbox', { name: '模型切换理由' }), { target: { value: '修正后的切换理由' } })
+  fireEvent.click(screen.getByRole('button', { name: '确认切换模型' }))
+  await screen.findByRole('alert')
+  expect(keys).toHaveLength(2)
+  expect(keys[1]).not.toBe(keys[0])
+})

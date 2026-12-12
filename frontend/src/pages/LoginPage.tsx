@@ -51,7 +51,7 @@ export default function LoginPage() {
               <FlaskConical aria-hidden="true" size={16} className="mt-0.5 shrink-0" />
               <div className="space-y-1">
                 <p>演示/mock，未真实联调</p>
-                <p>演示账号：<code>student</code>（学生）或 <code>admin</code>（管理员），密码均为 <code>demo</code>。请勿输入真实凭据。</p>
+                <p>演示账号：<code>student</code>（学生）、<code>admin</code>（管理员）或 <code>operator</code>（运维），密码均为 <code>demo</code>。请勿输入真实凭据。</p>
               </div>
             </div>}
             <form className="space-y-4" onSubmit={submit} onChange={() => { login.edited(); setValidation('') }}>
