@@ -13,8 +13,13 @@ import org.springframework.http.MediaType;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.MissingRequestHeaderException;
+import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 /** 统一错误体：RFC 9457 problem+json，附加 code 与 trace_id（docs/API.md 1.5）。 */
 @RestControllerAdvice
@@ -62,6 +67,22 @@ public class ApiExceptionHandler {
     public ResponseEntity<ProblemDetail> unreadable(HttpMessageNotReadableException ex) {
         return problem(new ProblemException(HttpStatus.BAD_REQUEST, "VALIDATION_FAILED",
                 "请求体不是合法 JSON"));
+    }
+
+    @ExceptionHandler({
+            MissingServletRequestParameterException.class,
+            MissingRequestHeaderException.class,
+            MethodArgumentTypeMismatchException.class,
+            MethodArgumentNotValidException.class
+    })
+    public ResponseEntity<ProblemDetail> badRequest(Exception ex) {
+        return problem(new ProblemException(HttpStatus.BAD_REQUEST, "VALIDATION_FAILED",
+                "请求参数缺失或格式错误"));
+    }
+
+    @ExceptionHandler(NoResourceFoundException.class)
+    public ResponseEntity<ProblemDetail> notFound(NoResourceFoundException ex) {
+        return problem(new ProblemException(HttpStatus.NOT_FOUND, "NOT_FOUND", "资源不存在"));
     }
 
     @ExceptionHandler(Exception.class)
