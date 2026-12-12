@@ -43,6 +43,18 @@ python3 -m venv .venv
 `evidence.py` 顶部的 `FIT_START` / `FIT_END` 定义拟合窗口（2014-02 到 2019-06），
 2020 年及以后的区间只用于漂移检验，不进入拟合。
 
+第三周离线管线使用 HKUST 每日 CSV 与 KTH Parquet，从仓库根执行：
+
+```
+cd ml
+uv sync
+uv run python main.py --task quality  # 六维闸门 -> ml/artifacts/quality.json
+uv run python main.py --task backtest # 固定时间切分回测 -> ml/artifacts/backtest.json
+uv run python main.py --task train    # 通过发布闸门后导出 ONNX
+```
+
+质量或回测命令在输入文件缺失时会明确失败，不会以空数据生成报告。候选 ONNX 工件、质量报告和回测报告写入 `ml/artifacts/`，该目录不提交。B1 停留时长与 B2 爽约模型需要本系统预约/签到标签；公开数据不含这些记录，未标注并配置假设区间前不会训练或发布。
+
 ## 已知限制
 
 1. 两份数据都不是本校数据。改善目标的外推需要 Part III 以自建系统日志复核一次。
