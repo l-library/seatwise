@@ -32,5 +32,6 @@ hide empty description
 暂离 --> 使用中 : 时限内返回
 使用中 --> 已结束 : CHECK_OUT / SESSION_END
 暂离 --> 已结束 : AWAY_TIMEOUT
+暂离 --> 已结束 : SESSION_END
 
 @enduml

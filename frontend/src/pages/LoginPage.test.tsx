@@ -34,7 +34,7 @@ test('密码显示切换保留输入且不会提交表单', () => {
   expect(fetcher).not.toHaveBeenCalled()
 })
 
-test('即使生产配置了演示 flag，也不显示演示身份，真实登录 401 保留拒绝原因', async () => {
+test('即使生产配置了演示 flag，也不显示演示身份，真实登录 401 显示学生可读的中文原因', async () => {
   vi.stubEnv('DEV', false)
   vi.stubEnv('VITE_SEATWISE_MOCK', 'true')
   const fetcher = vi.fn(async () => Response.json({
@@ -48,7 +48,7 @@ test('即使生产配置了演示 flag，也不显示演示身份，真实登录
   fireEvent.change(screen.getByLabelText('密码'), { target: { value: 'demo' } })
   fireEvent.click(screen.getByRole('button', { name: '登录' }))
   const error = within(await screen.findByRole('alert'))
-  expect(error.getByText('账号或密码不匹配。')).toBeTruthy()
+  expect(error.getByText('账号或密码不正确，请重新输入。')).toBeTruthy()
   expect(error.queryByText('技术信息')).toBeNull()
   expect(error.queryByRole('link', { name: '重新登录' })).toBeNull()
   expect(error.queryByText(/HTTP|UNAUTHENTICATED|login-test/)).toBeNull()
@@ -72,7 +72,7 @@ test.each([
   })))
   const router = createMemoryRouter([{ path: '/login', Component: LoginPage }, { path: '*', element: <p>已返回</p> }], { initialEntries: ['/login'] })
   render(<RouterProvider router={router} />)
-  expect(screen.getByText('登录已过期，请重新登录。')).toBeTruthy()
+  expect(screen.getByText('登录状态已失效，请重新登录。')).toBeTruthy()
   expect(screen.getByText('校园图书馆座位预约、现场签到与信用管理平台。')).toBeTruthy()
   fireEvent.change(screen.getByLabelText('账号'), { target: { value: 'student' } })
   fireEvent.change(screen.getByLabelText('密码'), { target: { value: 'demo' } })

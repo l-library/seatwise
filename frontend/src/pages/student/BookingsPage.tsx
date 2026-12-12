@@ -12,7 +12,7 @@ import { displayClock, displayDate } from '../time'
 type Booking = components['schemas']['Booking']
 type Action = 'check-in' | 'away' | 'return' | 'release' | 'cancel'
 const states: Record<Booking['state'], string> = {
-  PENDING_CHECKIN: '待签到', IN_USE: '使用中', AWAY: '暂离', COMPLETED: '已结束', NO_SHOW: '爽约', CANCELLED: '已取消',
+  PENDING_CHECKIN: '待签到', IN_USE: '使用中', AWAY: '暂离', FINISHED: '已结束', NO_SHOW: '爽约', CANCELLED: '已取消',
 }
 const settle: Record<NonNullable<Booking['settle_reason']>, string> = {
   CHECK_OUT: '本人主动离座', SESSION_END: '预约时段结束，系统释放', AWAY_TIMEOUT: '暂离超时，系统释放',
@@ -59,12 +59,13 @@ function BookingCard({ initial, clock }: { initial: Booking; clock: number }) {
       <span className="inline-flex items-center gap-2"><Hourglass aria-hidden="true" size={19} />{(Date.parse(booking.slot.end) - Date.parse(booking.slot.start)) / 60_000} 分钟</span>
     </div>
     {booking.check_in_deadline && booking.state === 'PENDING_CHECKIN' && <p className="flex w-fit items-center gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900"><AlertTriangle aria-hidden="true" size={18} className="shrink-0" />签到窗口：{displayClock(booking.slot.start)} – {displayDate(booking.slot.start) !== displayDate(booking.check_in_deadline) && '次日 '}{displayClock(booking.check_in_deadline)}（逾期未签到将自动释放并按爽约规则计分）</p>}
+    {booking.release_reason && <p className="sw-muted text-sm">管理员强制释放：{booking.release_reason}</p>}
     {booking.settle_reason && <details className="rounded-lg bg-code p-3 text-sm">
       <summary>查看释放来源</summary>
       <div className="mt-2 space-y-1">
         <p>{settle[booking.settle_reason] ?? '已释放'}</p>
         <p>政策版本：{booking.policy_version}</p>
-        {booking.credit_delta != null && <p>本次信用变动：{booking.credit_delta > 0 ? '+' : ''}{booking.credit_delta} 分 · <Link className="sw-link" to="/student/credit">查看扣分与计分依据</Link></p>}
+        <p><Link className="sw-link" to="/student/credit">查看信用记录与计分依据</Link></p>
       </div>
     </details>}
     {booking.state === 'PENDING_CHECKIN' && beforeStart && <p>将于 {displayDate(booking.slot.start) !== displayDate(new Date(clock).toISOString()) && `${displayDate(booking.slot.start)} `}{displayClock(booking.slot.start)} 开放签到</p>}

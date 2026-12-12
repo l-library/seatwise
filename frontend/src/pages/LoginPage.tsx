@@ -46,7 +46,7 @@ export default function LoginPage() {
           <div className="w-full max-w-100 space-y-6">
             <h1 className="flex items-center gap-3 text-2xl font-bold text-heading"><LogIn aria-hidden="true" className="text-blue-400" />登录</h1>
             <p>校园图书馆座位预约、现场签到与信用管理平台。</p>
-            {expired && <p className="sw-error" role="status">登录已过期，请重新登录。</p>}
+            {expired && <p className="sw-error" role="status">登录状态已失效，请重新登录。</p>}
             {demoEnabled() && <div className="sw-demo items-start" role="status">
               <FlaskConical aria-hidden="true" size={16} className="mt-0.5 shrink-0" />
               <div className="space-y-1">

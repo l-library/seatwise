@@ -112,6 +112,6 @@ test.each(['missing', 'failure'])('策略未返回可用值时不编造门槛或
     type: 'about:blank', title: '策略暂不可用', status: 503, code: 'INTERNAL_ERROR', detail: '暂时无法读取当前规则。', trace_id: 'policy-failed',
   }, { status: 503, headers: { 'Content-Type': 'application/problem+json' } }))
   if (mode === 'missing') await screen.findByText(/预约资格以当前政策为准/)
-  else await screen.findByText('暂时无法读取当前规则。')
+  else await screen.findByText('服务暂时不可用，请稍后重试。')
   expect(screen.queryByText(/当前预约门槛|每次爽约（/)).toBeNull()
 })

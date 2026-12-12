@@ -15,13 +15,21 @@ class BookingStateMachineTests {
                 BookingState.NO_SHOW,
                 new Settlement(BookingState.PENDING_CHECKIN, SettleReason.USER_CANCEL),
                 BookingState.CANCELLED,
+                new Settlement(BookingState.PENDING_CHECKIN, SettleReason.FORCED_RELEASE),
+                BookingState.FINISHED,
                 new Settlement(BookingState.IN_USE, SettleReason.CHECK_OUT),
                 BookingState.FINISHED,
                 new Settlement(BookingState.IN_USE, SettleReason.SESSION_END),
                 BookingState.FINISHED,
                 new Settlement(BookingState.IN_USE, SettleReason.FORCED_RELEASE),
                 BookingState.FINISHED,
+                new Settlement(BookingState.AWAY, SettleReason.CHECK_OUT),
+                BookingState.FINISHED,
                 new Settlement(BookingState.AWAY, SettleReason.AWAY_TIMEOUT),
+                BookingState.FINISHED,
+                new Settlement(BookingState.AWAY, SettleReason.SESSION_END),
+                BookingState.FINISHED,
+                new Settlement(BookingState.AWAY, SettleReason.FORCED_RELEASE),
                 BookingState.FINISHED);
 
         for (BookingState state : BookingState.values()) {

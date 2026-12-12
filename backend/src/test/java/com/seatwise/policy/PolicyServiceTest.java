@@ -13,6 +13,7 @@ import static org.mockito.Mockito.when;
 
 import com.seatwise.audit.AuditWriter;
 import com.seatwise.common.Auth;
+import com.seatwise.common.IdempotencyService;
 import com.seatwise.credit.CreditLedgerRepository;
 import com.seatwise.credit.CreditRule;
 import com.seatwise.credit.CreditRuleService;
@@ -30,7 +31,7 @@ class PolicyServiceTest {
     private static final String KEY = "0190a5e2-0b7e-7c3a-9f10-3f9b0c6d2a11";
 
     private final PolicyRepository repository = mock(PolicyRepository.class);
-    private final PolicyIdempotencyRepository idempotency = mock(PolicyIdempotencyRepository.class);
+    private final IdempotencyService idempotency = mock(IdempotencyService.class);
     private static final Map<String, Integer> DEFAULT_DELTAS = Map.of(
             "R_NO_SHOW", -5, "R_AWAY_TIMEOUT", -2, "R_CHECK_OUT", 1,
             "R_SESSION_END", 0, "R_USER_CANCEL", 0);
@@ -130,7 +131,8 @@ class PolicyServiceTest {
                 .thenReturn(Optional.of(row(2, "RETIRED")))
                 .thenReturn(Optional.of(row(2, "ACTIVE")));
         when(repository.activate(2)).thenReturn(1);
-        when(idempotency.claim(KEY, "ACTIVATE", "2")).thenReturn(true);
+        when(idempotency.claimClientKey(KEY, "admin", "ACTIVATE", "2", "回滚到 2", "true"))
+                .thenReturn(Optional.empty());
 
         PolicyService.Activation activation = service.activate(2, true, "回滚到 2", "admin", KEY);
 
@@ -142,8 +144,11 @@ class PolicyServiceTest {
 
     @Test
     void repeatedKeyReplaysWithoutMovingPointer() {
-        when(repository.findByVersion(2)).thenReturn(Optional.of(row(2, "ACTIVE")));
-        when(idempotency.claim(KEY, "ACTIVATE", "2")).thenReturn(false);
+        when(idempotency.claimClientKey(KEY, "admin", "ACTIVATE", "2", "回滚到 2", "true"))
+                .thenReturn(Optional.of(
+                        new IdempotencyService.Replay(
+                        "ACTIVATE", KEY, "2", "policy:2", 200,
+                        "{\"policy_version\":2,\"status\":\"ACTIVE\"}", false)));
 
         PolicyService.Activation activation = service.activate(2, true, "回滚到 2", "admin", KEY);
 

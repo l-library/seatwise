@@ -2,6 +2,7 @@ package com.seatwise.credit;
 
 import java.sql.Timestamp;
 import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.dao.DuplicateKeyException;
@@ -87,11 +88,12 @@ public class CreditLedgerRepository {
     }
 
     public int score(String userId, int windowDays) {
+        LocalDateTime cutoff = LocalDateTime.now(ZoneOffset.UTC).minusDays(windowDays);
         Integer sum = jdbc.queryForObject("""
                 SELECT COALESCE(SUM(delta), 0)
                 FROM credit_ledger
-                WHERE user_id = ? AND at >= (UTC_TIMESTAMP() - INTERVAL ? DAY)
-                """, Integer.class, userId, windowDays);
+                WHERE user_id = ? AND at >= ?
+                """, Integer.class, userId, cutoff);
         return 100 + (sum == null ? 0 : sum);
     }
 

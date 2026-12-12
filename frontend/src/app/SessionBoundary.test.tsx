@@ -40,7 +40,7 @@ test.each([
     const location = router.state.location
     expect(location.pathname + location.search + location.hash).toBe(expected)
   })
-  expect(screen.queryByText('登录已过期，请重新登录。')).toBeNull()
+  expect(screen.queryByText('登录状态已失效，请重新登录。')).toBeNull()
 })
 
 test.each([
@@ -87,7 +87,7 @@ test('活动路由收到当前 bearer 401 后移除保护数据并替换而非�
   expect(router.state.historyAction).toBe('REPLACE')
   expect(screen.queryByText(/保护数据/)).toBeNull()
   expect(readSession()).toBeNull()
-  expect(screen.getByText('登录已过期，请重新登录。')).toBeTruthy()
+  expect(screen.getByText('登录状态已失效，请重新登录。')).toBeTruthy()
   expect(window.sessionStorage.getItem('seatwise.auth.return_to')).toBe('/admin')
   await act(() => router.navigate(-1))
   expect(router.state.location.pathname).toBe('/earlier')
@@ -139,7 +139,7 @@ test('退出请求挂起时立即清理本地会话并替换路由，后续失�
   expect(router.state.location.pathname).toBe('/login')
   expect(readSession()).toBeNull()
   expect(window.sessionStorage.getItem('seatwise.auth.session')).toBeNull()
-  expect(screen.queryByText('登录已过期，请重新登录。')).toBeNull()
+  expect(screen.queryByText('登录状态已失效，请重新登录。')).toBeNull()
   await act(async () => fail(new Error('连接中断')))
   expect(router.state.location.pathname).toBe('/login')
 })
@@ -153,7 +153,7 @@ test('活动会话超时自动回登录页并保留当前路径及筛选', async
   const router = createMemoryRouter(routes, { initialEntries: ['/admin?from=test#overview'] })
   render(<RouterProvider router={router} />)
   await screen.findByText(/保护数据/)
-  await screen.findByText('登录已过期，请重新登录。', {}, { timeout: 2_000 })
+  await screen.findByText('登录状态已失效，请重新登录。', {}, { timeout: 2_000 })
   expect(router.state.location.pathname).toBe('/login')
   expect(window.sessionStorage.getItem('seatwise.auth.return_to')).toBe('/admin?from=test#overview')
 })

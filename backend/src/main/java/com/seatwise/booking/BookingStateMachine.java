@@ -16,13 +16,17 @@ public final class BookingStateMachine {
     private static final Map<BookingState, Map<SettleReason, BookingState>> SETTLEMENT_TRANSITIONS = Map.of(
             BookingState.PENDING_CHECKIN, Map.of(
                     SettleReason.NO_SHOW, BookingState.NO_SHOW,
-                    SettleReason.USER_CANCEL, BookingState.CANCELLED),
+                    SettleReason.USER_CANCEL, BookingState.CANCELLED,
+                    SettleReason.FORCED_RELEASE, BookingState.FINISHED),
             BookingState.IN_USE, Map.of(
                     SettleReason.CHECK_OUT, BookingState.FINISHED,
                     SettleReason.SESSION_END, BookingState.FINISHED,
                     SettleReason.FORCED_RELEASE, BookingState.FINISHED),
             BookingState.AWAY, Map.of(
-                    SettleReason.AWAY_TIMEOUT, BookingState.FINISHED));
+                    SettleReason.AWAY_TIMEOUT, BookingState.FINISHED,
+                    SettleReason.SESSION_END, BookingState.FINISHED,
+                    SettleReason.CHECK_OUT, BookingState.FINISHED,
+                    SettleReason.FORCED_RELEASE, BookingState.FINISHED));
 
     private BookingStateMachine() {
     }

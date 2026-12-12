@@ -28,7 +28,7 @@ const accounts = new Map<string, { role: Schema['Role']; name: string }>([
 ])
 const sessions = new Map<string, Session>()
 let canRestoreSession = true
-const replay = new Map<string, { fingerprint: string; response: Response }>()
+const replay = new Map<string, { owner: string; fingerprint: string; response: Response }>()
 const zones = new Map<string, Facility>([
   ['zn_east', { zone: { id: 'zn_east', name: '东区', open_from: '08:00', open_to: '22:00', seat_total: 3, seat_available: 2 }, capacity: 12, status: demoZoneStatus.open, seats: [
     { id: 'seat_e1', label: 'E-01', status: 'ACTIVE' }, { id: 'seat_e2', label: 'E-02', status: 'ACTIVE' }, { id: 'seat_e3', label: 'E-03', status: 'DISABLED' },
@@ -71,7 +71,7 @@ function actions(state: Booking['state']): Booking['actions'] {
 bookings.set('bkg_demo_no_show', { owner: 'student', value: {
   id: 'bkg_demo_no_show', zone: { id: 'zn_east', name: '东区' }, seat: { id: 'seat_e1', label: 'E-01' },
   slot: { start: `${day(-1)}T10:00:00+08:00`, end: `${day(-1)}T11:00:00+08:00` }, state: 'NO_SHOW',
-  settle_reason: 'NO_SHOW', policy_version: 12, credit_delta: -5, created_at: `${day(-1)}T09:00:00+08:00`, actions: actions('NO_SHOW'),
+  settle_reason: 'NO_SHOW', policy_version: 12, created_at: `${day(-1)}T09:00:00+08:00`, actions: actions('NO_SHOW'),
 } })
 
 function json<T>(data: T, status = 200) {
@@ -121,30 +121,28 @@ function slotFrom(start: unknown, minutes: unknown): Slot | undefined {
 const overlaps = (first: Slot, second: Slot) => Date.parse(first.start) < Date.parse(second.end) && Date.parse(second.start) < Date.parse(first.end)
 function venueOpen({ zone, status, closures }: Facility, slot: Slot) {
   if (status === demoZoneStatus.closed) return false
-  const start = shanghaiIso(Date.parse(slot.start))
-  const end = shanghaiIso(Date.parse(slot.end))
-  return start.slice(0, 10) === end.slice(0, 10) && start.slice(11, 16) >= zone.open_from && end.slice(11, 16) <= zone.open_to &&
-    !closures?.some(({ from, to }) => overlaps(slot, { start: from, end: to }))
-}
-function alternatives(facility: Facility, slot: Slot): Schema['Alternative'][] {
   const start = Date.parse(slot.start)
   const end = Date.parse(slot.end)
-  const nearbyId = facility.zone.id === 'zn_east' ? 'zn_north' : facility.zone.id === 'zn_north' ? 'zn_east' : undefined
-  const nearby = nearbyId && zones.get(nearbyId)
-  // Only the two seeded demo areas have a configured walking distance between them.
-  const options = nearby ? [{ venue: facility, walk: 0 }, { venue: nearby, walk: 3 }] : [{ venue: facility, walk: 0 }]
-  return [0, 30, 60].flatMap((minutes) => {
-    const shift = minutes * 60_000
-    const candidate = { start: shanghaiIso(start + shift), end: shanghaiIso(end + shift) }
-    if (start + shift < Date.now() || candidate.start.slice(0, 10) !== slot.start.slice(0, 10)) return []
-    return options.flatMap(({ venue, walk }): Schema['Alternative'][] => {
-      if (!venueOpen(venue, candidate) || !venue.seats.some((seat) => seat.status === 'ACTIVE' && !occupied(seat.id, candidate))) return []
-      return [{ zone: { id: venue.zone.id, name: venue.zone.name }, slot: candidate,
-        feature_as_of: now(), model_version: 'none', band: 'LOW', coverage: 0, available: false, probability: null,
-        proxy_metric: false, insufficient_reason: 'PREDICTION_DISABLED', walking_minutes: walk,
-        reason: '该区域在此时段还有可预约座位（按当前座位状态检查，非预测）。' }]
-    })
-  }).slice(0, 3)
+  const date = shanghaiIso(start).slice(0, 10)
+  const open = Date.parse(`${date}T${zone.open_from}:00+08:00`)
+  const close = Date.parse(`${date}T${zone.open_to}:00+08:00`)
+  return start >= open && end <= close &&
+    !closures?.some(({ from, to }) => overlaps(slot, { start: from, end: to }))
+}
+function seatAlternatives(facility: Facility, slot: Slot): Schema['SeatAlternative'][] {
+  return facility.seats
+    .filter((seat) => seat.status === 'ACTIVE' && !occupied(seat.id, slot))
+    .slice(0, 3)
+    .map((seat) => ({
+      id: seat.id,
+      label: seat.label,
+      zone: { id: facility.zone.id, name: facility.zone.name },
+      status: 'AVAILABLE',
+    }))
+}
+export function minutesInShanghaiDay(slot: Slot, date: string): number {
+  const from = Date.parse(`${date}T00:00:00+08:00`)
+  return Math.max(0, Math.min(Date.parse(slot.end), from + 86_400_000) - Math.max(Date.parse(slot.start), from)) / 60_000
 }
 function occupied(seatId: string, slot: Schema['Slot']) {
   return [...bookings.values()].some(({ value }) => value.seat.id === seatId &&
@@ -168,20 +166,22 @@ function bookingWrite(owner: string, path: string, payload: Record<string, unkno
     const facility = [...zones.values()].find((item) => item.seats.some((seat) => seat.id === payload.seat_id))
     const seat = facility?.seats.find((item) => item.id === payload.seat_id)
     if (!slot || !facility || !seat) return invalid('座位或半小时时段无效。请选择北京时间的整点或半点。')
-    if (Date.parse(slot.start) < Date.now()) return invalid('预约开始时间已过，请选择之后的时段。')
+    if (Date.parse(slot.start) < Date.now()) return problem(409, 'RULE_VIOLATION', '预约开始时间已过，请选择之后的时段。', {
+      violations: [{ code: 'SLOT_EXPIRED', message: '请选择尚未开始的时段。' }],
+    })
     const policy = activePolicy().params
     const duration = Number(payload.duration_minutes)
-    const start = new Date(Date.parse(slot.start) + 8 * 3_600_000).toISOString().slice(0, 10)
-    const bookedMinutes = [...bookings.values()].filter((item) => item.owner === owner && item.value.state !== 'CANCELLED' &&
-      new Date(Date.parse(item.value.slot.start) + 8 * 3_600_000).toISOString().slice(0, 10) === start)
-      .reduce((minutes, { value }) => minutes + (Date.parse(value.slot.end) - Date.parse(value.slot.start)) / 60_000, 0)
-    const violation: [Schema['Violation']['code'], string] | undefined = seat.status !== 'ACTIVE' || !venueOpen(facility, slot) ? ['SEAT_NOT_AVAILABLE', '该座位已停用，或所选时段不开放（含临时闭馆）。请选择其他座位或时段。']
+    const date = shanghaiIso(Date.parse(slot.start)).slice(0, 10)
+    const bookedMinutes = [...bookings.values()].filter((item) => item.owner === owner && item.value.state !== 'CANCELLED')
+      .reduce((minutes, { value }) => minutes + minutesInShanghaiDay(value.slot, date), 0)
+    const violation: [Schema['Violation']['code'], string] | undefined = seat.status !== 'ACTIVE' ? ['SEAT_NOT_AVAILABLE', '该座位已停用，请选择其他座位。']
+      : !venueOpen(facility, slot) ? ['ZONE_CLOSED', '所选时段不开放（含临时闭馆），请选择其他时段。']
       : duration > (policy.max_booking_minutes?.single ?? Infinity) ? ['DURATION_EXCEEDED', '超出单次预约时长上限。']
       : duration + bookedMinutes > (policy.max_booking_minutes?.daily ?? Infinity) ? ['DAILY_LIMIT_EXCEEDED', '超出当日预约时长上限。']
       : score(owner) < (policy.credit_threshold ?? 0) ? ['CREDIT_TOO_LOW', '本人信用分未达到当前政策阈值。'] : undefined
     if (violation) return problem(409, 'RULE_VIOLATION', violation[1], { violations: [{ code: violation[0], message: violation[1] }] })
     if (occupied(seat.id, slot)) {
-      const options = alternatives(facility, slot)
+      const options = seatAlternatives(facility, slot)
       return problem(409, 'SEAT_TAKEN', options.length ? '该座位已被占用。请选择可用备选或重新查看座位。' :
         '该座位已被占用，附近时段暂无可用备选。请更换区域或时段。', { alternatives: options })
     }
@@ -206,7 +206,10 @@ function bookingWrite(owner: string, path: string, payload: Record<string, unkno
     }
     if (payload.seat_code !== `demo-${value.seat.label}`) return problem(409, 'SEAT_CODE_INVALID', '座位码不正确，请核对后重试。')
     next = { ...value, state: 'IN_USE' }
-  } else if (action === 'release' && value.actions.can_release) next = { ...value, state: 'COMPLETED', settle_reason: 'CHECK_OUT', credit_delta: ledgerBooking(value, owner) }
+  } else if (action === 'release' && value.actions.can_release) {
+    ledgerBooking(value, owner)
+    next = { ...value, state: 'FINISHED', settle_reason: 'CHECK_OUT' }
+  }
   else if (action === 'cancel' && value.actions.can_cancel) next = { ...value, state: 'CANCELLED', settle_reason: 'USER_CANCEL' }
   else if (action === 'away' && value.actions.can_away) next = { ...value, state: 'AWAY' }
   else if (action === 'return' && value.state === 'AWAY') next = { ...value, state: 'IN_USE' }
@@ -542,16 +545,22 @@ export async function mockFetch(url: string, init: RequestInit = {}): Promise<Re
   const idempotency = headers.get('Idempotency-Key')
   if (((isBooking || (isPolicy && path.endsWith('/activate'))) && !idempotency) || (idempotency && !uuid7.test(idempotency))) return invalid('Idempotency-Key 必须为 UUID v7。')
   const owner = session.user.id
-  const key = idempotency ? `${owner}:${method}:${path}:${idempotency}` : ''
+  const key = idempotency ?? ''
+  const intent = isBooking ? path === '/bookings'
+    ? [payload.seat_id, slotFrom(payload.slot_start, payload.duration_minutes)?.start, payload.duration_minutes]
+    : path.endsWith('/check-in') ? [payload.seat_code] : []
+    : isPolicy && path.endsWith('/activate') ? [payload.confirm, payload.reason] : raw
+  const fingerprint = JSON.stringify([method, path, intent])
   const prior = key && replay.get(key)
   if (prior) {
-    if (prior.fingerprint !== raw) return invalid('相同幂等键不能用于不同内容。')
+    if (prior.owner !== owner) return forbidden()
+    if (prior.fingerprint !== fingerprint) return invalid('相同幂等键不能用于不同内容。')
     const headers = new Headers(prior.response.headers)
     headers.set('Idempotent-Replay', 'true')
     return new Response(prior.response.clone().body, { status: prior.response.status, headers })
   }
   const response = isBooking ? bookingWrite(owner, path, payload) : isPolicy ? policyWrite(owner, path, payload)
     : isAppeal ? appealWrite(owner, path, payload) : importZone ? importSeats(importZone, raw) : facilityWrite(path, payload)
-  if (key && response.ok) replay.set(key, { fingerprint: raw, response: response.clone() })
+  if (key && response.ok) replay.set(key, { owner, fingerprint, response: response.clone() })
   return response
 }
