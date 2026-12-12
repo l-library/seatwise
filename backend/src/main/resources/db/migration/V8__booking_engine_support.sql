@@ -1,7 +1,5 @@
--- V6 provides the active policy baseline; preserve its version and rule keys.
-UPDATE policy_version
-SET params = JSON_SET(params, '$.away_timeout_minutes', 30)
-WHERE JSON_EXTRACT(params, '$.away_timeout_minutes') IS NULL;
+-- V6's baseline intentionally omits away_timeout_minutes; PolicyService reads 30 by default.
+-- Historical policy snapshots are immutable and must not be backfilled by migrations.
 
 ALTER TABLE booking
     ADD COLUMN policy_version INT UNSIGNED NULL COMMENT '预约创建时的政策版本',
@@ -69,3 +67,12 @@ ALTER TABLE waiting_list_entry
     MODIFY COLUMN slot_end DATETIME NOT NULL COMMENT '候补时段终点（UTC）',
     MODIFY COLUMN status ENUM('WAITING', 'OFFERED', 'CONFIRMED', 'EXPIRED', 'CANCELLED')
         NOT NULL DEFAULT 'WAITING' COMMENT '候补状态';
+
+-- Cycle-scoped AWAY/RETURN idempotency versions look up the preceding state event under the
+-- booking row lock; this index keeps that locking read on one (booking_id, event) range.
+ALTER TABLE booking_event
+    ADD KEY idx_booking_event_booking_event_id (booking_id, event, id);
+
+-- The anchor read locks the preceding state event; MySQL requires UPDATE privilege for locking
+-- reads even though this table only receives INSERTs. Existing SELECT, INSERT grants stay intact.
+GRANT UPDATE ON seatwise.booking_event TO 'seatwise_app'@'%';

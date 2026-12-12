@@ -4,8 +4,13 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.seatwise.common.ProblemException;
+import com.seatwise.common.PublicIds;
 import com.seatwise.credit.CreditRules;
+import java.nio.charset.StandardCharsets;
+import java.time.Clock;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -21,11 +26,15 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders;
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers;
 
@@ -34,6 +43,7 @@ import org.springframework.test.web.servlet.result.MockMvcResultMatchers;
 })
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
+@Import(BookingConcurrencyTest.ClockConfig.class)
 class BookingConcurrencyTest {
 
     @Autowired
@@ -51,10 +61,15 @@ class BookingConcurrencyTest {
     @Autowired
     private MockMvc mockMvc;
 
+    @Autowired
+    private Clock clock;
+
     private long seatId;
 
     @BeforeEach
     void resetDatabase() {
+        jdbcTemplate.update("DELETE FROM booking_rate_limit_bucket");
+        jdbcTemplate.update("DELETE FROM idempotency_lock");
         jdbcTemplate.update("DELETE FROM idempotency");
         jdbcTemplate.update("DELETE FROM booking_event");
         jdbcTemplate.update("DELETE FROM credit_ledger");
@@ -139,14 +154,92 @@ class BookingConcurrencyTest {
         String seatCode = seatCodeVerifier.issue(
                 booking.id(),
                 booking.seatId(),
-                Instant.now().plusSeconds(300));
+                clock.instant().plusSeconds(300));
 
-        BookingEngineException exception = assertThrows(
-                BookingEngineException.class,
+        ProblemException exception = assertThrows(
+                ProblemException.class,
                 () -> bookingEngineService.checkIn(booking.id(), "user-1", seatCode, key));
 
         assertEquals("VALIDATION_FAILED", exception.code());
         assertEquals(BookingState.PENDING_CHECKIN, bookingState(booking.id()));
+    }
+
+    @Test
+    void sameKeyCannotBeReusedForAnotherBusinessWithTheSameOperation() throws Exception {
+        OffsetDateTime start = alignedStart(2);
+        String key = UUID.randomUUID().toString();
+        bookingEngineService.create("business-owner", seatId, start, 60, key);
+        long otherSeat = jdbcTemplate.queryForObject(
+                "SELECT id FROM seat WHERE label = 'E-02'", Long.class);
+
+        ProblemException exception = assertThrows(
+                ProblemException.class,
+                () -> bookingEngineService.create("business-owner", otherSeat, start, 60, key));
+
+        assertEquals("VALIDATION_FAILED", exception.code());
+        assertEquals(1, jdbcTemplate.queryForObject("SELECT COUNT(*) FROM booking", Integer.class));
+    }
+
+    @Test
+    void conflictResponseDoesNotConsumeTheIdempotencyKey() throws Exception {
+        OffsetDateTime start = alignedStart(2);
+        String createKey = UUID.randomUUID().toString();
+        String conflictKey = UUID.randomUUID().toString();
+        String body = """
+                {"seat_id":"st_%d","slot_start":"%s","duration_minutes":60}
+                """.formatted(seatId, start);
+
+        String created = mockMvc.perform(MockMvcRequestBuilders.post("/api/v1/bookings")
+                        .header("Authorization", "Bearer STUDENT:conflict-user")
+                        .header("Idempotency-Key", createKey)
+                        .contentType("application/json")
+                        .content(body))
+                .andExpect(MockMvcResultMatchers.status().isCreated())
+                .andReturn()
+                .getResponse()
+                .getContentAsString(StandardCharsets.UTF_8);
+        String bookingId = created.replaceAll("^.*?\"id\":\"([^\"]+)\".*$", "$1");
+
+        mockMvc.perform(MockMvcRequestBuilders.post("/api/v1/bookings")
+                        .header("Authorization", "Bearer STUDENT:conflict-other")
+                        .header("Idempotency-Key", conflictKey)
+                        .contentType("application/json")
+                        .content(body))
+                .andExpect(MockMvcResultMatchers.status().isConflict());
+
+        mockMvc.perform(MockMvcRequestBuilders.post("/api/v1/bookings/" + bookingId + "/cancel")
+                        .header("Authorization", "Bearer STUDENT:conflict-user")
+                        .header("Idempotency-Key", UUID.randomUUID().toString()))
+                .andExpect(MockMvcResultMatchers.status().isOk());
+
+        mockMvc.perform(MockMvcRequestBuilders.post("/api/v1/bookings")
+                        .header("Authorization", "Bearer STUDENT:conflict-other")
+                        .header("Idempotency-Key", conflictKey)
+                        .contentType("application/json")
+                        .content(body))
+                .andExpect(MockMvcResultMatchers.status().isCreated());
+    }
+
+    @Test
+    void nonBookingIdempotencyResultDoesNotFailWithAParseError() throws Exception {
+        String key = UUID.randomUUID().toString();
+        jdbcTemplate.update(
+                """
+                INSERT INTO idempotency (client_key, business_key, op, version, result_ref)
+                VALUES (?, ?, 'ACTIVATE', '1', 'policy:1')
+                """,
+                key,
+                key);
+
+        mockMvc.perform(MockMvcRequestBuilders.post("/api/v1/bookings")
+                        .header("Authorization", "Bearer STUDENT:api-user")
+                        .header("Idempotency-Key", key)
+                        .contentType("application/json")
+                        .content("""
+                                {"seat_id":"st_%d","slot_start":"%s","duration_minutes":60}
+                                """.formatted(seatId, alignedStart(2))))
+                .andExpect(MockMvcResultMatchers.status().isBadRequest())
+                .andExpect(MockMvcResultMatchers.jsonPath("$.code").value("VALIDATION_FAILED"));
     }
 
     @Test
@@ -176,7 +269,7 @@ class BookingConcurrencyTest {
 
     @Test
     void noShowReleaseCanBeReplayedWithoutDuplicateLedgerEntries() {
-        OffsetDateTime start = alignedStart(-2);
+        OffsetDateTime start = alignedStart(2);
         BookingEngineService.BookingRecord booking =
                 bookingEngineService.create("user-1", seatId, start, 60, UUID.randomUUID().toString());
         Instant now = start.toInstant().plusSeconds(16 * 60L);
@@ -204,14 +297,14 @@ class BookingConcurrencyTest {
 
     @Test
     void signedSeatCodeAllowsCheckInAndReplayDoesNotRepeatTheTransition() {
-        OffsetDateTime start = alignedStart(2);
+        OffsetDateTime start = alignedStart(0);
         BookingEngineService.BookingRecord booking =
                 bookingEngineService.create("user-1", seatId, start, 60, UUID.randomUUID().toString());
         String key = UUID.randomUUID().toString();
         String seatCode = seatCodeVerifier.issue(
                 booking.id(),
                 booking.seatId(),
-                Instant.now().plusSeconds(300));
+                clock.instant().plusSeconds(300));
 
         BookingEngineService.BookingRecord checkedIn =
                 bookingEngineService.checkIn(booking.id(), "user-1", seatCode, key);
@@ -225,7 +318,7 @@ class BookingConcurrencyTest {
 
     @Test
     void awayTimeoutIsAppliedFromThePolicySnapshot() {
-        OffsetDateTime start = alignedStart(2);
+        OffsetDateTime start = alignedStart(0);
         BookingEngineService.BookingRecord booking =
                 bookingEngineService.create(
                         "user-1",
@@ -236,13 +329,13 @@ class BookingConcurrencyTest {
         String seatCode = seatCodeVerifier.issue(
                 booking.id(),
                 booking.seatId(),
-                Instant.now().plusSeconds(300));
+                clock.instant().plusSeconds(300));
         bookingEngineService.checkIn(booking.id(), "user-1", seatCode, UUID.randomUUID().toString());
         bookingEngineService.startAway(booking.id(), "user-1", UUID.randomUUID().toString());
 
         assertEquals(1, bookingEngineService.releaseExpiredBookings(
                 200,
-                Instant.now().plusSeconds(31 * 60L)));
+                clock.instant().plusSeconds(31 * 60L)));
 
         assertEquals(BookingState.FINISHED, bookingState(booking.id()));
         assertEquals(-2, jdbcTemplate.queryForObject("SELECT SUM(delta) FROM credit_ledger", Integer.class));
@@ -250,7 +343,7 @@ class BookingConcurrencyTest {
 
     @Test
     void awayBookingIsReleasedAtSessionEndBeforeAwayTimeout() {
-        OffsetDateTime start = alignedStart(2);
+        OffsetDateTime start = alignedStart(0);
         BookingEngineService.BookingRecord booking =
                 bookingEngineService.create(
                         "user-1",
@@ -261,15 +354,15 @@ class BookingConcurrencyTest {
         String seatCode = seatCodeVerifier.issue(
                 booking.id(),
                 booking.seatId(),
-                Instant.now().plusSeconds(300));
+                clock.instant().plusSeconds(300));
         bookingEngineService.checkIn(booking.id(), "user-1", seatCode, UUID.randomUUID().toString());
         bookingEngineService.startAway(booking.id(), "user-1", UUID.randomUUID().toString());
         jdbcTemplate.update(
                 "UPDATE booking SET slot_end = ? WHERE id = ?",
-                LocalDateTime.now(ZoneOffset.UTC).minusSeconds(1),
+                LocalDateTime.ofInstant(clock.instant(), ZoneOffset.UTC).minusSeconds(1),
                 booking.id());
 
-        assertEquals(1, bookingEngineService.releaseExpiredBookings(200, Instant.now()));
+        assertEquals(1, bookingEngineService.releaseExpiredBookings(200, clock.instant()));
 
         assertEquals(BookingState.FINISHED, bookingState(booking.id()));
         assertEquals(
@@ -303,11 +396,7 @@ class BookingConcurrencyTest {
 
     @Test
     void fullZoneQuotaReturnsSuggestedSlots() throws Exception {
-        OffsetDateTime start = LocalDateTime.now(ZoneOffset.UTC)
-                .toLocalDate()
-                .plusDays(1)
-                .atTime(10, 0)
-                .atOffset(ZoneOffset.UTC);
+        OffsetDateTime start = alignedStart(2);
         List<Long> seatIds = jdbcTemplate.query(
                 "SELECT id FROM seat ORDER BY label",
                 (resultSet, rowNumber) -> resultSet.getLong(1));
@@ -402,12 +491,159 @@ class BookingConcurrencyTest {
     }
 
     @Test
+    void replayReturnsTheFirstHttpStatusAndBodyAfterStateChanges() throws Exception {
+        OffsetDateTime start = alignedStart(2);
+        String createKey = UUID.randomUUID().toString();
+        String cancelKey = UUID.randomUUID().toString();
+        String createRequest = """
+                {"seat_id":"st_%d","slot_start":"%s","duration_minutes":60}
+                """.formatted(seatId, start);
+
+        MvcResult created = mockMvc.perform(MockMvcRequestBuilders.post("/api/v1/bookings")
+                        .header("Authorization", "Bearer STUDENT:replay-user")
+                        .header("Idempotency-Key", createKey)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(createRequest))
+                .andExpect(MockMvcResultMatchers.status().isCreated())
+                .andExpect(MockMvcResultMatchers.jsonPath("$.state").value("PENDING_CHECKIN"))
+                .andReturn();
+        String createBody = created.getResponse().getContentAsString(StandardCharsets.UTF_8);
+        String bookingId = createBody.replaceAll("^.*?\"id\":\"([^\"]+)\".*$", "$1");
+
+        String aliasKey = UUID.randomUUID().toString();
+        MvcResult aliased = mockMvc.perform(MockMvcRequestBuilders.post("/api/v1/bookings")
+                        .header("Authorization", "Bearer STUDENT:replay-user")
+                        .header("Idempotency-Key", aliasKey)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(createRequest))
+                .andExpect(MockMvcResultMatchers.status().isCreated())
+                .andExpect(MockMvcResultMatchers.header().string("Idempotent-Replay", "true"))
+                .andReturn();
+        assertEquals(createBody, aliased.getResponse().getContentAsString(StandardCharsets.UTF_8));
+        mockMvc.perform(MockMvcRequestBuilders.post("/api/v1/bookings/" + bookingId + "/cancel")
+                        .header("Authorization", "Bearer STUDENT:replay-user")
+                        .header("Idempotency-Key", aliasKey))
+                .andExpect(MockMvcResultMatchers.status().isBadRequest());
+
+        MvcResult cancelled = mockMvc.perform(MockMvcRequestBuilders.post(
+                                "/api/v1/bookings/" + bookingId + "/cancel")
+                        .header("Authorization", "Bearer STUDENT:replay-user")
+                        .header("Idempotency-Key", cancelKey))
+                .andExpect(MockMvcResultMatchers.status().isOk())
+                .andExpect(MockMvcResultMatchers.jsonPath("$.state").value("CANCELLED"))
+                .andReturn();
+        String cancelBody = cancelled.getResponse().getContentAsString(StandardCharsets.UTF_8);
+
+        MvcResult createReplay = mockMvc.perform(MockMvcRequestBuilders.post("/api/v1/bookings")
+                        .header("Authorization", "Bearer STUDENT:replay-user")
+                        .header("Idempotency-Key", createKey)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(createRequest))
+                .andExpect(MockMvcResultMatchers.status().isCreated())
+                .andExpect(MockMvcResultMatchers.header().string("Idempotent-Replay", "true"))
+                .andReturn();
+        assertEquals(createBody, createReplay.getResponse().getContentAsString(StandardCharsets.UTF_8));
+
+        MvcResult cancelReplay = mockMvc.perform(MockMvcRequestBuilders.post(
+                                "/api/v1/bookings/" + bookingId + "/cancel")
+                        .header("Authorization", "Bearer STUDENT:replay-user")
+                        .header("Idempotency-Key", cancelKey))
+                .andExpect(MockMvcResultMatchers.status().isOk())
+                .andExpect(MockMvcResultMatchers.header().string("Idempotent-Replay", "true"))
+                .andReturn();
+        assertEquals(cancelBody, cancelReplay.getResponse().getContentAsString(StandardCharsets.UTF_8));
+
+        mockMvc.perform(MockMvcRequestBuilders.post("/api/v1/bookings")
+                        .header("Authorization", "Bearer STUDENT:other-replay-user")
+                        .header("Idempotency-Key", createKey)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(createRequest))
+                .andExpect(MockMvcResultMatchers.status().isForbidden());
+    }
+
+    @Test
+    void differentClientKeysForTheSameTransitionReplayTheFirstResult() throws Exception {
+        OffsetDateTime start = alignedStart(2);
+        String createKey = UUID.randomUUID().toString();
+        String createBody = """
+                {"seat_id":"st_%d","slot_start":"%s","duration_minutes":60}
+                """.formatted(seatId, start);
+        String created = mockMvc.perform(MockMvcRequestBuilders.post("/api/v1/bookings")
+                        .header("Authorization", "Bearer STUDENT:transition-alias-user")
+                        .header("Idempotency-Key", createKey)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(createBody))
+                .andExpect(MockMvcResultMatchers.status().isCreated())
+                .andReturn()
+                .getResponse()
+                .getContentAsString(StandardCharsets.UTF_8);
+        String bookingId = created.replaceAll("^.*?\"id\":\"([^\"]+)\".*$", "$1");
+
+        MvcResult firstCancel = mockMvc.perform(MockMvcRequestBuilders.post(
+                                "/api/v1/bookings/" + bookingId + "/cancel")
+                        .header("Authorization", "Bearer STUDENT:transition-alias-user")
+                        .header("Idempotency-Key", UUID.randomUUID().toString()))
+                .andExpect(MockMvcResultMatchers.status().isOk())
+                .andExpect(MockMvcResultMatchers.jsonPath("$.state").value("CANCELLED"))
+                .andReturn();
+        String firstBody = firstCancel.getResponse().getContentAsString(StandardCharsets.UTF_8);
+
+        MvcResult aliased = mockMvc.perform(MockMvcRequestBuilders.post(
+                                "/api/v1/bookings/" + bookingId + "/cancel")
+                        .header("Authorization", "Bearer STUDENT:transition-alias-user")
+                        .header("Idempotency-Key", UUID.randomUUID().toString()))
+                .andExpect(MockMvcResultMatchers.status().isOk())
+                .andExpect(MockMvcResultMatchers.header().string("Idempotent-Replay", "true"))
+                .andReturn();
+        assertEquals(firstBody, aliased.getResponse().getContentAsString(StandardCharsets.UTF_8));
+    }
+
+    @Test
+    void checkInReplayKeepsTheFirstHttpBodyAfterRelease() throws Exception {
+        OffsetDateTime start = alignedStart(0);
+        BookingEngineService.BookingRecord booking = bookingEngineService.create(
+                "checkin-replay-user", seatId, start, 60, UUID.randomUUID().toString());
+        String publicId = PublicIds.booking(booking.id());
+        String checkInKey = UUID.randomUUID().toString();
+        String seatCode = seatCodeVerifier.issue(
+                booking.id(), booking.seatId(), clock.instant().plusSeconds(300));
+        String body = """
+                {"seat_code":"%s"}
+                """.formatted(seatCode);
+
+        MvcResult checkedIn = mockMvc.perform(MockMvcRequestBuilders.post(
+                                "/api/v1/bookings/" + publicId + "/check-in")
+                        .header("Authorization", "Bearer STUDENT:checkin-replay-user")
+                        .header("Idempotency-Key", checkInKey)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(MockMvcResultMatchers.status().isOk())
+                .andExpect(MockMvcResultMatchers.jsonPath("$.state").value("IN_USE"))
+                .andReturn();
+        String checkInBody = checkedIn.getResponse().getContentAsString(StandardCharsets.UTF_8);
+
+        mockMvc.perform(MockMvcRequestBuilders.post("/api/v1/bookings/" + publicId + "/release")
+                        .header("Authorization", "Bearer STUDENT:checkin-replay-user")
+                        .header("Idempotency-Key", UUID.randomUUID().toString()))
+                .andExpect(MockMvcResultMatchers.status().isOk())
+                .andExpect(MockMvcResultMatchers.jsonPath("$.state").value("FINISHED"));
+
+        MvcResult replayed = mockMvc.perform(MockMvcRequestBuilders.post(
+                                "/api/v1/bookings/" + publicId + "/check-in")
+                        .header("Authorization", "Bearer STUDENT:checkin-replay-user")
+                        .header("Idempotency-Key", checkInKey)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(MockMvcResultMatchers.status().isOk())
+                .andExpect(MockMvcResultMatchers.header().string("Idempotent-Replay", "true"))
+                .andExpect(MockMvcResultMatchers.jsonPath("$.state").value("IN_USE"))
+                .andReturn();
+        assertEquals(checkInBody, replayed.getResponse().getContentAsString(StandardCharsets.UTF_8));
+    }
+
+    @Test
     void bookingAndWaitlistControllersExposeUserScopedEndpoints() throws Exception {
-        OffsetDateTime start = LocalDateTime.now(ZoneOffset.UTC)
-                .toLocalDate()
-                .plusDays(1)
-                .atTime(10, 0)
-                .atOffset(ZoneOffset.UTC);
+        OffsetDateTime start = alignedStart(2);
 
         mockMvc.perform(MockMvcRequestBuilders.post("/api/v1/bookings")
                         .header("Authorization", "Bearer STUDENT:api-user")
@@ -515,7 +751,7 @@ class BookingConcurrencyTest {
 
         assertEquals(1, waitlistService.processAvailableWaitlists(
                 20,
-                LocalDateTime.now(ZoneOffset.UTC)));
+                LocalDateTime.ofInstant(clock.instant(), ZoneOffset.UTC)));
         assertEquals(
                 "OFFERED",
                 jdbcTemplate.queryForObject(
@@ -561,12 +797,22 @@ class BookingConcurrencyTest {
         }
     }
 
-    private static OffsetDateTime alignedStart(int hoursFromNow) {
-        return OffsetDateTime.now(ZoneOffset.UTC)
-                .plusHours(hoursFromNow)
-                .withMinute(0)
-                .withSecond(0)
-                .withNano(0);
+    private OffsetDateTime alignedStart(int hoursFromNow) {
+        return OffsetDateTime.ofInstant(
+                clock.instant().plusSeconds(hoursFromNow * 3600L), ZoneOffset.UTC);
+    }
+
+    @TestConfiguration
+    static class ClockConfig {
+
+        @Bean
+        Clock clock() {
+            Instant tomorrowAtShanghaiNine = LocalDate.now(ZoneOffset.UTC)
+                    .plusDays(1)
+                    .atTime(1, 0)
+                    .toInstant(ZoneOffset.UTC);
+            return Clock.fixed(tomorrowAtShanghaiNine, ZoneOffset.UTC);
+        }
     }
 
     private int countBookings() {

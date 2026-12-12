@@ -7,6 +7,7 @@ import java.util.Locale;
 import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ProblemDetail;
@@ -36,6 +37,8 @@ public class ApiExceptionHandler {
             Map.entry("SEAT_CODE_INVALID", "签到码无效"),
             Map.entry("WAITLIST_FULL", "候补队列已满"),
             Map.entry("WAITLIST_ALREADY_JOINED", "已加入该候补队列"),
+            Map.entry("RATE_LIMITED", "请求过于频繁"),
+            Map.entry("IDEMPOTENCY_RESULT_UNAVAILABLE", "首次响应结果不可用"),
             Map.entry("SERVICE_UNAVAILABLE", "服务暂不可用"));
 
     @ExceptionHandler(ProblemException.class)
@@ -46,9 +49,13 @@ public class ApiExceptionHandler {
         detail.setProperty("code", ex.code());
         detail.setProperty("trace_id", traceId());
         ex.extras().forEach(detail::setProperty);
-        return ResponseEntity.status(ex.status())
-                .contentType(MediaType.APPLICATION_PROBLEM_JSON)
-                .body(detail);
+        ResponseEntity.BodyBuilder response = ResponseEntity.status(ex.status())
+                .contentType(MediaType.APPLICATION_PROBLEM_JSON);
+        Object retryAfter = ex.extras().get("retry_after_seconds");
+        if ("RATE_LIMITED".equals(ex.code()) && retryAfter != null) {
+            response.header(HttpHeaders.RETRY_AFTER, retryAfter.toString());
+        }
+        return response.body(detail);
     }
 
     @ExceptionHandler(HttpMessageNotReadableException.class)

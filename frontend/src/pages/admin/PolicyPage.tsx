@@ -24,8 +24,8 @@ const loadRules = (signal: AbortSignal) => apiGet('/credit/rules', authOptions(s
 const statusLabel = { ACTIVE: '生效中', DRAFT: '草稿', RETIRED: '已停用' }
 const integer = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value)
 
-function PolicyForm({ policy, rules, saved }: { policy: Policy; rules: Rule[]; saved: (version: number) => void }) {
-  const [tierRows, setTierRows] = useState(() => (policy.params.credit_priority_tiers ?? []).map((tier) => ({ id: crypto.randomUUID(), ...tier })))
+function PolicyForm({ policy, params: initialParams, rules, saved }: { policy: Policy; params: Params; rules: Rule[]; saved: (version: number) => void }) {
+  const [tierRows, setTierRows] = useState(() => (initialParams.credit_priority_tiers ?? []).map((tier) => ({ id: crypto.randomUUID(), ...tier })))
   const [validation, setValidation] = useState('')
   const write = useWrite()
   const edit = () => { setValidation(''); write.edited() }
@@ -44,16 +44,16 @@ function PolicyForm({ policy, rules, saved }: { policy: Policy; rules: Rule[]; s
       const ratio = field.key === 'oversell_ratio_max'
       if (!(ratio ? Number.isFinite(value) : integer(value)) ||
           ('min' in field && value < field.min) || ('max' in field && value > field.max)) return setValidation(`${field.label}超出允许范围。`)
-      if (value !== policy.params[field.key]) params[field.key] = value
+      if (value !== initialParams[field.key]) params[field.key] = value
     }
     const single = readNumber('single')
     const daily = readNumber('daily')
     if (!integer(single) || !integer(daily) || single < 30 || daily < single || single % 30 || daily % 30) return setValidation('时长必须为 30 分钟整数倍，且当日上限不得小于单次上限。')
-    if (single !== policy.params.max_booking_minutes?.single || daily !== policy.params.max_booking_minutes?.daily) params.max_booking_minutes = { single, daily }
+    if (single !== initialParams.max_booking_minutes?.single || daily !== initialParams.max_booking_minutes?.daily) params.max_booking_minutes = { single, daily }
     const tiers: Tier[] = tierRows.map(({ id }) => ({ min_score: readNumber(`score-${id}`), advance_booking_hours: readNumber(`hours-${id}`) }))
     if (tiers.some((tier) => !integer(tier.min_score) || !integer(tier.advance_booking_hours) || tier.advance_booking_hours < 0) ||
       new Set(tiers.map((tier) => tier.min_score)).size !== tiers.length) return setValidation('预约优先级须为整数，提前小时数不得为负，最低分不能重复。')
-    const previousTiers = policy.params.credit_priority_tiers ?? []
+    const previousTiers = initialParams.credit_priority_tiers ?? []
     if (tiers.length !== previousTiers.length || tiers.some((tier, index) => tier.min_score !== previousTiers[index]?.min_score ||
       tier.advance_booking_hours !== previousTiers[index]?.advance_booking_hours)) params.credit_priority_tiers = tiers
     const deltas: [string, number][] = []
@@ -72,10 +72,10 @@ function PolicyForm({ policy, rules, saved }: { policy: Policy; rules: Rule[]; s
     <fieldset className="space-y-4" disabled={write.pending}>
       <div className="grid gap-2 sm:grid-cols-2">
         {numericFields.map((field) => <label className="sw-field" key={field.key}>{field.label}
-          <input name={field.key} type="number" defaultValue={policy.params[field.key]} required min={'min' in field ? field.min : undefined}
+          <input name={field.key} type="number" defaultValue={initialParams[field.key]} required min={'min' in field ? field.min : undefined}
             max={'max' in field ? field.max : undefined} step={'step' in field ? field.step : 1} /></label>)}
-        <label className="sw-field">单次时长上限（分钟）<input name="single" type="number" min="30" step="30" required defaultValue={policy.params.max_booking_minutes?.single} /></label>
-        <label className="sw-field">当日时长上限（分钟）<input name="daily" type="number" min="30" step="30" required defaultValue={policy.params.max_booking_minutes?.daily} /></label>
+        <label className="sw-field">单次时长上限（分钟）<input name="single" type="number" min="30" step="30" required defaultValue={initialParams.max_booking_minutes?.single} /></label>
+        <label className="sw-field">当日时长上限（分钟）<input name="daily" type="number" min="30" step="30" required defaultValue={initialParams.max_booking_minutes?.daily} /></label>
       </div>
       <fieldset className="space-y-2 rounded-lg border border-line p-3">
         <legend>信用优先级</legend>
@@ -136,13 +136,18 @@ export default function PolicyPage() {
   const rules = useQuery(loadRules, revision)
   const loadVersions = useCallback((signal: AbortSignal) => apiGet('/policies', { ...authOptions(signal), query: { page: String(page) } }), [page])
   const versions = useQuery(loadVersions, revision)
-  const draftData = !current.loading && 'data' in current && !rules.loading && 'data' in rules ? { policy: current.data, rules: rules.data.items } : undefined
+  const draftData = !current.loading && 'data' in current && current.data.params && !rules.loading && 'data' in rules
+    ? { policy: current.data, params: current.data.params, rules: rules.data.items } : undefined
   return <section className="space-y-3">
     <h2 className="sw-title">治理政策</h2>
     {notice && <p role="status">{notice}</p>}
     {current.loading || rules.loading ? <p role="status">正在读取政策参数与计分规则…</p> : <>
       {'error' in current && <RequestError error={current.error} retry={reload} />}
       {'error' in rules && <RequestError error={rules.error} retry={reload} />}
+      {'data' in current && !current.data.params && <div className="sw-error" role="alert">
+        <p>未返回完整政策参数，暂时无法新建草稿。</p>
+        <button className="sw-button" type="button" onClick={reload}>重试</button>
+      </div>}
       {draftData && <PolicyForm key={`${draftData.policy.policy_version}-${revision}`} {...draftData} saved={(created) => {
         setNotice(`版本 ${created} 已保存为草稿，未生效。`); setPage(0); reload()
       }} />}

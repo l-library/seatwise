@@ -3,15 +3,19 @@ package com.seatwise.booking;
 import com.seatwise.common.IdempotencyService;
 import com.seatwise.common.PageResponse;
 import com.seatwise.common.Times;
+import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -31,16 +35,19 @@ public class WaitlistService {
     private final JdbcTemplate jdbcTemplate;
     private final ApplicationEventPublisher eventPublisher;
     private final IdempotencyService idempotencyService;
+    private final Clock clock;
 
     public WaitlistService(
             BookingEngineService bookingEngineService,
             JdbcTemplate jdbcTemplate,
             ApplicationEventPublisher eventPublisher,
-            IdempotencyService idempotencyService) {
+            IdempotencyService idempotencyService,
+            ObjectProvider<Clock> clockProvider) {
         this.bookingEngineService = bookingEngineService;
         this.jdbcTemplate = jdbcTemplate;
         this.eventPublisher = eventPublisher;
         this.idempotencyService = idempotencyService;
+        this.clock = clockProvider.getIfAvailable(Clock::systemUTC);
     }
 
     @Transactional
@@ -54,6 +61,16 @@ public class WaitlistService {
                 || start.getMinute() % 30 != 0 || start.getSecond() != 0 || start.getNano() != 0) {
             throw new BookingEngineException("VALIDATION_FAILED", "Waitlist slots must align to 30 minutes");
         }
+        // Keep this as the first database read in the transaction. A read view
+        // opened before this lock could still miss entries committed by an
+        // earlier join, so shared slot validation must run after it too.
+        List<String> lockedZones = jdbcTemplate.query(
+                "SELECT id FROM zone WHERE id = ? FOR UPDATE",
+                (resultSet, rowNumber) -> resultSet.getString(1),
+                zoneId);
+        if (lockedZones.isEmpty()) {
+            throw new BookingEngineException("NOT_FOUND", "Zone does not exist");
+        }
         BookingEngineService.Policy policy = bookingEngineService.currentPolicy();
         if (durationMinutes > policy.singleBookingMinutes()) {
             throw new BookingEngineException("RULE_VIOLATION", "Waitlist duration exceeds policy");
@@ -62,13 +79,9 @@ public class WaitlistService {
         if (score < policy.creditThreshold() || bookingEngineService.hasActiveBooking(userId)) {
             throw new BookingEngineException("RULE_VIOLATION", "User is not eligible for the waitlist");
         }
-        List<String> lockedZones = jdbcTemplate.query(
-                "SELECT id FROM zone WHERE id = ? FOR UPDATE",
-                (resultSet, rowNumber) -> resultSet.getString(1),
-                zoneId);
-        if (lockedZones.isEmpty()) {
-            throw new BookingEngineException("NOT_FOUND", "Zone does not exist");
-        }
+        LocalDateTime end = start.plusMinutes(durationMinutes);
+        Instant now = clock.instant();
+        bookingEngineService.requireValidSlot(zoneId, start, end, now);
         Integer queued = jdbcTemplate.queryForObject(
                 """
                 SELECT COUNT(*) FROM waiting_list_entry
@@ -94,7 +107,7 @@ public class WaitlistService {
                         new String[] {"id"});
                 statement.setString(1, zoneId);
                 statement.setObject(2, start);
-                statement.setObject(3, start.plusMinutes(durationMinutes));
+                statement.setObject(3, end);
                 statement.setString(4, userId);
                 statement.setInt(5, priority);
                 return statement;
@@ -149,21 +162,42 @@ public class WaitlistService {
             long entryId,
             String userId,
             String idempotencyKey) {
+        return confirmWithReplay(entryId, userId, idempotencyKey).booking();
+    }
+
+    @Transactional
+    public BookingEngineService.BookingResult confirmWithReplay(
+            long entryId,
+            String userId,
+            String idempotencyKey) {
         requireIdempotencyKey(idempotencyKey);
-        IdempotencyService.Replay replay = idempotencyService.findClientKey(idempotencyKey).orElse(null);
+        String businessKey = Long.toString(entryId);
+        IdempotencyService.Replay replay = idempotencyService.claimClientKey(
+                idempotencyKey, userId, "CONFIRM", businessKey).orElse(null);
         if (replay != null) {
-            if (!"CONFIRM".equals(replay.operation())) {
-                throw new BookingEngineException(
-                        "VALIDATION_FAILED",
-                        "Idempotency-Key has already been used for a different operation");
-            }
-            BookingEngineService.BookingRecord booking =
-                    bookingEngineService.getBooking(Long.parseLong(replay.resultRef()));
+            requireReplayOperation(replay, "CONFIRM");
+            BookingEngineService.BookingRecord booking = replayBooking(replay);
             requireOwner(booking.userId(), userId);
-            return booking;
+            requireReplayBusinessKey(replay, businessKey);
+            requireReplayVersion(replay, booking);
+            return new BookingEngineService.BookingResult(booking, replay);
         }
         WaitlistEntry entry = getEntryForUpdate(entryId);
         requireOwner(entry, userId);
+        BookingEngineService.BookingRecord booking = null;
+        if (entry.offeredBookingId() != null) {
+            booking = bookingEngineService.getBookingForUpdate(entry.offeredBookingId());
+            Optional<IdempotencyService.Replay> businessReplay = idempotencyService.claimBusinessResult(
+                    businessKey,
+                    "CONFIRM",
+                    Integer.toString(booking.policyVersion()));
+            if (businessReplay.isPresent()) {
+                BookingEngineService.BookingRecord replayedBooking = replayBooking(businessReplay.get());
+                requireOwner(replayedBooking.userId(), userId);
+                requireReplayVersion(businessReplay.get(), replayedBooking);
+                return new BookingEngineService.BookingResult(replayedBooking, businessReplay.get());
+            }
+        }
         if (!"OFFERED".equals(entry.status()) || entry.offeredBookingId() == null
                 || entry.expiresAt() == null || !entry.expiresAt().isAfter(LocalDateTime.now(ZoneOffset.UTC))) {
             throw new BookingEngineException("BOOKING_STATE_CONFLICT", "Waitlist offer is no longer valid");
@@ -174,14 +208,14 @@ public class WaitlistService {
         if (updated != 1) {
             throw new BookingEngineException("BOOKING_STATE_CONFLICT", "Waitlist offer is no longer valid");
         }
-        BookingEngineService.BookingRecord booking = bookingEngineService.getBooking(entry.offeredBookingId());
+        booking = bookingEngineService.getBooking(entry.offeredBookingId());
         idempotencyService.recordClientKey(
                 idempotencyKey,
-                Long.toString(entryId),
+                businessKey,
                 "CONFIRM",
                 Integer.toString(booking.policyVersion()),
                 Long.toString(booking.id()));
-        return booking;
+        return new BookingEngineService.BookingResult(booking, null);
     }
 
     @Transactional
@@ -461,6 +495,48 @@ public class WaitlistService {
     }
 
     private record WaitlistSlot(String zoneId, LocalDateTime slotStart, LocalDateTime slotEnd) {
+    }
+
+
+    private BookingEngineService.BookingRecord replayBooking(IdempotencyService.Replay replay) {
+        String resultRef = replay.resultRef();
+        if (resultRef == null || !resultRef.matches("[0-9]+")) {
+            throw new BookingEngineException(
+                    "IDEMPOTENCY_RESULT_UNAVAILABLE",
+                    "历史幂等记录缺少可用的首次结果引用");
+        }
+        try {
+            return bookingEngineService.getBookingForUpdate(Long.parseLong(resultRef));
+        } catch (NumberFormatException exception) {
+            throw new BookingEngineException(
+                    "IDEMPOTENCY_RESULT_UNAVAILABLE",
+                    "历史幂等记录缺少可用的首次结果引用");
+        }
+    }
+
+    private static void requireReplayOperation(IdempotencyService.Replay replay, String expectedOperation) {
+        if (!expectedOperation.equals(replay.operation())) {
+            throw new BookingEngineException(
+                    "VALIDATION_FAILED",
+                    "Idempotency-Key has already been used for a different operation");
+        }
+    }
+
+    private static void requireReplayBusinessKey(IdempotencyService.Replay replay, String expectedBusinessKey) {
+        if (!expectedBusinessKey.equals(replay.businessKey())) {
+            throw new BookingEngineException(
+                    "VALIDATION_FAILED",
+                    "Idempotency-Key has already been used for a different operation");
+        }
+    }
+
+    private static void requireReplayVersion(
+            IdempotencyService.Replay replay, BookingEngineService.BookingRecord booking) {
+        if (!Integer.toString(booking.policyVersion()).equals(replay.version())) {
+            throw new BookingEngineException(
+                    "VALIDATION_FAILED",
+                    "Idempotency-Key has already been used for a different operation");
+        }
     }
 
 }

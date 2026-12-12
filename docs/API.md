@@ -27,7 +27,9 @@
 
 - 时间一律 RFC 3339 带偏移，如 `2026-11-23T10:00:00+08:00`；日期用 `2026-11-23`。
 - `slot_start` 对齐 30 分钟，`duration_minutes` 为 30 的整数倍。
-- 服务端以 `Asia/Shanghai` 计算，客户端时区不同不影响结果。
+- 服务端以 `Asia/Shanghai` 计算，客户端时区不同不影响结果；同一时刻的不同偏移写法等价。
+- 服务端以 UTC 存储时间。V1 每个区域只支持同一上海日内的营业配置，且必须 `open_from < open_to`；`open_from == open_to` 或反序无效，不支持通宵/跨日营业区域。新预约的 `[slot_start, slot_start + duration_minutes)` 必须整体落在该区域同一上海日的营业区间内：`slot_start >= open_from` 且 `slot_start + duration_minutes <= open_to`。`end == open_to` 允许；`start == open_to` 在正时长下自然不成立。
+- 历史数据可能包含跨上海日界的记录；每日累计（如 `max_booking_minutes.daily`）仍按上海日界对既有记录做重叠剪裁后累计，该剪裁对跨日记录仍正确。既有记录的读取、取消、释放与结算不受本节新预约准入判定限制。
 
 ### 1.4 分页与筛选
 
@@ -66,6 +68,8 @@
 | `NOT_FOUND` | 404 | 资源不存在 | — |
 | `SEAT_TAKEN` | 409 | 座位时段与已有活动预约重叠 | `alternatives[]`，≤ 3 个完整座位对象 |
 | `BOOKING_STATE_CONFLICT` | 409 | 当前状态不允许该迁移 | `current_state` |
+| `CHECK_IN_TOO_EARLY` | 409 | 尚未到预约开始时间 | — |
+| `IDEMPOTENCY_RESULT_UNAVAILABLE` | 409 | 迁移前 legacy 幂等记录缺少首次结果 snapshot，首次结果不可恢复；原操作可能已发生 | — |
 | `RULE_VIOLATION` | 409 | 信用、时长、配额、闭馆等业务规则 | `violations[]`：`{code, message}` |
 | `SEAT_CODE_INVALID` | 409 | 签到码签名不符或过期 | — |
 | `WAITLIST_FULL` | 409 | 候补队列已满 | — |
@@ -73,29 +77,41 @@
 | `APPEAL_ALREADY_OPEN` | 409 | 同一账本条目已有未结申诉 | `appeal_id` |
 | `SIMULATION_RUNNING` | 409 | 同一参数组合的模拟正在跑 | `simulation_id` |
 | `ACCOUNT_LOCKED` | 423 | 连续登录失败被锁定 | `retry_after_seconds` |
-| `RATE_LIMITED` | 429 | 触发限流 | `Retry-After` 响应头 |
+| `RATE_LIMITED` | 429 | 触发限流 | `Retry-After` 响应头（整数秒） |
 | `INTERNAL` | 500 | 未预期错误 | — |
 | `SERVICE_UNAVAILABLE` | 503 | 数据库不可用、工件缺失 | — |
 
-`RULE_VIOLATION` 的 `violations[].code` 取 `CREDIT_TOO_LOW`、`DURATION_EXCEEDED`、`DAILY_LIMIT_EXCEEDED`、`QUOTA_FULL`、`SEAT_NOT_AVAILABLE`、`FEATURE_DISABLED`。
+`RULE_VIOLATION` 的 `violations[].code` 取 `CREDIT_TOO_LOW`、`DURATION_EXCEEDED`、`DAILY_LIMIT_EXCEEDED`、`ACTIVE_BOOKING_EXISTS`、`QUOTA_FULL`、`SEAT_NOT_AVAILABLE`、`FEATURE_DISABLED`、`SLOT_EXPIRED`、`ZONE_CLOSED`。其中 `SLOT_EXPIRED` 表示请求时段起点已早于服务端当前时刻（`slot_start < now`），`ZONE_CLOSED` 表示区域在请求时段闭馆或未开放；两者仍是 `RULE_VIOLATION` 的子码，不新增顶层错误码。
 
 ### 1.6 幂等与重放
 
-四个写操作类（预约、签到、释放、扣分）全部幂等（7.3.1）。客户端每次写请求带 `Idempotency-Key: <UUID v7>`；服务端以 `(业务键, op, version)` 落唯一索引，`Idempotency-Key` 只用于客户端重试去重。
+预约、签到、暂离、返回、释放、取消、管理员强制释放、候补确认与信用扣分全部幂等（7.3.1）。客户端每次写请求带 `Idempotency-Key: <UUID v7>`；服务端以 `(业务键, op, version)` 落唯一索引，`Idempotency-Key` 只用于客户端重试去重。
 
-重放不发新副作用，返回首次的状态码与响应体，并加响应头 `Idempotent-Replay: true`。
+重放不发新副作用，返回首次的状态码与响应体，并加响应头 `Idempotent-Replay: true`；该响应头只在真实首次 snapshot 重放时设置，legacy 409 与 500 不设置。
 
-| 端点 | 业务键 | op | version |
+`AWAY` 与 `RETURN` 的 version 由 `policy_version:anchor_event_id` 组成：`AWAY` 锚最近一次 `STATE_IN_USE` 事件（签到或返回），`RETURN` 锚最近一次 `STATE_AWAY` 事件；锚点确定、幂等 claim、迁移与 snapshot 写入在同一 booking 行锁事务内完成。其余一次性写操作的业务键、op、policy_version 三元组与结算幂等键不变。
+
+同一 `Idempotency-Key` 必须匹配首次已校验归一化的 actor/op/资源/实质 body 指纹；异 actor 保持 403（不泄漏原 snapshot），同 actor 改资源/op/`seat_code`/duration/force reason/activate reason 等返回 400 `VALIDATION_FAILED`，均不重放、不产生新副作用。纯 raw JSON 空白/未知字段不进入指纹，RFC3339 同一 instant 等价；`reason`/`seat_code` 沿用既有校验规范，不额外 trim 或新增产品规则；无 body 端点仍保护 actor/op/资源。指纹只属于 client alias：同一 key 跨后续轮次仍匹配原指纹并返回首次 snapshot，不用当前可变状态/锚作指纹；不同 key 命中同一 business 事件时仍返回原 snapshot，不与另一 alias 的指纹比较；不同 key 只能按当前轮次锚点匹配同事件重放，或作为下一合法轮次的新意图；每个新 alias 保存自己的首次请求身份指纹。调用者必须跨重试保留 key，迟到且换 key 的请求无法猜测旧意图，本文不承诺这种跨轮次支持。
+
+指纹字段：`CREATE` = actor/op/seatId/startInstant/duration；`CHECK_IN` = actor/op/bookingId/seat_code；`AWAY`、`RETURN`、`CHECK_OUT`、`USER_CANCEL` = actor/op/bookingId；`FORCED_RELEASE` = actor/op/bookingId/reason/confirmed=true；`CONFIRM` = actor/op/entryId；`ACTIVATE` = actor/op/policyVersion/reason/true。
+
+真正 legacy 缺 snapshot 先返回 409 `IDEMPOTENCY_RESULT_UNAVAILABLE`：历史首次结果不可恢复，原操作可能已发生；不重执行、不删除数据、不伪造首次结果或历史指纹，响应不设 `Idempotent-Replay`。前端应提示核对记录/联系管理员，不要自动换 key 重试。非 legacy 新 alias 的空指纹是 500 不变量，不是放行；新写入记录缺少 snapshot 属服务端 `INTERNAL_ERROR` 不变量破坏，对外仍用现有 500 `INTERNAL`（不新增诊断码），不设 `Idempotent-Replay`、不产生新副作用、不得 fallback 到 legacy 处理。
+
+| 端点 / 场景 | 业务键 | op | version |
 |---|---|---|---|
-| `POST /bookings` | `(user_id, seat_id, slot_start)` | `CREATE` | `policy_version` |
-| `POST /bookings/{booking_id}/check-in` | `(booking_id)` | `CHECK_IN` | `policy_version` |
-| `POST /bookings/{booking_id}/release`，以及 `cancel`、`away`、`return` | `(booking_id, reason)` | `RELEASE` | `policy_version` |
-| `POST /admin/bookings/{booking_id}/force-release` | `(booking_id, FORCED_RELEASE)` | `RELEASE` | `policy_version` |
-| `worker` 的超时释放与扣分 | `(booking_id, NO_SHOW)` | `CREDIT` | `policy_version` |
-| `POST /policies/{version}/activate` | `Idempotency-Key` | `ACTIVATE` | `policy_version` |
-| `POST /waitlist/{entry_id}/confirm` | `(entry_id)` | `CONFIRM` | `policy_version` |
+| `POST /bookings` | `user_id:seat_id:slot_start`（`slot_start` 归一到 UTC） | `CREATE` | `policy_version` |
+| `POST /bookings/{booking_id}/check-in` | `booking_id` | `CHECK_IN` | `policy_version` |
+| `POST /bookings/{booking_id}/away` | `booking_id` | `AWAY` | `policy_version:anchor_event_id`（锚最近 `STATE_IN_USE`） |
+| `POST /bookings/{booking_id}/return` | `booking_id` | `RETURN` | `policy_version:anchor_event_id`（锚最近 `STATE_AWAY`） |
+| `POST /bookings/{booking_id}/release` | `booking_id` | `CHECK_OUT` | `policy_version` |
+| `POST /bookings/{booking_id}/cancel` | `booking_id` | `USER_CANCEL` | `policy_version` |
+| `POST /admin/bookings/{booking_id}/force-release` | `booking_id` | `FORCED_RELEASE` | `policy_version` |
+| `POST /waitlist/{entry_id}/confirm` | `entry_id` | `CONFIRM` | `policy_version` |
+| `POST /policies/{version}/activate` | `Idempotency-Key` | `ACTIVATE` | 目标版本号 |
 
-`POST /policies/{version}/activate` 是特例：回滚需要再次激活同一版本，所以业务键取客户端的 `Idempotency-Key`，版本号放进 version 维度；同一个 key 重复提交视为重试，换 key 就是一次新的生效动作。
+`POST /policies/{version}/activate` 是特例：回滚需要再次激活同一版本，所以业务键取客户端的 `Idempotency-Key`，目标版本号放进 version 维度；同一个 key 重复提交视为重试，换 key 就是一次新的生效动作。
+
+`worker` 产生的超时释放与扣分不写幂等表：信用账本以 `idempotency_key = booking_id:reason:policy_version` 的唯一索引去重，且只在分值变化非 0 时追加。候补自动补位记录 `(entry_id, WAITLIST_OFFER, policy_version)`，结果指向生成的预约。
 
 `POST /bookings` 的 409 `SEAT_TAKEN` 不缓存为幂等结果：冲突不是终态，客户端可以马上换座位重试。
 
@@ -104,9 +120,19 @@
 | 端点 | 限额 | 说明 |
 |---|---|---|
 | `POST /auth/login` | 5 次/分钟/IP，连续失败 5 次锁 15 分钟 | 7.2.1 |
-| `POST /bookings`、`POST /bookings/{id}/check-in` | 10 次/分钟/（用户 + IP） | 7.2.2，防脚本抢座 |
+| `POST /bookings`、`POST /bookings/{id}/check-in` | 用户 10 次/分钟 且 IP 10 次/分钟 | 7.2.2，两个独立桶，见下 |
 | 预测查询（`find-seat-probability`、`alternatives`、`occupancy-timeline`） | 60 次/分钟/用户 | 批量预计算兜底 |
 | 其余 | 120 次/分钟/用户 | — |
+
+`POST /bookings` 与 `POST /bookings/{id}/check-in` 共用同一组用户桶和 IP 桶：用户维度按当前用户、IP 维度按客户端 IP 分别计数，每个维度 10 次/分钟；任一维度第 11 次请求返回 429 `RATE_LIMITED`。失败请求、重试请求以及返回 429 的请求本身都计数。
+
+用户桶与 IP 桶在同一个 `REQUIRES_NEW` 事务内按 user → ip 顺序执行 upsert 与读取判定，独立于随后的业务事务。认证失败（缺失或非法 token 返回 401）没有有效 userId 时，IP 桶仍计数并参与限流；IP 未超限时保持原 401，认证失败不豁免 IP 限流。
+
+窗口为固定窗口：按 Unix epoch（UTC）对齐的 60 秒窗口计数，不使用滑动窗口。计数落 MySQL，以原子操作跨实例共享，不依赖进程内计数。
+
+- 限流在业务事务之外执行；429 不占用预约、信用账本或幂等键。
+- 每次计数事务提交后，当前请求另起独立事务执行 `DELETE ... WHERE expires_at <= 当前 epochSecond LIMIT 2000`，`expires_at` 有索引；不保留本地计数器、不跑 cron。无流量时旧行留待下一次请求清理；清理失败只记 warn，不取消已提交的计数。
+- IP 维度限流只取服务端 socket 直连的 `remoteAddr`；仓库当前没有可信代理支持，任意 `X-Forwarded-For` 均不信任。部署若加反向代理，所有请求会共享代理 IP 桶；可信代理链尚未实现/验证，部署前需独立配置和验证，不能表述为“显式配置后本实现自动按代理链取 IP”。
 
 ### 1.8 降级时的响应
 
@@ -263,7 +289,7 @@
 
 ### 3.3 预约与使用
 
-`POST /bookings`，`Idempotency-Key` 必填：
+`POST /bookings`，`Idempotency-Key` 必填。服务端以同一个 `now`（`Asia/Shanghai`）严格校验时段起点：`slot_start >= now` 才受理；已开始的当前半小时（`slot_start < now`）返回 409 `RULE_VIOLATION`/`SLOT_EXPIRED`，宽限期不放行：
 
 ```json
 { "seat_id": "st_17", "slot_start": "2026-11-23T10:00:00+08:00", "duration_minutes": 120 }
@@ -279,6 +305,7 @@
   "slot": { "start": "2026-11-23T10:00:00+08:00", "end": "2026-11-23T12:00:00+08:00" },
   "state": "PENDING_CHECKIN",
   "settle_reason": null,
+  "release_reason": null,
   "grace_period_minutes": 15,
   "check_in_deadline": "2026-11-23T10:15:00+08:00",
   "policy_version": 12,
@@ -287,9 +314,9 @@
 }
 ```
 
-冲突走 409 `SEAT_TAKEN`，`alternatives[]` 最多给 3 个完整座位对象，服务端已经换过座位校验，客户端不用重算。配额已满走 409 `RULE_VIOLATION`，`QUOTA_FULL`，响应加 `suggested_slots[]`（同日替代时段，最多 3 条）。
+冲突走 409 `SEAT_TAKEN`，`alternatives[]` 最多给 3 个完整座位对象，服务端已经换过座位校验，客户端不用重算。配额已满走 409 `RULE_VIOLATION`，`QUOTA_FULL`，响应加 `suggested_slots[]`：候选 `start` 与请求 `slot_start` 在同一 `Asia/Shanghai` 日期，候选 `start` 不早于当前时刻，整个 `[start, start + duration_minutes)` 落在该区域同一上海日的合法营业区间内（`open_from < open_to`）且通过座位可用性校验，最多 3 条；不承诺通宵/跨日候选。
 
-`actions` 由状态机推导，客户端不自己判断状态能不能点。签到、暂离、返回、释放、取消都返回同一个预约对象，避免客户端拼装；变化的只有 `state`、`settle_reason`、时间戳与 `actions`。
+`actions` 由状态机推导，客户端不自己判断状态能不能点。签到、暂离、返回、释放、取消都返回同一个预约对象，避免客户端拼装；变化的只有 `state`、`settle_reason`、`release_reason`、时间戳与 `actions`。
 
 | 端点 | 允许的当前状态 | 目标状态 | settle_reason |
 |---|---|---|---|
@@ -300,9 +327,9 @@
 | `cancel` | `PENDING_CHECKIN` | `CANCELLED` | `USER_CANCEL` |
 | `/admin/bookings/{id}/force-release` | `PENDING_CHECKIN`、`IN_USE`、`AWAY` | `FINISHED` | `FORCED_RELEASE` |
 
-状态不符返回 409 `BOOKING_STATE_CONFLICT`，带 `current_state`。签到请求体是 `{"seat_code": "eyJ...sig"}`，服务端校验签名、有效期与座位一致，不符返回 409 `SEAT_CODE_INVALID`（7.2.2）。管理员强制释放要带 `{"reason": "设备维修", "confirm": true}`，理由与操作者进审计。
+状态不符返回 409 `BOOKING_STATE_CONFLICT`，带 `current_state`。签到请求体是 `{"seat_code": "eyJ...sig"}`，服务端校验当前时刻已到达 `slot.start`、未超过 `check_in_deadline`、签名、有效期与座位一致：早到返回 409 `CHECK_IN_TOO_EARLY`，其余不符返回 409 `SEAT_CODE_INVALID`（7.2.2）。管理员强制释放要带 `{"reason": "设备维修", "confirm": true}`，理由写入预约的 `release_reason` 并连同操作者进审计；其余释放原因的 `release_reason` 为 null。
 
-`worker` 自己产生的迁移没有对外端点：`PENDING_CHECKIN → NO_SHOW`（`NO_SHOW`，UC-06）、`AWAY → FINISHED`（`AWAY_TIMEOUT` 或到时段终点时 `SESSION_END`）与 `IN_USE → FINISHED`（`SESSION_END`）。定时任务只在 Spring `worker` profile 启用，避免 API 实例重复运行 worker。
+`worker` 自己产生的迁移没有对外端点：`PENDING_CHECKIN → NO_SHOW`（`NO_SHOW`，UC-06）、`AWAY → FINISHED`（`AWAY_TIMEOUT` 或到时段终点时 `SESSION_END`）与 `IN_USE → FINISHED`（`SESSION_END`）。定时任务只在配置 `seatwise.booking.worker.enabled=true` 时启用，避免 API 实例重复运行 worker。
 
 ### 3.4 候补
 
@@ -349,7 +376,7 @@
 
 ### 3.6 政策
 
-`GET /policies/current` 返回生效版本。学生只看到 `public_params`（宽限期、单次时长上限），管理员与运维看到 9 项全量参数：
+`GET /policies/current` 返回生效版本。学生只看到 `public_params`（宽限期、单次/当日时长上限、预约信用门槛与计分规则分值），不返回顶层 `params`；管理员与运维另可看到全量 `params`。`public_params.credit_rule_deltas` 返回本响应政策版本的完整五条生效分值，未配置的规则使用默认值，0 和正值保留，与同一政策版本的 `GET /credit/rules` 分值一致；不再次查询生效版本来拼接分值：
 
 ```json
 {
@@ -370,7 +397,18 @@
     ],
     "peak_rotation_interval_minutes": 120
   },
-  "public_params": { "grace_period_minutes": 15, "max_booking_minutes": { "single": 240, "daily": 480 } }
+  "public_params": {
+    "grace_period_minutes": 15,
+    "max_booking_minutes": { "single": 240, "daily": 480 },
+    "credit_threshold": 60,
+    "credit_rule_deltas": {
+      "R_NO_SHOW": -5,
+      "R_AWAY_TIMEOUT": -2,
+      "R_CHECK_OUT": 1,
+      "R_SESSION_END": 0,
+      "R_USER_CANCEL": 0
+    }
+  }
 }
 ```
 
@@ -401,7 +439,7 @@
 
 `GET /admin/bookings` 支持 `state`、`zone_id`、`from`、`to`、`page`、`size`，用于处置与核对。区域与座位维护按 REST 常规：
 
-- `POST /admin/zones`、`PATCH /admin/zones/{zone_id}`：名称、容量、开放时段、状态。
+- `POST /admin/zones`、`PATCH /admin/zones/{zone_id}`：名称、容量、开放时段（Asia/Shanghai 同一日内且 `open_from < open_to`；相等或反序无效）、状态。
 - `POST /admin/zones/{zone_id}/seats/import`：`multipart/form-data` 上传 CSV，返回 `{"imported": 120, "skipped": 3, "errors": [{"line": 41, "message": "重复座位号"}]}`。
 - `GET /admin/zones/{zone_id}/seats`：管理员读取 `{items:[{id,label,status}]}`，状态为 `ACTIVE` / `DISABLED`，不依赖时段且无预约明细。
 - `PATCH /admin/seats/{seat_id}`：新客户端发送 `{"status": "DISABLED", "reason": "..."}`（启用为 `ACTIVE`），不允许人工设置 `BOOKED`；停用不隐式释放已有预约，响应仍为 `Seat`。

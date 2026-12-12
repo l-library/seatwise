@@ -15,7 +15,18 @@ info:
 
     - 写操作幂等键为 (业务键, op, version)，请求头 Idempotency-Key 只用于客户端重试去重（API.md 1.6）。
 
+    - 同 Idempotency-Key 必须匹配首次已校验归一化的 actor/op/资源/实质 body 指纹；异 actor 保持 403，
+    同 actor 指纹不一致 400 VALIDATION_FAILED，均不重放/无新副作用；跨轮同 key 仍返回首次 snapshot（API.md 1.6）。
+
     - 关闭模型或端口后接口不报 5xx，改用 available: false 与 insufficient_reason（API.md 1.8）。
+
+    - 时间按 Asia/Shanghai 解释，服务端以 UTC 存储；营业时段 [start, end) 必须整体落在该区域
+    同一上海日的 [open_from, open_to] 内（start >= open_from、end <= open_to；end == open_to 允许）。
+    V1 仅支持 open_from < open_to 的同日营业，不承诺通宵区域；该判定不额外限制历史跨日记录的
+    读取、取消、释放与结算，日累计仍按上海日界对既有记录剪裁（API.md 1.3）。
+
+    - POST /bookings 与 POST /bookings/{booking_id}/check-in 按用户、IP 两个独立桶各限 10 次/分钟，
+    共享按 Unix epoch（UTC）对齐的固定 60 秒窗口；失败与幂等重放都计数，任一维度第 11 次请求返回 429（API.md 1.7）。
 
 
     分组即 Apifox 文件夹：tag 名称前缀的数字决定文件夹顺序。
@@ -415,6 +426,9 @@ paths:
         Idempotency-Key 必填；事务内锁定座位行，并以锁定读校验重叠时段、信用、每日时长和区域配额
         （DESIGN 4.2、ADR-3）。
 
+        服务端以同一个 now（Asia/Shanghai）严格校验 slot_start >= now；已开始的当前半小时返回 409
+        RULE_VIOLATION/SLOT_EXPIRED，宽限期不放行。
+
         冲突返回 409 SEAT_TAKEN 并附 ≤3 个备选；配额满返回 409 RULE_VIOLATION/QUOTA_FULL 并附
         suggested_slots。
       operationId: createBooking
@@ -423,7 +437,7 @@ paths:
       parameters:
         - name: Idempotency-Key
           in: header
-          description: 客户端重试去重用的 UUID v7；服务端幂等键是 (业务键, op, version)（API.md 1.6）。
+          description: 客户端重试去重用的 UUID v7；同 key 必须匹配首次 actor/op/资源/实质 body 指纹（API.md 1.6）。
           required: true
           example: ''
           schema:
@@ -449,13 +463,13 @@ paths:
               schema:
                 type: string
             Idempotent-Replay:
+              description: 仅在真实首次 snapshot 重放时返回 true；legacy 409 与 500 不设置。
               required: false
-              description: ''
               schema:
                 type: string
         '400':
           $ref: '#/components/responses/BadRequest'
-          description: 字段缺失、格式错、未知枚举（VALIDATION_FAILED）或缺少二次确认（CONFIRMATION_REQUIRED）
+          description: 字段缺失、格式错、未知枚举（VALIDATION_FAILED）或缺少二次确认（CONFIRMATION_REQUIRED）；同 Idempotency-Key 指纹不一致也返回 VALIDATION_FAILED，不重放、无新副作用
         '401':
           $ref: '#/components/responses/Unauthenticated'
           description: 无令牌或令牌过期（UNAUTHENTICATED）
@@ -463,7 +477,7 @@ paths:
           $ref: '#/components/responses/Forbidden'
           description: 角色不够或访问他人资源（FORBIDDEN），并写审计
         '409':
-          description: 座位被占（SEAT_TAKEN）、状态冲突或业务规则不满足（RULE_VIOLATION）
+          description: 座位被占（SEAT_TAKEN）、状态冲突或业务规则不满足（RULE_VIOLATION），或历史首次结果不可恢复（IDEMPOTENCY_RESULT_UNAVAILABLE）
           content:
             application/json:
               schema:
@@ -531,7 +545,7 @@ paths:
             example: bkg_1
         - name: Idempotency-Key
           in: header
-          description: 客户端重试去重用的 UUID v7；服务端幂等键是 (业务键, op, version)（API.md 1.6）。
+          description: 客户端重试去重用的 UUID v7；同 key 必须匹配首次 actor/op/资源/实质 body 指纹（API.md 1.6）。
           required: true
           example: ''
           schema:
@@ -552,10 +566,13 @@ paths:
                 $ref: '#/components/schemas/Booking'
           headers:
             Idempotent-Replay:
+              description: 仅在真实首次 snapshot 重放时返回 true；legacy 409 与 500 不设置。
               required: false
-              description: ''
               schema:
                 type: string
+        '400':
+          $ref: '#/components/responses/BadRequest'
+          description: 请求校验失败（VALIDATION_FAILED）；同 Idempotency-Key 指纹不一致也返回此码且不重放、无新副作用。
         '401':
           $ref: '#/components/responses/Unauthenticated'
           description: 无令牌或令牌过期（UNAUTHENTICATED）
@@ -567,7 +584,7 @@ paths:
           description: 资源不存在（NOT_FOUND）
         '409':
           $ref: '#/components/responses/BookingConflict'
-          description: 当前状态不允许该迁移（BOOKING_STATE_CONFLICT）或座位码无效（SEAT_CODE_INVALID）
+          description: 尚未到预约开始时间（CHECK_IN_TOO_EARLY）、当前状态不允许该迁移（BOOKING_STATE_CONFLICT）、座位码无效（SEAT_CODE_INVALID）或历史首次结果不可恢复（IDEMPOTENCY_RESULT_UNAVAILABLE）
         '429':
           $ref: '#/components/responses/RateLimited'
           description: 触发限流（RATE_LIMITED）
@@ -577,7 +594,7 @@ paths:
     post:
       summary: 暂离
       deprecated: false
-      description: IN_USE → AWAY，超时未返回由 worker 释放（UC-04）。
+      description: IN_USE → AWAY，超时未返回由 worker 释放（UC-04）；幂等键 (booking_id, AWAY, policy_version:anchor_event_id)，锚最近 STATE_IN_USE。
       operationId: away
       tags:
         - 3 预约与使用
@@ -592,7 +609,7 @@ paths:
             example: bkg_1
         - name: Idempotency-Key
           in: header
-          description: 客户端重试去重用的 UUID v7；服务端幂等键是 (业务键, op, version)（API.md 1.6）。
+          description: 客户端重试去重用的 UUID v7；同 key 必须匹配首次 actor/op/资源/实质 body 指纹（API.md 1.6）。
           required: true
           example: ''
           schema:
@@ -605,7 +622,15 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Booking'
-          headers: {}
+          headers:
+            Idempotent-Replay:
+              description: 仅在真实首次 snapshot 重放时返回 true；legacy 409 与 500 不设置。
+              required: false
+              schema:
+                type: string
+        '400':
+          $ref: '#/components/responses/BadRequest'
+          description: 请求校验失败（VALIDATION_FAILED）；同 Idempotency-Key 指纹不一致也返回此码且不重放、无新副作用。
         '401':
           $ref: '#/components/responses/Unauthenticated'
           description: 无令牌或令牌过期（UNAUTHENTICATED）
@@ -617,14 +642,14 @@ paths:
           description: 资源不存在（NOT_FOUND）
         '409':
           $ref: '#/components/responses/BookingConflict'
-          description: 当前状态不允许该迁移（BOOKING_STATE_CONFLICT）或座位码无效（SEAT_CODE_INVALID）
+          description: 当前状态不允许该迁移（BOOKING_STATE_CONFLICT）、座位码无效（SEAT_CODE_INVALID）或历史首次结果不可恢复（IDEMPOTENCY_RESULT_UNAVAILABLE）
       security:
         - bearerAuth: []
   /bookings/{booking_id}/return:
     post:
       summary: 返回座位
       deprecated: false
-      description: AWAY → IN_USE（UC-04）。
+      description: AWAY → IN_USE（UC-04）；幂等键 (booking_id, RETURN, policy_version:anchor_event_id)，锚最近 STATE_AWAY。
       operationId: returnToSeat
       tags:
         - 3 预约与使用
@@ -639,7 +664,7 @@ paths:
             example: bkg_1
         - name: Idempotency-Key
           in: header
-          description: 客户端重试去重用的 UUID v7；服务端幂等键是 (业务键, op, version)（API.md 1.6）。
+          description: 客户端重试去重用的 UUID v7；同 key 必须匹配首次 actor/op/资源/实质 body 指纹（API.md 1.6）。
           required: true
           example: ''
           schema:
@@ -652,7 +677,15 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Booking'
-          headers: {}
+          headers:
+            Idempotent-Replay:
+              description: 仅在真实首次 snapshot 重放时返回 true；legacy 409 与 500 不设置。
+              required: false
+              schema:
+                type: string
+        '400':
+          $ref: '#/components/responses/BadRequest'
+          description: 请求校验失败（VALIDATION_FAILED）；同 Idempotency-Key 指纹不一致也返回此码且不重放、无新副作用。
         '401':
           $ref: '#/components/responses/Unauthenticated'
           description: 无令牌或令牌过期（UNAUTHENTICATED）
@@ -664,7 +697,7 @@ paths:
           description: 资源不存在（NOT_FOUND）
         '409':
           $ref: '#/components/responses/BookingConflict'
-          description: 当前状态不允许该迁移（BOOKING_STATE_CONFLICT）或座位码无效（SEAT_CODE_INVALID）
+          description: 当前状态不允许该迁移（BOOKING_STATE_CONFLICT）、座位码无效（SEAT_CODE_INVALID）或历史首次结果不可恢复（IDEMPOTENCY_RESULT_UNAVAILABLE）
       security:
         - bearerAuth: []
   /bookings/{booking_id}/release:
@@ -672,7 +705,7 @@ paths:
       summary: 提前离座释放
       deprecated: false
       description: >
-        IN_USE/AWAY → FINISHED，settle_reason=CHECK_OUT；幂等键 (booking_id, reason,
+        IN_USE/AWAY → FINISHED，settle_reason=CHECK_OUT；幂等键 (booking_id, CHECK_OUT,
         policy_version)。
       operationId: releaseBooking
       tags:
@@ -688,7 +721,7 @@ paths:
             example: bkg_1
         - name: Idempotency-Key
           in: header
-          description: 客户端重试去重用的 UUID v7；服务端幂等键是 (业务键, op, version)（API.md 1.6）。
+          description: 客户端重试去重用的 UUID v7；同 key 必须匹配首次 actor/op/资源/实质 body 指纹（API.md 1.6）。
           required: true
           example: ''
           schema:
@@ -703,10 +736,13 @@ paths:
                 $ref: '#/components/schemas/Booking'
           headers:
             Idempotent-Replay:
+              description: 仅在真实首次 snapshot 重放时返回 true；legacy 409 与 500 不设置。
               required: false
-              description: ''
               schema:
                 type: string
+        '400':
+          $ref: '#/components/responses/BadRequest'
+          description: 请求校验失败（VALIDATION_FAILED）；同 Idempotency-Key 指纹不一致也返回此码且不重放、无新副作用。
         '401':
           $ref: '#/components/responses/Unauthenticated'
           description: 无令牌或令牌过期（UNAUTHENTICATED）
@@ -718,14 +754,14 @@ paths:
           description: 资源不存在（NOT_FOUND）
         '409':
           $ref: '#/components/responses/BookingConflict'
-          description: 当前状态不允许该迁移（BOOKING_STATE_CONFLICT）或座位码无效（SEAT_CODE_INVALID）
+          description: 当前状态不允许该迁移（BOOKING_STATE_CONFLICT）、座位码无效（SEAT_CODE_INVALID）或历史首次结果不可恢复（IDEMPOTENCY_RESULT_UNAVAILABLE）
       security:
         - bearerAuth: []
   /bookings/{booking_id}/cancel:
     post:
       summary: 取消预约
       deprecated: false
-      description: PENDING_CHECKIN → CANCELLED，settle_reason=USER_CANCEL。
+      description: PENDING_CHECKIN → CANCELLED，settle_reason=USER_CANCEL；幂等键 (booking_id, USER_CANCEL, policy_version)。
       operationId: cancelBooking
       tags:
         - 3 预约与使用
@@ -740,7 +776,7 @@ paths:
             example: bkg_1
         - name: Idempotency-Key
           in: header
-          description: 客户端重试去重用的 UUID v7；服务端幂等键是 (业务键, op, version)（API.md 1.6）。
+          description: 客户端重试去重用的 UUID v7；同 key 必须匹配首次 actor/op/资源/实质 body 指纹（API.md 1.6）。
           required: true
           example: ''
           schema:
@@ -753,7 +789,15 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Booking'
-          headers: {}
+          headers:
+            Idempotent-Replay:
+              description: 仅在真实首次 snapshot 重放时返回 true；legacy 409 与 500 不设置。
+              required: false
+              schema:
+                type: string
+        '400':
+          $ref: '#/components/responses/BadRequest'
+          description: 请求校验失败（VALIDATION_FAILED）；同 Idempotency-Key 指纹不一致也返回此码且不重放、无新副作用。
         '401':
           $ref: '#/components/responses/Unauthenticated'
           description: 无令牌或令牌过期（UNAUTHENTICATED）
@@ -765,7 +809,7 @@ paths:
           description: 资源不存在（NOT_FOUND）
         '409':
           $ref: '#/components/responses/BookingConflict'
-          description: 当前状态不允许该迁移（BOOKING_STATE_CONFLICT）或座位码无效（SEAT_CODE_INVALID）
+          description: 当前状态不允许该迁移（BOOKING_STATE_CONFLICT）、座位码无效（SEAT_CODE_INVALID）或历史首次结果不可恢复（IDEMPOTENCY_RESULT_UNAVAILABLE）
       security:
         - bearerAuth: []
   /waitlist:
@@ -888,7 +932,7 @@ paths:
       deprecated: false
       description: |
         座位释放时服务端取队首生成待确认预约，在 expires_at 之前确认才有效；
-        超时未确认顺延下一位，再调返回 409（API.md 3.4）。
+        超时未确认顺延下一位，再调返回 409（API.md 3.4）；幂等键 (entry_id, CONFIRM, policy_version)。
       operationId: confirmWaitlist
       tags:
         - 4 候补
@@ -903,7 +947,7 @@ paths:
             example: wl_1
         - name: Idempotency-Key
           in: header
-          description: 客户端重试去重用的 UUID v7；服务端幂等键是 (业务键, op, version)（API.md 1.6）。
+          description: 客户端重试去重用的 UUID v7；同 key 必须匹配首次 actor/op/资源/实质 body 指纹（API.md 1.6）。
           required: true
           example: ''
           schema:
@@ -916,7 +960,15 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Booking'
-          headers: {}
+          headers:
+            Idempotent-Replay:
+              description: 仅在真实首次 snapshot 重放时返回 true；legacy 409 与 500 不设置。
+              required: false
+              schema:
+                type: string
+        '400':
+          $ref: '#/components/responses/BadRequest'
+          description: 请求校验失败（VALIDATION_FAILED）；同 Idempotency-Key 指纹不一致也返回此码且不重放、无新副作用。
         '401':
           $ref: '#/components/responses/Unauthenticated'
           description: 无令牌或令牌过期（UNAUTHENTICATED）
@@ -928,7 +980,7 @@ paths:
           description: 资源不存在（NOT_FOUND）
         '409':
           $ref: '#/components/responses/BookingConflict'
-          description: 当前状态不允许该迁移（BOOKING_STATE_CONFLICT）或座位码无效（SEAT_CODE_INVALID）
+          description: 当前状态不允许该迁移（BOOKING_STATE_CONFLICT）、座位码无效（SEAT_CODE_INVALID）或历史首次结果不可恢复（IDEMPOTENCY_RESULT_UNAVAILABLE）
       security:
         - bearerAuth: []
   /credit/account:
@@ -1210,7 +1262,10 @@ paths:
     get:
       summary: 当前生效政策（未验证）
       deprecated: false
-      description: 状态：未验证（契约未与实现联调）。学生只看到 public_params，管理员与运维看到 9 项全量参数。
+      description: >
+        状态：未验证（契约未与实现联调）。学生只返回 public_params（不含顶层 params），管理员与运维返回全量 params。
+        public_params.credit_rule_deltas 为本响应政策版本的完整五条生效分值，未配置的规则使用默认值，0 和正值保留，
+        与同一政策版本的 GET /credit/rules 分值一致。
       operationId: getCurrentPolicy
       tags:
         - 7 政策
@@ -1353,7 +1408,7 @@ paths:
         缺 confirm 返回 400 CONFIRMATION_REQUIRED（SRS 7.2.3）；回滚就是把旧版本再 activate
         一次，只移动指针。
 
-        幂等键 (policy_version, ACTIVATE)。
+        幂等键 (Idempotency-Key, ACTIVATE, 目标版本号)。
       operationId: activatePolicy
       tags:
         - 7 政策
@@ -1368,7 +1423,7 @@ paths:
             example: 12
         - name: Idempotency-Key
           in: header
-          description: 客户端重试去重用的 UUID v7；服务端幂等键是 (业务键, op, version)（API.md 1.6）。
+          description: 客户端重试去重用的 UUID v7；同 key 必须匹配首次 actor/op/资源/实质 body 指纹（API.md 1.6）。
           required: true
           example: ''
           schema:
@@ -1387,10 +1442,15 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/PolicyActivateResponse'
-          headers: {}
+          headers:
+            Idempotent-Replay:
+              description: 仅在真实首次 snapshot 重放时返回 true；legacy 409 与 500 不设置。
+              required: false
+              schema:
+                type: string
         '400':
           $ref: '#/components/responses/ConfirmationRequired'
-          description: 高风险变更没带二次确认（CONFIRMATION_REQUIRED）
+          description: 高风险变更没带二次确认（CONFIRMATION_REQUIRED）；同 Idempotency-Key 指纹不一致也返回 VALIDATION_FAILED，不重放、无新副作用
         '401':
           $ref: '#/components/responses/Unauthenticated'
           description: 无令牌或令牌过期（UNAUTHENTICATED）
@@ -1400,6 +1460,12 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
           description: 资源不存在（NOT_FOUND）
+        '409':
+          description: 历史首次结果不可恢复（IDEMPOTENCY_RESULT_UNAVAILABLE，真实 legacy 缺 snapshot）；原操作可能已发生，不重执行、不删数据、不伪造首次结果或历史指纹，响应不设 Idempotent-Replay。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
       security:
         - bearerAuth: []
   /admin/overview:
@@ -1638,7 +1704,7 @@ paths:
       deprecated: false
       description: |
         PENDING_CHECKIN/IN_USE/AWAY → FINISHED，settle_reason=FORCED_RELEASE；
-        理由与操作者进审计（SRS 7.5.5），不自动计分。
+        理由写入 release_reason 并连同操作者进审计（SRS 7.5.5），不自动计分；幂等键 (booking_id, FORCED_RELEASE, policy_version)。
       operationId: forceRelease
       tags:
         - 8 管理端
@@ -1653,7 +1719,7 @@ paths:
             example: bkg_1
         - name: Idempotency-Key
           in: header
-          description: 客户端重试去重用的 UUID v7；服务端幂等键是 (业务键, op, version)（API.md 1.6）。
+          description: 客户端重试去重用的 UUID v7；同 key 必须匹配首次 actor/op/资源/实质 body 指纹（API.md 1.6）。
           required: true
           example: ''
           schema:
@@ -1672,10 +1738,15 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Booking'
-          headers: {}
+          headers:
+            Idempotent-Replay:
+              description: 仅在真实首次 snapshot 重放时返回 true；legacy 409 与 500 不设置。
+              required: false
+              schema:
+                type: string
         '400':
           $ref: '#/components/responses/BadRequest'
-          description: 字段缺失、格式错、未知枚举（VALIDATION_FAILED）或缺少二次确认（CONFIRMATION_REQUIRED）
+          description: 字段缺失、格式错、未知枚举（VALIDATION_FAILED）或缺少二次确认（CONFIRMATION_REQUIRED）；同 Idempotency-Key 指纹不一致也返回 VALIDATION_FAILED，不重放、无新副作用
         '401':
           $ref: '#/components/responses/Unauthenticated'
           description: 无令牌或令牌过期（UNAUTHENTICATED）
@@ -1687,7 +1758,7 @@ paths:
           description: 资源不存在（NOT_FOUND）
         '409':
           $ref: '#/components/responses/BookingConflict'
-          description: 当前状态不允许该迁移（BOOKING_STATE_CONFLICT）或座位码无效（SEAT_CODE_INVALID）
+          description: 当前状态不允许该迁移（BOOKING_STATE_CONFLICT）、座位码无效（SEAT_CODE_INVALID）或历史首次结果不可恢复（IDEMPOTENCY_RESULT_UNAVAILABLE）
       security:
         - bearerAuth: []
   /admin/zones:
@@ -2031,7 +2102,7 @@ paths:
           headers: {}
         '400':
           $ref: '#/components/responses/ConfirmationRequired'
-          description: 高风险变更没带二次确认（CONFIRMATION_REQUIRED）
+          description: 高风险变更没带二次确认（CONFIRMATION_REQUIRED）；同 Idempotency-Key 指纹不一致也返回 VALIDATION_FAILED，不重放、无新副作用
         '401':
           $ref: '#/components/responses/Unauthenticated'
           description: 无令牌或令牌过期（UNAUTHENTICATED）
@@ -2248,7 +2319,7 @@ paths:
           headers: {}
         '400':
           $ref: '#/components/responses/ConfirmationRequired'
-          description: 高风险变更没带二次确认（CONFIRMATION_REQUIRED）
+          description: 高风险变更没带二次确认（CONFIRMATION_REQUIRED）；同 Idempotency-Key 指纹不一致也返回 VALIDATION_FAILED，不重放、无新副作用
         '401':
           $ref: '#/components/responses/Unauthenticated'
           description: 无令牌或令牌过期（UNAUTHENTICATED）
@@ -2419,6 +2490,10 @@ components:
         suggested_slots:
           type: array
           maxItems: 3
+          description: >
+            候选 start 与请求 slot_start 在同一 Asia/Shanghai 日期，候选 start 不早于当前时刻，整个
+            [start, start + duration_minutes) 落在该区域同一上海日的合法营业区间内（open_from < open_to）
+            且通过座位可用性校验，最多 3 条；不承诺通宵/跨日候选。
           items:
             $ref: '#/components/schemas/Slot'
     ErrorCode:
@@ -2433,6 +2508,8 @@ components:
         - SEAT_TAKEN
         - WAITLIST_ALREADY_JOINED
         - BOOKING_STATE_CONFLICT
+        - CHECK_IN_TOO_EARLY
+        - IDEMPOTENCY_RESULT_UNAVAILABLE
         - RULE_VIOLATION
         - SEAT_CODE_INVALID
         - WAITLIST_FULL
@@ -2462,6 +2539,9 @@ components:
       properties:
         code:
           type: string
+          description: >
+            RULE_VIOLATION 下的细分；SLOT_EXPIRED 表示请求时段起点已早于服务端当前时刻（slot_start < now），ZONE_CLOSED 表示区域在请求时段闭馆或未开放。
+            顶层错误码仍是 RULE_VIOLATION，不新增顶层错误码。
           enum:
             - CREDIT_TOO_LOW
             - DURATION_EXCEEDED
@@ -2470,6 +2550,8 @@ components:
             - QUOTA_FULL
             - SEAT_NOT_AVAILABLE
             - FEATURE_DISABLED
+            - SLOT_EXPIRED
+            - ZONE_CLOSED
         message:
           type: string
     Role:
@@ -2578,11 +2660,11 @@ components:
           example: 东区
         open_from:
           type: string
-          description: 当日开放起点，HH:mm（Asia/Shanghai）。
+          description: 当日开放起点，HH:mm（Asia/Shanghai）；V1 仅支持同一上海日 open_from < open_to，相等或反序无效。
           example: '08:00'
         open_to:
           type: string
-          description: 当日开放终点，HH:mm（Asia/Shanghai）。
+          description: 当日开放终点，HH:mm（Asia/Shanghai）；必须晚于 open_from，相等或反序无效。
           example: '22:00'
         seat_total:
           type: integer
@@ -2867,6 +2949,11 @@ components:
           allOf:
             - $ref: '#/components/schemas/SettleReason'
           nullable: true
+        release_reason:
+          type: string
+          nullable: true
+          maxLength: 500
+          description: 仅 settle_reason=FORCED_RELEASE 时保存管理员提交的理由；其余情况为 null。
         grace_period_minutes:
           type: integer
           example: 15
@@ -3388,7 +3475,7 @@ components:
       required:
         - policy_version
         - effective_at
-        - params
+        - public_params
       properties:
         policy_version:
           type: integer
@@ -3400,15 +3487,25 @@ components:
           type: string
           example: us_2001
         params:
-          $ref: '#/components/schemas/PolicyParams'
+          description: 仅管理员与运维可见的全量参数；学生响应不包含此字段。
+          allOf:
+            - $ref: '#/components/schemas/PolicyParams'
         public_params:
           type: object
-          description: 学生可见的子集：宽限期与单次/当日时长上限。
+          description: 学生可见的子集：宽限期、单次/当日时长上限、预约信用门槛与计分规则分值。
           properties:
             grace_period_minutes:
               type: integer
             max_booking_minutes:
               $ref: '#/components/schemas/BookingLimits'
+            credit_threshold:
+              type: integer
+              example: 60
+            credit_rule_deltas:
+              type: object
+              additionalProperties:
+                type: integer
+              description: '本响应政策版本的完整五条生效计分规则分值（如 R_NO_SHOW: -5）；未配置的规则使用默认值，0 和正值保留。与同一政策版本的 GET /credit/rules 分值一致。'
         status:
           $ref: '#/components/schemas/PolicyStatus'
     PolicySummary:
@@ -3605,9 +3702,11 @@ components:
           example: 120
         open_from:
           type: string
+          description: 当日开放起点，HH:mm（Asia/Shanghai）；必须与 open_to 同一上海日且 open_from < open_to，相等或反序无效。
           example: '08:00'
         open_to:
           type: string
+          description: 当日开放终点，HH:mm（Asia/Shanghai）；必须晚于 open_from，相等或反序无效。
           example: '22:00'
         reason:
           type: string
@@ -3622,8 +3721,10 @@ components:
           type: integer
         open_from:
           type: string
+          description: 当日开放起点，HH:mm（Asia/Shanghai）；必须与 open_to 同一上海日且 open_from < open_to，相等或反序无效。
         open_to:
           type: string
+          description: 当日开放终点，HH:mm（Asia/Shanghai）；必须晚于 open_from，相等或反序无效。
         status:
           type: string
           description: 区域状态，取值由管理端维护。
@@ -4045,7 +4146,7 @@ components:
           $ref: '#/components/schemas/Flags'
   responses:
     BadRequest:
-      description: 字段缺失、格式错、未知枚举（VALIDATION_FAILED）或缺少二次确认（CONFIRMATION_REQUIRED）
+      description: 字段缺失、格式错、未知枚举（VALIDATION_FAILED）或缺少二次确认（CONFIRMATION_REQUIRED）；带 Idempotency-Key 的写端点同 key 指纹不一致也返回 VALIDATION_FAILED（不重放、无新副作用）
       content:
         application/json:
           schema:
@@ -4081,7 +4182,7 @@ components:
           schema:
             $ref: '#/components/schemas/Problem'
     BookingConflict:
-      description: 当前状态不允许该迁移（BOOKING_STATE_CONFLICT）或座位码无效（SEAT_CODE_INVALID）
+      description: 当前状态不允许该迁移（BOOKING_STATE_CONFLICT）、座位码无效（SEAT_CODE_INVALID）或历史首次结果不可恢复（IDEMPOTENCY_RESULT_UNAVAILABLE）
       content:
         application/json:
           schema:
@@ -4093,17 +4194,18 @@ components:
           schema:
             $ref: '#/components/schemas/Problem'
     RateLimited:
-      description: 触发限流（RATE_LIMITED）
+      description: 触发限流（RATE_LIMITED），响应体为 application/problem+json。
       content:
-        application/json:
+        application/problem+json:
           schema:
             $ref: '#/components/schemas/Problem'
       headers:
         Retry-After:
-          description: ''
+          description: 建议重试等待的整数秒数（十进制字符串）。
           required: false
           schema:
             type: string
+            pattern: '^[0-9]+$'
     InternalError:
       description: 未预期错误（INTERNAL）
       content:
@@ -4233,7 +4335,7 @@ components:
       name: Idempotency-Key
       in: header
       required: true
-      description: 客户端重试去重用的 UUID v7；服务端幂等键是 (业务键, op, version)（API.md 1.6）。
+      description: 客户端重试去重用的 UUID v7；同 key 必须匹配首次 actor/op/资源/实质 body 指纹（API.md 1.6）。
       schema:
         type: string
         format: uuid

@@ -3,9 +3,11 @@ package com.seatwise.policy;
 import com.seatwise.audit.AuditWriter;
 import com.seatwise.common.Auth;
 import com.seatwise.common.Auth.CurrentUser;
+import com.seatwise.common.IdempotencyService;
 import com.seatwise.common.PageResponse;
 import com.seatwise.common.ProblemException;
 import com.seatwise.common.Times;
+import com.seatwise.credit.CreditRuleService;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -21,24 +23,27 @@ import tools.jackson.databind.ObjectMapper;
 public class PolicyService {
 
     private static final int MAX_PAGE_SIZE = 100;
+    private static final int DEFAULT_AWAY_TIMEOUT_MINUTES = 30;
     private static final String ACTIVATE_OP = "ACTIVATE";
 
     private final PolicyRepository repository;
-    private final PolicyIdempotencyRepository idempotencyRepository;
+    private final IdempotencyService idempotencyService;
     private final AuditWriter audit;
     private final ObjectMapper objectMapper;
+    private final CreditRuleService creditRuleService;
 
     public PolicyService(PolicyRepository repository,
-            PolicyIdempotencyRepository idempotencyRepository, AuditWriter audit,
-            ObjectMapper objectMapper) {
+            IdempotencyService idempotencyService, AuditWriter audit,
+            ObjectMapper objectMapper, CreditRuleService creditRuleService) {
         this.repository = repository;
-        this.idempotencyRepository = idempotencyRepository;
+        this.idempotencyService = idempotencyService;
         this.audit = audit;
         this.objectMapper = objectMapper;
+        this.creditRuleService = creditRuleService;
     }
 
-    /** 生效结果：replay 为 true 表示命中幂等键、返回首次结果。 */
-    public record Activation(Map<String, Object> body, boolean replay) {
+    /** 生效结果：replay 为 true 表示命中幂等键；responseStatus 是首次响应状态。 */
+    public record Activation(Map<String, Object> body, boolean replay, Integer responseStatus) {
     }
 
     public record BookingPolicy(
@@ -85,6 +90,9 @@ public class PolicyService {
         }
         PolicyRepository.Row baseline = active();
         Map<String, Object> merged = merge(parse(baseline.params()), params);
+        if (!merged.containsKey("away_timeout_minutes")) {
+            merged.put("away_timeout_minutes", DEFAULT_AWAY_TIMEOUT_MINUTES);
+        }
         List<Map<String, String>> errors = PolicyValidator.validate(merged);
         if (!errors.isEmpty()) {
             throw new ProblemException(HttpStatus.BAD_REQUEST, "POLICY_PARAM_OUT_OF_RANGE",
@@ -109,25 +117,50 @@ public class PolicyService {
             throw new ProblemException(HttpStatus.BAD_REQUEST, "CONFIRMATION_REQUIRED",
                     "生效政策需要二次确认");
         }
-        PolicyRepository.Row target = find(version);
         // 业务键必须是请求头：用版本号当业务键会让回滚（再次激活旧版本）永远命中重放。
-        boolean firstAttempt = idempotencyRepository.claim(idempotencyKey, ACTIVATE_OP,
-                String.valueOf(version));
-        if (!firstAttempt) {
-            return new Activation(activationView(find(version)), true);
+        // Claim before any other database read so the lock row is the first statement in this
+        // transaction and a waiting request sees the committed replay.
+        IdempotencyService.Replay replay = idempotencyService.claimClientKey(
+                idempotencyKey, operator, ACTIVATE_OP, String.valueOf(version), reason, "true").orElse(null);
+        if (replay != null) {
+            if (!ACTIVATE_OP.equals(replay.operation())
+                    || !idempotencyKey.equals(replay.businessKey())
+                    || !String.valueOf(version).equals(replay.version())) {
+                throw new ProblemException(HttpStatus.CONFLICT, "BOOKING_STATE_CONFLICT",
+                        "Idempotency-Key 已用于其他政策操作");
+            }
+            if (replay.responseStatus() == null || replay.responseBody() == null) {
+                if (replay.legacyResponse()) {
+                    throw new ProblemException(HttpStatus.CONFLICT, "IDEMPOTENCY_RESULT_UNAVAILABLE",
+                            "该幂等键对应迁移前的历史请求，首次响应未保存，原操作可能已执行");
+                }
+                throw new IllegalStateException(
+                        "Idempotency result snapshot is missing for non-legacy row: key="
+                                + idempotencyKey + ", op=" + replay.operation()
+                                + ", business_key=" + replay.businessKey());
+            }
+            Map<String, Object> body = parse(replay.responseBody());
+            return new Activation(body, true, replay.responseStatus());
         }
+        PolicyRepository.Row target = find(version);
+        idempotencyService.recordClientKey(idempotencyKey, idempotencyKey, ACTIVATE_OP,
+                String.valueOf(version), "policy:" + version);
+        Map<String, Object> body;
         if ("ACTIVE".equals(target.status())) {
-            return new Activation(activationView(target), false);
+            body = activationView(target);
+        } else {
+            repository.supersedeActive();
+            if (repository.activate(version) == 0) {
+                throw new ProblemException(HttpStatus.CONFLICT, "BOOKING_STATE_CONFLICT",
+                        "该版本当前状态不允许生效",
+                        Map.of("current_state", target.status()));
+            }
+            audit.record(operator, "ACTIVATE_POLICY", "POLICY_VERSION",
+                    String.valueOf(version), reason, Map.of("previous_status", target.status()));
+            body = activationView(find(version));
         }
-        repository.supersedeActive();
-        if (repository.activate(version) == 0) {
-            throw new ProblemException(HttpStatus.CONFLICT, "BOOKING_STATE_CONFLICT",
-                    "该版本当前状态不允许生效",
-                    Map.of("current_state", target.status()));
-        }
-        audit.record(operator, "ACTIVATE_POLICY", "POLICY_VERSION",
-                String.valueOf(version), reason, Map.of("previous_status", target.status()));
-        return new Activation(activationView(find(version)), false);
+        idempotencyService.saveResponse(idempotencyKey, 200, objectMapper.writeValueAsString(body));
+        return new Activation(body, false, 200);
     }
 
     private static void requireIdempotencyKey(String idempotencyKey) {
@@ -217,7 +250,7 @@ public class PolicyService {
         return new BookingPolicy(
                 row.version(),
                 requiredInt(params, "grace_period_minutes"),
-                optionalInt(params, "away_timeout_minutes", 30),
+                optionalInt(params, "away_timeout_minutes", DEFAULT_AWAY_TIMEOUT_MINUTES),
                 requiredInt(limits, "single"),
                 requiredInt(limits, "daily"),
                 requiredInt(params, "credit_threshold"),
@@ -274,10 +307,14 @@ public class PolicyService {
         return body;
     }
 
-    private static Map<String, Object> publicParams(Map<String, Object> params) {
+    private Map<String, Object> publicParams(Map<String, Object> params) {
         Map<String, Object> publicParams = new LinkedHashMap<>();
         publicParams.put("grace_period_minutes", params.get("grace_period_minutes"));
         publicParams.put("max_booking_minutes", params.get("max_booking_minutes"));
+        publicParams.put("credit_threshold", params.get("credit_threshold"));
+        Map<String, Integer> deltas = new LinkedHashMap<>();
+        creditRuleService.resolve(ruleDeltas(params)).forEach(rule -> deltas.put(rule.code(), rule.delta()));
+        publicParams.put("credit_rule_deltas", deltas);
         return publicParams;
     }
 

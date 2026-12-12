@@ -185,6 +185,7 @@ export interface paths {
         /**
          * 创建预约
          * @description Idempotency-Key 必填；事务内锁定座位行，并以锁定读校验重叠时段、信用、每日时长和区域配额 （DESIGN 4.2、ADR-3）。
+         *     服务端以同一个 now（Asia/Shanghai）严格校验 slot_start >= now；已开始的当前半小时返回 409 RULE_VIOLATION/SLOT_EXPIRED，宽限期不放行。
          *     冲突返回 409 SEAT_TAKEN 并附 ≤3 个备选；配额满返回 409 RULE_VIOLATION/QUOTA_FULL 并附 suggested_slots。
          */
         post: operations["createBooking"];
@@ -246,7 +247,7 @@ export interface paths {
         put?: never;
         /**
          * 暂离
-         * @description IN_USE → AWAY，超时未返回由 worker 释放（UC-04）。
+         * @description IN_USE → AWAY，超时未返回由 worker 释放（UC-04）；幂等键 (booking_id, AWAY, policy_version:anchor_event_id)，锚最近 STATE_IN_USE。
          */
         post: operations["away"];
         delete?: never;
@@ -266,7 +267,7 @@ export interface paths {
         put?: never;
         /**
          * 返回座位
-         * @description AWAY → IN_USE（UC-04）。
+         * @description AWAY → IN_USE（UC-04）；幂等键 (booking_id, RETURN, policy_version:anchor_event_id)，锚最近 STATE_AWAY。
          */
         post: operations["returnToSeat"];
         delete?: never;
@@ -286,7 +287,7 @@ export interface paths {
         put?: never;
         /**
          * 提前离座释放
-         * @description IN_USE/AWAY → FINISHED，settle_reason=CHECK_OUT；幂等键 (booking_id, reason, policy_version)。
+         * @description IN_USE/AWAY → FINISHED，settle_reason=CHECK_OUT；幂等键 (booking_id, CHECK_OUT, policy_version)。
          */
         post: operations["releaseBooking"];
         delete?: never;
@@ -306,7 +307,7 @@ export interface paths {
         put?: never;
         /**
          * 取消预约
-         * @description PENDING_CHECKIN → CANCELLED，settle_reason=USER_CANCEL。
+         * @description PENDING_CHECKIN → CANCELLED，settle_reason=USER_CANCEL；幂等键 (booking_id, USER_CANCEL, policy_version)。
          */
         post: operations["cancelBooking"];
         delete?: never;
@@ -372,7 +373,7 @@ export interface paths {
         /**
          * 确认补位
          * @description 座位释放时服务端取队首生成待确认预约，在 expires_at 之前确认才有效；
-         *     超时未确认顺延下一位，再调返回 409（API.md 3.4）。
+         *     超时未确认顺延下一位，再调返回 409（API.md 3.4）；幂等键 (entry_id, CONFIRM, policy_version)。
          */
         post: operations["confirmWaitlist"];
         delete?: never;
@@ -535,7 +536,7 @@ export interface paths {
         };
         /**
          * 当前生效政策（未验证）
-         * @description 状态：未验证（契约未与实现联调）。学生只看到 public_params，管理员与运维看到 9 项全量参数。
+         * @description 状态：未验证（契约未与实现联调）。学生只返回 public_params（不含顶层 params），管理员与运维返回全量 params。 public_params.credit_rule_deltas 为本响应政策版本的完整五条生效分值，未配置的规则使用默认值，0 和正值保留， 与同一政策版本的 GET /credit/rules 分值一致。
          */
         get: operations["getCurrentPolicy"];
         put?: never;
@@ -604,7 +605,7 @@ export interface paths {
          * 生效政策版本（未验证）
          * @description 状态：未验证（契约未与实现联调）。
          *     缺 confirm 返回 400 CONFIRMATION_REQUIRED（SRS 7.2.3）；回滚就是把旧版本再 activate 一次，只移动指针。
-         *     幂等键 (policy_version, ACTIVATE)。
+         *     幂等键 (Idempotency-Key, ACTIVATE, 目标版本号)。
          */
         post: operations["activatePolicy"];
         delete?: never;
@@ -687,7 +688,7 @@ export interface paths {
         /**
          * 强制释放
          * @description PENDING_CHECKIN/IN_USE/AWAY → FINISHED，settle_reason=FORCED_RELEASE；
-         *     理由与操作者进审计（SRS 7.5.5），不自动计分。
+         *     理由写入 release_reason 并连同操作者进审计（SRS 7.5.5），不自动计分；幂等键 (booking_id, FORCED_RELEASE, policy_version)。
          */
         post: operations["forceRelease"];
         delete?: never;
@@ -1053,10 +1054,11 @@ export interface components {
             simulation_id?: string;
             /** @example 900 */
             retry_after_seconds?: number;
+            /** @description 候选 start 与请求 slot_start 在同一 Asia/Shanghai 日期，候选 start 不早于当前时刻，整个 [start, start + duration_minutes) 落在该区域同一上海日的合法营业区间内（open_from < open_to） 且通过座位可用性校验，最多 3 条；不承诺通宵/跨日候选。 */
             suggested_slots?: components["schemas"]["Slot"][];
         };
         /** @enum {string} */
-        ErrorCode: "VALIDATION_FAILED" | "POLICY_PARAM_OUT_OF_RANGE" | "CONFIRMATION_REQUIRED" | "UNAUTHENTICATED" | "FORBIDDEN" | "NOT_FOUND" | "SEAT_TAKEN" | "WAITLIST_ALREADY_JOINED" | "BOOKING_STATE_CONFLICT" | "RULE_VIOLATION" | "SEAT_CODE_INVALID" | "WAITLIST_FULL" | "APPEAL_ALREADY_OPEN" | "SIMULATION_RUNNING" | "ACCOUNT_LOCKED" | "RATE_LIMITED" | "INTERNAL" | "SERVICE_UNAVAILABLE";
+        ErrorCode: "VALIDATION_FAILED" | "POLICY_PARAM_OUT_OF_RANGE" | "CONFIRMATION_REQUIRED" | "UNAUTHENTICATED" | "FORBIDDEN" | "NOT_FOUND" | "SEAT_TAKEN" | "WAITLIST_ALREADY_JOINED" | "BOOKING_STATE_CONFLICT" | "CHECK_IN_TOO_EARLY" | "IDEMPOTENCY_RESULT_UNAVAILABLE" | "RULE_VIOLATION" | "SEAT_CODE_INVALID" | "WAITLIST_FULL" | "APPEAL_ALREADY_OPEN" | "SIMULATION_RUNNING" | "ACCOUNT_LOCKED" | "RATE_LIMITED" | "INTERNAL" | "SERVICE_UNAVAILABLE";
         FieldError: {
             /** @example duration_minutes */
             field: string;
@@ -1064,8 +1066,11 @@ export interface components {
             message: string;
         };
         Violation: {
-            /** @enum {string} */
-            code: "CREDIT_TOO_LOW" | "DURATION_EXCEEDED" | "DAILY_LIMIT_EXCEEDED" | "ACTIVE_BOOKING_EXISTS" | "QUOTA_FULL" | "SEAT_NOT_AVAILABLE" | "FEATURE_DISABLED";
+            /**
+             * @description RULE_VIOLATION 下的细分；SLOT_EXPIRED 表示请求时段起点已早于服务端当前时刻（slot_start < now），ZONE_CLOSED 表示区域在请求时段闭馆或未开放。 顶层错误码仍是 RULE_VIOLATION，不新增顶层错误码。
+             * @enum {string}
+             */
+            code: "CREDIT_TOO_LOW" | "DURATION_EXCEEDED" | "DAILY_LIMIT_EXCEEDED" | "ACTIVE_BOOKING_EXISTS" | "QUOTA_FULL" | "SEAT_NOT_AVAILABLE" | "FEATURE_DISABLED" | "SLOT_EXPIRED" | "ZONE_CLOSED";
             message: string;
         };
         /** @enum {string} */
@@ -1122,12 +1127,12 @@ export interface components {
             /** @example 东区 */
             name: string;
             /**
-             * @description 当日开放起点，HH:mm（Asia/Shanghai）。
+             * @description 当日开放起点，HH:mm（Asia/Shanghai）；V1 仅支持同一上海日 open_from < open_to，相等或反序无效。
              * @example 08:00
              */
             open_from: string;
             /**
-             * @description 当日开放终点，HH:mm（Asia/Shanghai）。
+             * @description 当日开放终点，HH:mm（Asia/Shanghai）；必须晚于 open_from，相等或反序无效。
              * @example 22:00
              */
             open_to: string;
@@ -1256,6 +1261,8 @@ export interface components {
             slot: components["schemas"]["Slot"];
             state: components["schemas"]["BookingState"];
             settle_reason?: components["schemas"]["SettleReason"] | null;
+            /** @description 仅 settle_reason=FORCED_RELEASE 时保存管理员提交的理由；其余情况为 null。 */
+            release_reason?: string | null;
             /** @example 15 */
             grace_period_minutes?: number;
             /**
@@ -1514,11 +1521,18 @@ export interface components {
             effective_at: string;
             /** @example us_2001 */
             effective_by?: string;
-            params: components["schemas"]["PolicyParams"];
-            /** @description 学生可见的子集：宽限期与单次/当日时长上限。 */
-            public_params?: {
+            /** @description 仅管理员与运维可见的全量参数；学生响应不包含此字段。 */
+            params?: components["schemas"]["PolicyParams"];
+            /** @description 学生可见的子集：宽限期、单次/当日时长上限、预约信用门槛与计分规则分值。 */
+            public_params: {
                 grace_period_minutes?: number;
                 max_booking_minutes?: components["schemas"]["BookingLimits"];
+                /** @example 60 */
+                credit_threshold?: number;
+                /** @description 本响应政策版本的完整五条生效计分规则分值（如 R_NO_SHOW: -5）；未配置的规则使用默认值，0 和正值保留。与同一政策版本的 GET /credit/rules 分值一致。 */
+                credit_rule_deltas?: {
+                    [key: string]: number;
+                };
             };
             status?: components["schemas"]["PolicyStatus"];
         };
@@ -1602,16 +1616,24 @@ export interface components {
             name: string;
             /** @example 120 */
             capacity: number;
-            /** @example 08:00 */
+            /**
+             * @description 当日开放起点，HH:mm（Asia/Shanghai）；必须与 open_to 同一上海日且 open_from < open_to，相等或反序无效。
+             * @example 08:00
+             */
             open_from: string;
-            /** @example 22:00 */
+            /**
+             * @description 当日开放终点，HH:mm（Asia/Shanghai）；必须晚于 open_from，相等或反序无效。
+             * @example 22:00
+             */
             open_to: string;
             reason: string;
         };
         ZonePatchRequest: {
             name?: string;
             capacity?: number;
+            /** @description 当日开放起点，HH:mm（Asia/Shanghai）；必须与 open_to 同一上海日且 open_from < open_to，相等或反序无效。 */
             open_from?: string;
+            /** @description 当日开放终点，HH:mm（Asia/Shanghai）；必须晚于 open_from，相等或反序无效。 */
             open_to?: string;
             /** @description 区域状态，取值由管理端维护。 */
             status?: string;
@@ -1803,7 +1825,7 @@ export interface components {
         };
     };
     responses: {
-        /** @description 字段缺失、格式错、未知枚举（VALIDATION_FAILED）或缺少二次确认（CONFIRMATION_REQUIRED） */
+        /** @description 字段缺失、格式错、未知枚举（VALIDATION_FAILED）或缺少二次确认（CONFIRMATION_REQUIRED）；带 Idempotency-Key 的写端点同 key 指纹不一致也返回 VALIDATION_FAILED（不重放、无新副作用） */
         BadRequest: {
             headers: {
                 [name: string]: unknown;
@@ -1857,7 +1879,7 @@ export interface components {
                 "application/json": components["schemas"]["Problem"];
             };
         };
-        /** @description 当前状态不允许该迁移（BOOKING_STATE_CONFLICT）或座位码无效（SEAT_CODE_INVALID） */
+        /** @description 当前状态不允许该迁移（BOOKING_STATE_CONFLICT）、座位码无效（SEAT_CODE_INVALID）或历史首次结果不可恢复（IDEMPOTENCY_RESULT_UNAVAILABLE） */
         BookingConflict: {
             headers: {
                 [name: string]: unknown;
@@ -1875,14 +1897,15 @@ export interface components {
                 "application/json": components["schemas"]["Problem"];
             };
         };
-        /** @description 触发限流（RATE_LIMITED） */
+        /** @description 触发限流（RATE_LIMITED），响应体为 application/problem+json。 */
         RateLimited: {
             headers: {
+                /** @description 建议重试等待的整数秒数（十进制字符串）。 */
                 "Retry-After"?: string;
                 [name: string]: unknown;
             };
             content: {
-                "application/json": components["schemas"]["Problem"];
+                "application/problem+json": components["schemas"]["Problem"];
             };
         };
         /** @description 未预期错误（INTERNAL） */
@@ -1926,7 +1949,7 @@ export interface components {
         FromDate: string;
         /** @description 区间终点（不含），日期。 */
         ToDate: string;
-        /** @description 客户端重试去重用的 UUID v7；服务端幂等键是 (业务键, op, version)（API.md 1.6）。 */
+        /** @description 客户端重试去重用的 UUID v7；同 key 必须匹配首次 actor/op/资源/实质 body 指纹（API.md 1.6）。 */
         IdempotencyKey: string;
     };
     requestBodies: never;
@@ -2245,7 +2268,7 @@ export interface operations {
             query?: never;
             header: {
                 /**
-                 * @description 客户端重试去重用的 UUID v7；服务端幂等键是 (业务键, op, version)（API.md 1.6）。
+                 * @description 客户端重试去重用的 UUID v7；同 key 必须匹配首次 actor/op/资源/实质 body 指纹（API.md 1.6）。
                  * @example
                  */
                 "Idempotency-Key": string;
@@ -2263,6 +2286,7 @@ export interface operations {
             201: {
                 headers: {
                     Location?: string;
+                    /** @description 仅在真实首次 snapshot 重放时返回 true；legacy 409 与 500 不设置。 */
                     "Idempotent-Replay"?: string;
                     [name: string]: unknown;
                 };
@@ -2270,13 +2294,13 @@ export interface operations {
                     "application/json": components["schemas"]["Booking"];
                 };
             };
-            /** @description 字段缺失、格式错、未知枚举（VALIDATION_FAILED）或缺少二次确认（CONFIRMATION_REQUIRED） */
+            /** @description 字段缺失、格式错、未知枚举（VALIDATION_FAILED）或缺少二次确认（CONFIRMATION_REQUIRED）；同 Idempotency-Key 指纹不一致也返回 VALIDATION_FAILED，不重放、无新副作用 */
             400: components["responses"]["BadRequest"];
             /** @description 无令牌或令牌过期（UNAUTHENTICATED） */
             401: components["responses"]["Unauthenticated"];
             /** @description 角色不够或访问他人资源（FORBIDDEN），并写审计 */
             403: components["responses"]["Forbidden"];
-            /** @description 座位被占（SEAT_TAKEN）、状态冲突或业务规则不满足（RULE_VIOLATION） */
+            /** @description 座位被占（SEAT_TAKEN）、状态冲突或业务规则不满足（RULE_VIOLATION），或历史首次结果不可恢复（IDEMPOTENCY_RESULT_UNAVAILABLE） */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -2323,7 +2347,7 @@ export interface operations {
             query?: never;
             header: {
                 /**
-                 * @description 客户端重试去重用的 UUID v7；服务端幂等键是 (业务键, op, version)（API.md 1.6）。
+                 * @description 客户端重试去重用的 UUID v7；同 key 必须匹配首次 actor/op/资源/实质 body 指纹（API.md 1.6）。
                  * @example
                  */
                 "Idempotency-Key": string;
@@ -2343,6 +2367,7 @@ export interface operations {
             /** @description 签到后的预约 */
             200: {
                 headers: {
+                    /** @description 仅在真实首次 snapshot 重放时返回 true；legacy 409 与 500 不设置。 */
                     "Idempotent-Replay"?: string;
                     [name: string]: unknown;
                 };
@@ -2350,13 +2375,15 @@ export interface operations {
                     "application/json": components["schemas"]["Booking"];
                 };
             };
+            /** @description 请求校验失败（VALIDATION_FAILED）；同 Idempotency-Key 指纹不一致也返回此码且不重放、无新副作用。 */
+            400: components["responses"]["BadRequest"];
             /** @description 无令牌或令牌过期（UNAUTHENTICATED） */
             401: components["responses"]["Unauthenticated"];
             /** @description 角色不够或访问他人资源（FORBIDDEN），并写审计 */
             403: components["responses"]["Forbidden"];
             /** @description 资源不存在（NOT_FOUND） */
             404: components["responses"]["NotFound"];
-            /** @description 当前状态不允许该迁移（BOOKING_STATE_CONFLICT）或座位码无效（SEAT_CODE_INVALID） */
+            /** @description 尚未到预约开始时间（CHECK_IN_TOO_EARLY）、当前状态不允许该迁移（BOOKING_STATE_CONFLICT）、座位码无效（SEAT_CODE_INVALID）或历史首次结果不可恢复（IDEMPOTENCY_RESULT_UNAVAILABLE） */
             409: components["responses"]["BookingConflict"];
             /** @description 触发限流（RATE_LIMITED） */
             429: components["responses"]["RateLimited"];
@@ -2367,7 +2394,7 @@ export interface operations {
             query?: never;
             header: {
                 /**
-                 * @description 客户端重试去重用的 UUID v7；服务端幂等键是 (业务键, op, version)（API.md 1.6）。
+                 * @description 客户端重试去重用的 UUID v7；同 key 必须匹配首次 actor/op/资源/实质 body 指纹（API.md 1.6）。
                  * @example
                  */
                 "Idempotency-Key": string;
@@ -2383,19 +2410,23 @@ export interface operations {
             /** @description 暂离后的预约 */
             200: {
                 headers: {
+                    /** @description 仅在真实首次 snapshot 重放时返回 true；legacy 409 与 500 不设置。 */
+                    "Idempotent-Replay"?: string;
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["Booking"];
                 };
             };
+            /** @description 请求校验失败（VALIDATION_FAILED）；同 Idempotency-Key 指纹不一致也返回此码且不重放、无新副作用。 */
+            400: components["responses"]["BadRequest"];
             /** @description 无令牌或令牌过期（UNAUTHENTICATED） */
             401: components["responses"]["Unauthenticated"];
             /** @description 角色不够或访问他人资源（FORBIDDEN），并写审计 */
             403: components["responses"]["Forbidden"];
             /** @description 资源不存在（NOT_FOUND） */
             404: components["responses"]["NotFound"];
-            /** @description 当前状态不允许该迁移（BOOKING_STATE_CONFLICT）或座位码无效（SEAT_CODE_INVALID） */
+            /** @description 当前状态不允许该迁移（BOOKING_STATE_CONFLICT）、座位码无效（SEAT_CODE_INVALID）或历史首次结果不可恢复（IDEMPOTENCY_RESULT_UNAVAILABLE） */
             409: components["responses"]["BookingConflict"];
         };
     };
@@ -2404,7 +2435,7 @@ export interface operations {
             query?: never;
             header: {
                 /**
-                 * @description 客户端重试去重用的 UUID v7；服务端幂等键是 (业务键, op, version)（API.md 1.6）。
+                 * @description 客户端重试去重用的 UUID v7；同 key 必须匹配首次 actor/op/资源/实质 body 指纹（API.md 1.6）。
                  * @example
                  */
                 "Idempotency-Key": string;
@@ -2420,19 +2451,23 @@ export interface operations {
             /** @description 返回后的预约 */
             200: {
                 headers: {
+                    /** @description 仅在真实首次 snapshot 重放时返回 true；legacy 409 与 500 不设置。 */
+                    "Idempotent-Replay"?: string;
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["Booking"];
                 };
             };
+            /** @description 请求校验失败（VALIDATION_FAILED）；同 Idempotency-Key 指纹不一致也返回此码且不重放、无新副作用。 */
+            400: components["responses"]["BadRequest"];
             /** @description 无令牌或令牌过期（UNAUTHENTICATED） */
             401: components["responses"]["Unauthenticated"];
             /** @description 角色不够或访问他人资源（FORBIDDEN），并写审计 */
             403: components["responses"]["Forbidden"];
             /** @description 资源不存在（NOT_FOUND） */
             404: components["responses"]["NotFound"];
-            /** @description 当前状态不允许该迁移（BOOKING_STATE_CONFLICT）或座位码无效（SEAT_CODE_INVALID） */
+            /** @description 当前状态不允许该迁移（BOOKING_STATE_CONFLICT）、座位码无效（SEAT_CODE_INVALID）或历史首次结果不可恢复（IDEMPOTENCY_RESULT_UNAVAILABLE） */
             409: components["responses"]["BookingConflict"];
         };
     };
@@ -2441,7 +2476,7 @@ export interface operations {
             query?: never;
             header: {
                 /**
-                 * @description 客户端重试去重用的 UUID v7；服务端幂等键是 (业务键, op, version)（API.md 1.6）。
+                 * @description 客户端重试去重用的 UUID v7；同 key 必须匹配首次 actor/op/资源/实质 body 指纹（API.md 1.6）。
                  * @example
                  */
                 "Idempotency-Key": string;
@@ -2457,6 +2492,7 @@ export interface operations {
             /** @description 释放后的预约 */
             200: {
                 headers: {
+                    /** @description 仅在真实首次 snapshot 重放时返回 true；legacy 409 与 500 不设置。 */
                     "Idempotent-Replay"?: string;
                     [name: string]: unknown;
                 };
@@ -2464,13 +2500,15 @@ export interface operations {
                     "application/json": components["schemas"]["Booking"];
                 };
             };
+            /** @description 请求校验失败（VALIDATION_FAILED）；同 Idempotency-Key 指纹不一致也返回此码且不重放、无新副作用。 */
+            400: components["responses"]["BadRequest"];
             /** @description 无令牌或令牌过期（UNAUTHENTICATED） */
             401: components["responses"]["Unauthenticated"];
             /** @description 角色不够或访问他人资源（FORBIDDEN），并写审计 */
             403: components["responses"]["Forbidden"];
             /** @description 资源不存在（NOT_FOUND） */
             404: components["responses"]["NotFound"];
-            /** @description 当前状态不允许该迁移（BOOKING_STATE_CONFLICT）或座位码无效（SEAT_CODE_INVALID） */
+            /** @description 当前状态不允许该迁移（BOOKING_STATE_CONFLICT）、座位码无效（SEAT_CODE_INVALID）或历史首次结果不可恢复（IDEMPOTENCY_RESULT_UNAVAILABLE） */
             409: components["responses"]["BookingConflict"];
         };
     };
@@ -2479,7 +2517,7 @@ export interface operations {
             query?: never;
             header: {
                 /**
-                 * @description 客户端重试去重用的 UUID v7；服务端幂等键是 (业务键, op, version)（API.md 1.6）。
+                 * @description 客户端重试去重用的 UUID v7；同 key 必须匹配首次 actor/op/资源/实质 body 指纹（API.md 1.6）。
                  * @example
                  */
                 "Idempotency-Key": string;
@@ -2495,19 +2533,23 @@ export interface operations {
             /** @description 取消后的预约 */
             200: {
                 headers: {
+                    /** @description 仅在真实首次 snapshot 重放时返回 true；legacy 409 与 500 不设置。 */
+                    "Idempotent-Replay"?: string;
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["Booking"];
                 };
             };
+            /** @description 请求校验失败（VALIDATION_FAILED）；同 Idempotency-Key 指纹不一致也返回此码且不重放、无新副作用。 */
+            400: components["responses"]["BadRequest"];
             /** @description 无令牌或令牌过期（UNAUTHENTICATED） */
             401: components["responses"]["Unauthenticated"];
             /** @description 角色不够或访问他人资源（FORBIDDEN），并写审计 */
             403: components["responses"]["Forbidden"];
             /** @description 资源不存在（NOT_FOUND） */
             404: components["responses"]["NotFound"];
-            /** @description 当前状态不允许该迁移（BOOKING_STATE_CONFLICT）或座位码无效（SEAT_CODE_INVALID） */
+            /** @description 当前状态不允许该迁移（BOOKING_STATE_CONFLICT）、座位码无效（SEAT_CODE_INVALID）或历史首次结果不可恢复（IDEMPOTENCY_RESULT_UNAVAILABLE） */
             409: components["responses"]["BookingConflict"];
         };
     };
@@ -2613,7 +2655,7 @@ export interface operations {
             query?: never;
             header: {
                 /**
-                 * @description 客户端重试去重用的 UUID v7；服务端幂等键是 (业务键, op, version)（API.md 1.6）。
+                 * @description 客户端重试去重用的 UUID v7；同 key 必须匹配首次 actor/op/资源/实质 body 指纹（API.md 1.6）。
                  * @example
                  */
                 "Idempotency-Key": string;
@@ -2629,19 +2671,23 @@ export interface operations {
             /** @description 确认后生成的预约 */
             200: {
                 headers: {
+                    /** @description 仅在真实首次 snapshot 重放时返回 true；legacy 409 与 500 不设置。 */
+                    "Idempotent-Replay"?: string;
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["Booking"];
                 };
             };
+            /** @description 请求校验失败（VALIDATION_FAILED）；同 Idempotency-Key 指纹不一致也返回此码且不重放、无新副作用。 */
+            400: components["responses"]["BadRequest"];
             /** @description 无令牌或令牌过期（UNAUTHENTICATED） */
             401: components["responses"]["Unauthenticated"];
             /** @description 角色不够或访问他人资源（FORBIDDEN），并写审计 */
             403: components["responses"]["Forbidden"];
             /** @description 资源不存在（NOT_FOUND） */
             404: components["responses"]["NotFound"];
-            /** @description 当前状态不允许该迁移（BOOKING_STATE_CONFLICT）或座位码无效（SEAT_CODE_INVALID） */
+            /** @description 当前状态不允许该迁移（BOOKING_STATE_CONFLICT）、座位码无效（SEAT_CODE_INVALID）或历史首次结果不可恢复（IDEMPOTENCY_RESULT_UNAVAILABLE） */
             409: components["responses"]["BookingConflict"];
         };
     };
@@ -3002,7 +3048,7 @@ export interface operations {
             query?: never;
             header: {
                 /**
-                 * @description 客户端重试去重用的 UUID v7；服务端幂等键是 (业务键, op, version)（API.md 1.6）。
+                 * @description 客户端重试去重用的 UUID v7；同 key 必须匹配首次 actor/op/资源/实质 body 指纹（API.md 1.6）。
                  * @example
                  */
                 "Idempotency-Key": string;
@@ -3022,13 +3068,15 @@ export interface operations {
             /** @description 生效结果 */
             200: {
                 headers: {
+                    /** @description 仅在真实首次 snapshot 重放时返回 true；legacy 409 与 500 不设置。 */
+                    "Idempotent-Replay"?: string;
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["PolicyActivateResponse"];
                 };
             };
-            /** @description 高风险变更没带二次确认（CONFIRMATION_REQUIRED） */
+            /** @description 高风险变更没带二次确认（CONFIRMATION_REQUIRED）；同 Idempotency-Key 指纹不一致也返回 VALIDATION_FAILED，不重放、无新副作用 */
             400: components["responses"]["ConfirmationRequired"];
             /** @description 无令牌或令牌过期（UNAUTHENTICATED） */
             401: components["responses"]["Unauthenticated"];
@@ -3036,6 +3084,15 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             /** @description 资源不存在（NOT_FOUND） */
             404: components["responses"]["NotFound"];
+            /** @description 历史首次结果不可恢复（IDEMPOTENCY_RESULT_UNAVAILABLE，真实 legacy 缺 snapshot）；原操作可能已发生，不重执行、不删数据、不伪造首次结果或历史指纹，响应不设 Idempotent-Replay。 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
         };
     };
     adminOverview: {
@@ -3181,7 +3238,7 @@ export interface operations {
             query?: never;
             header: {
                 /**
-                 * @description 客户端重试去重用的 UUID v7；服务端幂等键是 (业务键, op, version)（API.md 1.6）。
+                 * @description 客户端重试去重用的 UUID v7；同 key 必须匹配首次 actor/op/资源/实质 body 指纹（API.md 1.6）。
                  * @example
                  */
                 "Idempotency-Key": string;
@@ -3201,13 +3258,15 @@ export interface operations {
             /** @description 释放后的预约 */
             200: {
                 headers: {
+                    /** @description 仅在真实首次 snapshot 重放时返回 true；legacy 409 与 500 不设置。 */
+                    "Idempotent-Replay"?: string;
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["Booking"];
                 };
             };
-            /** @description 字段缺失、格式错、未知枚举（VALIDATION_FAILED）或缺少二次确认（CONFIRMATION_REQUIRED） */
+            /** @description 字段缺失、格式错、未知枚举（VALIDATION_FAILED）或缺少二次确认（CONFIRMATION_REQUIRED）；同 Idempotency-Key 指纹不一致也返回 VALIDATION_FAILED，不重放、无新副作用 */
             400: components["responses"]["BadRequest"];
             /** @description 无令牌或令牌过期（UNAUTHENTICATED） */
             401: components["responses"]["Unauthenticated"];
@@ -3215,7 +3274,7 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             /** @description 资源不存在（NOT_FOUND） */
             404: components["responses"]["NotFound"];
-            /** @description 当前状态不允许该迁移（BOOKING_STATE_CONFLICT）或座位码无效（SEAT_CODE_INVALID） */
+            /** @description 当前状态不允许该迁移（BOOKING_STATE_CONFLICT）、座位码无效（SEAT_CODE_INVALID）或历史首次结果不可恢复（IDEMPOTENCY_RESULT_UNAVAILABLE） */
             409: components["responses"]["BookingConflict"];
         };
     };
@@ -3487,7 +3546,7 @@ export interface operations {
                     "application/json": components["schemas"]["Appeal"];
                 };
             };
-            /** @description 高风险变更没带二次确认（CONFIRMATION_REQUIRED） */
+            /** @description 高风险变更没带二次确认（CONFIRMATION_REQUIRED）；同 Idempotency-Key 指纹不一致也返回 VALIDATION_FAILED，不重放、无新副作用 */
             400: components["responses"]["ConfirmationRequired"];
             /** @description 无令牌或令牌过期（UNAUTHENTICATED） */
             401: components["responses"]["Unauthenticated"];
@@ -3661,7 +3720,7 @@ export interface operations {
                     "application/json": components["schemas"]["ModelActivateResponse"];
                 };
             };
-            /** @description 高风险变更没带二次确认（CONFIRMATION_REQUIRED） */
+            /** @description 高风险变更没带二次确认（CONFIRMATION_REQUIRED）；同 Idempotency-Key 指纹不一致也返回 VALIDATION_FAILED，不重放、无新副作用 */
             400: components["responses"]["ConfirmationRequired"];
             /** @description 无令牌或令牌过期（UNAUTHENTICATED） */
             401: components["responses"]["Unauthenticated"];

@@ -12,6 +12,8 @@ import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -19,7 +21,6 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
-import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 /** UC-02 through UC-06 booking operations. */
@@ -80,6 +81,7 @@ public class BookingController {
             SlotView slot,
             BookingState state,
             @JsonProperty("settle_reason") SettleReason settleReason,
+            @JsonProperty("release_reason") String releaseReason,
             @JsonProperty("grace_period_minutes") int gracePeriodMinutes,
             @JsonProperty("check_in_deadline") String checkInDeadline,
             @JsonProperty("policy_version") int policyVersion,
@@ -88,9 +90,11 @@ public class BookingController {
     }
 
     private final BookingEngineService service;
+    private final BookingResponseWriter responseWriter;
 
-    public BookingController(BookingEngineService service) {
+    public BookingController(BookingEngineService service, BookingResponseWriter responseWriter) {
         this.service = service;
+        this.responseWriter = responseWriter;
     }
 
     @GetMapping("/zones")
@@ -142,8 +146,8 @@ public class BookingController {
     }
 
     @PostMapping("/bookings")
-    @ResponseStatus(HttpStatus.CREATED)
-    public BookingView create(
+    @Transactional
+    public ResponseEntity<BookingView> create(
             @RequestBody CreateRequest body,
             @RequestHeader("Idempotency-Key") String idempotencyKey,
             HttpServletRequest request) {
@@ -151,13 +155,13 @@ public class BookingController {
         if (body.seatId() == null || body.slotStart() == null) {
             throw validation("seat_id and slot_start are required");
         }
-        BookingEngineService.BookingRecord booking = service.create(
+        BookingEngineService.BookingResult result = service.createWithReplay(
                 userId,
                 PublicIds.parseSeat(body.seatId()),
                 body.slotStart(),
                 body.durationMinutes(),
                 idempotencyKey);
-        return view(booking);
+        return responseWriter.respond(result, HttpStatus.CREATED, idempotencyKey);
     }
 
     @GetMapping("/bookings/{bookingId}")
@@ -171,7 +175,8 @@ public class BookingController {
     }
 
     @PostMapping("/bookings/{bookingId}/check-in")
-    public BookingView checkIn(
+    @Transactional
+    public ResponseEntity<BookingView> checkIn(
             @PathVariable String bookingId,
             @RequestBody CheckInRequest body,
             @RequestHeader("Idempotency-Key") String idempotencyKey,
@@ -180,51 +185,65 @@ public class BookingController {
         if (body.seatCode() == null || body.seatCode().isBlank()) {
             throw validation("seat_code is required");
         }
-        return view(service.checkIn(
+        BookingEngineService.BookingResult result = service.checkInWithReplay(
                 PublicIds.parseBooking(bookingId),
                 userId,
                 body.seatCode(),
-                idempotencyKey));
+                idempotencyKey);
+        return responseWriter.respond(result, HttpStatus.OK, idempotencyKey);
     }
 
     @PostMapping("/bookings/{bookingId}/away")
-    public BookingView away(
+    @Transactional
+    public ResponseEntity<BookingView> away(
             @PathVariable String bookingId,
             @RequestHeader("Idempotency-Key") String idempotencyKey,
             HttpServletRequest request) {
         String userId = Auth.requireRole(request, Auth.Role.STUDENT).id();
-        return view(service.startAway(PublicIds.parseBooking(bookingId), userId, idempotencyKey));
+        BookingEngineService.BookingResult result = service.startAwayWithReplay(
+                PublicIds.parseBooking(bookingId), userId, idempotencyKey);
+        return responseWriter.respond(result, HttpStatus.OK, idempotencyKey);
     }
 
     @PostMapping("/bookings/{bookingId}/return")
-    public BookingView returnToSeat(
+    @Transactional
+    public ResponseEntity<BookingView> returnToSeat(
             @PathVariable String bookingId,
             @RequestHeader("Idempotency-Key") String idempotencyKey,
             HttpServletRequest request) {
         String userId = Auth.requireRole(request, Auth.Role.STUDENT).id();
-        return view(service.returnFromAway(PublicIds.parseBooking(bookingId), userId, idempotencyKey));
+        BookingEngineService.BookingResult result = service.returnFromAwayWithReplay(
+                PublicIds.parseBooking(bookingId), userId, idempotencyKey);
+        return responseWriter.respond(result, HttpStatus.OK, idempotencyKey);
     }
 
     @PostMapping("/bookings/{bookingId}/release")
-    public BookingView release(
+    @Transactional
+    public ResponseEntity<BookingView> release(
             @PathVariable String bookingId,
             @RequestHeader("Idempotency-Key") String idempotencyKey,
             HttpServletRequest request) {
         String userId = Auth.requireRole(request, Auth.Role.STUDENT).id();
-        return view(service.release(PublicIds.parseBooking(bookingId), userId, idempotencyKey));
+        BookingEngineService.BookingResult result = service.releaseWithReplay(
+                PublicIds.parseBooking(bookingId), userId, idempotencyKey);
+        return responseWriter.respond(result, HttpStatus.OK, idempotencyKey);
     }
 
     @PostMapping("/bookings/{bookingId}/cancel")
-    public BookingView cancel(
+    @Transactional
+    public ResponseEntity<BookingView> cancel(
             @PathVariable String bookingId,
             @RequestHeader("Idempotency-Key") String idempotencyKey,
             HttpServletRequest request) {
         String userId = Auth.requireRole(request, Auth.Role.STUDENT).id();
-        return view(service.cancel(PublicIds.parseBooking(bookingId), userId, idempotencyKey));
+        BookingEngineService.BookingResult result = service.cancelWithReplay(
+                PublicIds.parseBooking(bookingId), userId, idempotencyKey);
+        return responseWriter.respond(result, HttpStatus.OK, idempotencyKey);
     }
 
     @PostMapping("/admin/bookings/{bookingId}/force-release")
-    public BookingView forceRelease(
+    @Transactional
+    public ResponseEntity<BookingView> forceRelease(
             @PathVariable String bookingId,
             @RequestBody ForceReleaseRequest body,
             @RequestHeader("Idempotency-Key") String idempotencyKey,
@@ -236,11 +255,12 @@ public class BookingController {
                     "CONFIRMATION_REQUIRED",
                     "强制释放需要二次确认");
         }
-        return view(service.forceRelease(
+        BookingEngineService.BookingResult result = service.forceReleaseWithReplay(
                 PublicIds.parseBooking(bookingId),
                 user.id(),
                 body.reason(),
-                idempotencyKey));
+                idempotencyKey);
+        return responseWriter.respond(result, HttpStatus.OK, idempotencyKey);
     }
 
     static BookingView view(BookingEngineService.BookingRecord booking) {
@@ -254,6 +274,7 @@ public class BookingController {
                 new SlotView(Times.utc(booking.slotStart()), Times.utc(booking.slotEnd())),
                 booking.state(),
                 booking.settleReason(),
+                booking.releaseReason(),
                 booking.gracePeriodMinutes(),
                 Times.utc(booking.checkInDeadline()),
                 booking.policyVersion(),

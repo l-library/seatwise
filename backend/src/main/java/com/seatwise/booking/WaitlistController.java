@@ -9,6 +9,8 @@ import java.time.OffsetDateTime;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -32,9 +34,11 @@ public class WaitlistController {
     }
 
     private final WaitlistService service;
+    private final BookingResponseWriter responseWriter;
 
-    public WaitlistController(WaitlistService service) {
+    public WaitlistController(WaitlistService service, BookingResponseWriter responseWriter) {
         this.service = service;
+        this.responseWriter = responseWriter;
     }
 
     @GetMapping
@@ -75,15 +79,17 @@ public class WaitlistController {
     }
 
     @PostMapping("/{entryId}/confirm")
-    public BookingController.BookingView confirm(
+    @Transactional
+    public ResponseEntity<BookingController.BookingView> confirm(
             @PathVariable String entryId,
             @RequestHeader("Idempotency-Key") String idempotencyKey,
             HttpServletRequest request) {
         String userId = Auth.requireRole(request, Auth.Role.STUDENT).id();
-        return BookingController.view(service.confirm(
+        BookingEngineService.BookingResult result = service.confirmWithReplay(
                 PublicIds.parseWaitlist(entryId),
                 userId,
-                idempotencyKey));
+                idempotencyKey);
+        return responseWriter.respond(result, HttpStatus.OK, idempotencyKey);
     }
 
     private static Map<String, Object> view(WaitlistService.MapView entry) {

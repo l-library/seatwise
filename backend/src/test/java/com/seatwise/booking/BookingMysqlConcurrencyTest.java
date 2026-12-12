@@ -19,6 +19,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -62,13 +63,15 @@ class BookingMysqlConcurrencyTest {
 
     @BeforeEach
     void resetDatabase() {
-        jdbcTemplate.update("DELETE FROM idempotency");
-        jdbcTemplate.update("DELETE FROM booking_event");
-        jdbcTemplate.update("DELETE FROM credit_ledger");
-        jdbcTemplate.update("DELETE FROM waiting_list_entry");
-        jdbcTemplate.update("DELETE FROM booking");
-        jdbcTemplate.update("DELETE FROM seat");
-        jdbcTemplate.update("DELETE FROM zone");
+        JdbcTemplate adminJdbc = new JdbcTemplate(new DriverManagerDataSource(
+                MYSQL.getJdbcUrl(), "root", MYSQL.getPassword()));
+        adminJdbc.update("DELETE FROM idempotency");
+        adminJdbc.update("DELETE FROM booking_event");
+        adminJdbc.update("DELETE FROM credit_ledger");
+        adminJdbc.update("DELETE FROM waiting_list_entry");
+        adminJdbc.update("DELETE FROM booking");
+        adminJdbc.update("DELETE FROM seat");
+        adminJdbc.update("DELETE FROM zone");
         jdbcTemplate.update(
                 "INSERT INTO zone (id, name, open_from, open_to) VALUES ('east', 'East', '08:00', '22:00')");
         jdbcTemplate.update(

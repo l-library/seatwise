@@ -32,6 +32,7 @@ CREATE TABLE booking (
     slot_end TIMESTAMP NOT NULL,
     state VARCHAR(32) NOT NULL,
     settle_reason VARCHAR(32),
+    release_reason VARCHAR(500),
     policy_version INT NOT NULL,
     grace_period_minutes SMALLINT NOT NULL,
     check_in_deadline TIMESTAMP NOT NULL,
@@ -94,8 +95,25 @@ CREATE TABLE idempotency (
     op VARCHAR(32) NOT NULL,
     version VARCHAR(32) NOT NULL,
     result_ref VARCHAR(128),
+    response_status SMALLINT,
+    response_body CLOB,
+    legacy_response BOOLEAN NOT NULL DEFAULT FALSE,
     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT uk_test_idempotency_business UNIQUE (business_key, op, version)
+);
+
+CREATE TABLE idempotency_lock (
+    lock_key VARCHAR(255) PRIMARY KEY,
+    op VARCHAR(32),
+    business_key VARCHAR(128),
+    version VARCHAR(32),
+    result_ref VARCHAR(128),
+    response_status SMALLINT,
+    response_body CLOB,
+    legacy_response BOOLEAN NOT NULL DEFAULT FALSE,
+    request_actor VARCHAR(64),
+    request_fingerprint CHAR(64),
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
 CREATE TABLE waiting_list_entry (
@@ -109,10 +127,28 @@ CREATE TABLE waiting_list_entry (
     status VARCHAR(16) NOT NULL DEFAULT 'WAITING',
     offered_booking_id BIGINT,
     expires_at TIMESTAMP,
+    active_zone_id VARCHAR(32) GENERATED ALWAYS AS (
+        CASE WHEN status IN ('WAITING', 'OFFERED') THEN zone_id ELSE NULL END
+    ),
+    active_slot_start TIMESTAMP GENERATED ALWAYS AS (
+        CASE WHEN status IN ('WAITING', 'OFFERED') THEN slot_start ELSE NULL END
+    ),
+    active_user_id VARCHAR(64) GENERATED ALWAYS AS (
+        CASE WHEN status IN ('WAITING', 'OFFERED') THEN user_id ELSE NULL END
+    ),
     CONSTRAINT fk_test_waitlist_zone FOREIGN KEY (zone_id) REFERENCES zone (id),
     CONSTRAINT fk_test_waitlist_booking FOREIGN KEY (offered_booking_id) REFERENCES booking (id),
-    CONSTRAINT uk_test_waitlist_user UNIQUE (zone_id, slot_start, user_id)
+    CONSTRAINT uk_test_waitlist_active_user UNIQUE (active_zone_id, active_slot_start, active_user_id)
 );
+
+CREATE TABLE booking_rate_limit_bucket (
+    bucket_key CHAR(64) NOT NULL,
+    window_start BIGINT NOT NULL,
+    hits INT UNSIGNED NOT NULL,
+    expires_at BIGINT NOT NULL,
+    PRIMARY KEY (bucket_key, window_start)
+);
+CREATE INDEX idx_booking_rate_limit_expires ON booking_rate_limit_bucket (expires_at);
 
 INSERT INTO policy_version (version, params, status, operator, reason)
 VALUES (
