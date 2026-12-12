@@ -49,8 +49,8 @@ function Http([string]$method, [string]$path, [string]$token, [string]$bodyFile)
 }
 
 Check 'mysql healthy' { (& $docker inspect --format '{{.State.Health.Status}}' seatwise-mysql-1) } 'healthy'
-Check 'flyway max version' { (MySql "SELECT MAX(version) FROM flyway_schema_history WHERE success=1") } '7'
-Check 'base table count' { (MySql "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='seatwise' AND table_type='BASE TABLE'") } '15'
+Check 'flyway max version' { (MySql "SELECT version FROM flyway_schema_history WHERE success=1 ORDER BY installed_rank DESC LIMIT 1") } '12'
+Check 'base table count' { (MySql "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='seatwise' AND table_type='BASE TABLE'") } '17'
 Check 'view count' { (MySql "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='seatwise' AND table_type='VIEW'") } '2'
 
 Check 'prediction account cannot write booking' {
