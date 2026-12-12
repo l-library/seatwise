@@ -21,3 +21,10 @@ seatwise:
       interval-ms: 15000
     oversell:
       enabled: false
+  prediction:
+    enabled: ${SEATWISE_PREDICTION_ENABLED:true}
+    model-dir: ${SEATWISE_PREDICTION_MODEL_DIR:../ml/models}
+    readonly-url: ${SPRING_DATASOURCE_URL:jdbc:mysql://localhost:3306/seatwise}
+    readonly-username: ${SEATWISE_RO_USER:seatwise_ro}
+    readonly-password: ${SEATWISE_RO_PASSWORD:}
+    interval-ms: 900000

@@ -15,5 +15,8 @@ seatwise:
   insight:
     aggregation:
       enabled: false
+  prediction:
+    enabled: false
+    model-dir: ../ml/models
   booking:
     seat-code-secret: 12345678901234567890123456789012
