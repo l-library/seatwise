@@ -1,28 +1,31 @@
-"""Seatwise 离线脚本入口。
-
-第一周只需要 `--task quality|train|backtest` 三个子命令存在且可运行；
-三个任务的实际内容分别在第三周落地（数据质量闸门、B1–B3 训练、回测）。
-"""
+"""Seatwise offline data-quality, training, and backtest commands."""
 
 import argparse
 from collections.abc import Callable
+from pathlib import Path
+import sys
 
-Task = Callable[[], int]
+from pipeline import PipelineInputError, run_backtest, run_quality
 
-
-def quality() -> int:
-    print("quality: 数据质量六维闸门尚未实现（第三周）")
-    return 0
-
-
-def train() -> int:
-    print("train: B1–B3 训练尚未实现（第三周）")
-    return 0
+Task = Callable[[Path, Path], int]
 
 
-def backtest() -> int:
-    print("backtest: 固定时间切分回测尚未实现（第三周）")
-    return 0
+def quality(data_dir: Path, output_dir: Path) -> int:
+    report = run_quality(data_dir, output_dir)
+    print(f"quality: {report['passed']}/{report['total']} gates passed; report: {output_dir / 'quality.json'}")
+    return 0 if report["passed"] == report["total"] else 1
+
+
+def train(data_dir: Path, output_dir: Path) -> int:
+    report = run_backtest(data_dir, output_dir, export=True)
+    print(f"train: {report['candidate_artifacts']} candidate artifacts; report: {output_dir / 'backtest.json'}")
+    return 0 if report["candidate_artifacts"] else 1
+
+
+def backtest(data_dir: Path, output_dir: Path) -> int:
+    report = run_backtest(data_dir, output_dir, export=False)
+    print(f"backtest: {report['passed_models']}/{report['evaluated_models']} model gates passed; report: {output_dir / 'backtest.json'}")
+    return 0 if report["passed_models"] == report["evaluated_models"] and report["evaluated_models"] else 1
 
 
 TASKS: dict[str, Task] = {
@@ -35,8 +38,24 @@ TASKS: dict[str, Task] = {
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="main.py", description="Seatwise 离线训练与数据脚本")
     parser.add_argument("--task", required=True, choices=sorted(TASKS), help="要执行的任务")
+    parser.add_argument(
+        "--data-dir",
+        type=Path,
+        default=Path(__file__).resolve().parents[1] / "docs" / "evidence",
+        help="原始数据根目录，默认使用 docs/evidence",
+    )
+    parser.add_argument(
+        "--output-dir",
+        type=Path,
+        default=Path(__file__).resolve().parent / "artifacts",
+        help="质量报告、回测报告和通过闸门的 ONNX 工件目录",
+    )
     args = parser.parse_args(argv)
-    return TASKS[args.task]()
+    try:
+        return TASKS[args.task](args.data_dir, args.output_dir)
+    except PipelineInputError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
 
 
 if __name__ == "__main__":
