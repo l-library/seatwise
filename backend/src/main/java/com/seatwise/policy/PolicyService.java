@@ -214,6 +214,14 @@ public class PolicyService {
 
     private Map<String, Object> view(PolicyRepository.Row row, CurrentUser user) {
         Map<String, Object> params = parse(row.params());
+        // V6 baseline predates away_timeout_minutes. Historical snapshots stay
+        // immutable, but the ACTIVE view must expose all 9 contracted parameters.
+        // A null value is treated like a missing key, matching bookingPolicy().
+        if ("ACTIVE".equals(row.status()) && params.get("away_timeout_minutes") == null) {
+            Map<String, Object> merged = new LinkedHashMap<>(params);
+            merged.put("away_timeout_minutes", DEFAULT_AWAY_TIMEOUT_MINUTES);
+            params = merged;
+        }
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("policy_version", row.version());
         body.put("status", row.status());
