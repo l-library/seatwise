@@ -4,20 +4,20 @@ import com.seatwise.common.PageResponse;
 import com.seatwise.common.PublicIds;
 import com.seatwise.common.Times;
 import com.seatwise.policy.PolicyService;
+import com.seatwise.policy.PolicyService.BookingPolicy;
+import com.seatwise.policy.PolicyService.CreditPriorityTier;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
 import org.springframework.stereotype.Service;
 
-/** 信用读侧：账户、账本分页、计分规则（规则分值来自当前生效政策）。 */
+/** 信用读侧：账户、账本分页、计分规则（规则与档位来自当前生效政策）。 */
 @Service
 public class CreditService {
 
     private static final int WINDOW_DAYS = 180;
     private static final int MAX_PAGE_SIZE = 100;
-    private static final int PRIORITY_THRESHOLD = 90;
-    private static final int RESTRICTED_THRESHOLD = 60;
 
     private final CreditLedgerRepository ledgerRepository;
     private final PolicyService policyService;
@@ -32,8 +32,20 @@ public class CreditService {
 
     public CreditAccount account(String userId) {
         int score = ledgerRepository.score(userId, WINDOW_DAYS);
-        String tier = tierOf(score);
-        Integer nextTierScore = score >= PRIORITY_THRESHOLD ? null : PRIORITY_THRESHOLD;
+        BookingPolicy policy = policyService.bookingPolicy();
+        // 没有配置优先档位时不存在“下一档”，不能用旧常量伪造一个阈值。
+        Integer priorityFloor = policy.creditPriorityTiers().stream()
+                .map(CreditPriorityTier::minimumScore)
+                .max(Integer::compare)
+                .orElse(null);
+        // next_tier_score 是“下一个更高的优先档位”，不是固定指向最高档。
+        Integer nextTierScore = policy.creditPriorityTiers().stream()
+                .map(CreditPriorityTier::minimumScore)
+                .filter(minimumScore -> minimumScore > score)
+                .min(Integer::compare)
+                .orElse(null);
+        String tier = score < policy.creditThreshold() ? "RESTRICTED"
+                : priorityFloor != null && score >= priorityFloor ? "PRIORITY" : "NORMAL";
         // 契约要求 updated_at 必填；没有账本记录时给派生视图的计算时间。
         String updatedAt = ledgerRepository.lastAt(userId)
                 .map(Times::utc)
@@ -53,13 +65,6 @@ public class CreditService {
 
     public Map<String, Object> rules() {
         return Map.of("items", creditRuleService.resolve(policyService.activeRuleDeltas()));
-    }
-
-    private static String tierOf(int score) {
-        if (score >= PRIORITY_THRESHOLD) {
-            return "PRIORITY";
-        }
-        return score < RESTRICTED_THRESHOLD ? "RESTRICTED" : "NORMAL";
     }
 
     private LedgerEntry toEntry(CreditLedgerRepository.Row row) {
