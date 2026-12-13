@@ -1362,7 +1362,10 @@ export interface components {
             tier: string;
             /** @example 180 */
             window_days: number;
-            /** @example 95 */
+            /**
+             * @description 高于当前分的最近优先档位；没有更高档位时为 null，RESTRICTED 用户同样返回最近档位。
+             * @example 95
+             */
             next_tier_score?: number | null;
             /** Format: date-time */
             updated_at: string;
