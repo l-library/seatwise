@@ -79,6 +79,10 @@ def _closed_kth_dates(kth: pd.DataFrame, zones: list[str]) -> set[date]:
 
 
 def _quality_records(hkust: pd.DataFrame, kth: pd.DataFrame) -> list[QualityRecord]:
+    hkust = hkust.copy()
+    hkust["User-Count"] = pd.to_numeric(hkust["User-Count"], errors="coerce")
+    hk_counts = hkust["User-Count"]
+    hk_missing_counts = int(hk_counts.isna().sum())
     hk_dates = pd.DatetimeIndex(hkust["Date"].dropna().dt.normalize().unique()).sort_values()
     expected_dates = pd.date_range(hk_dates.min(), hk_dates.max(), freq="D") if len(hk_dates) else pd.DatetimeIndex([])
     hk_day_coverage = len(hk_dates) / len(expected_dates) if len(expected_dates) else 0.0
@@ -90,25 +94,26 @@ def _quality_records(hkust: pd.DataFrame, kth: pd.DataFrame) -> list[QualityReco
     kth_day_coverage = len(kth_days) / len(expected_kth_days) if len(expected_kth_days) else 0.0
     kth_values = kth.drop(columns="time").apply(pd.to_numeric, errors="coerce")
     missing_cells = int(kth_values.isna().sum().sum())
-    completeness_pass = hk_day_coverage >= 0.95 and kth_day_coverage >= 0.95
+    completeness_pass = hk_day_coverage >= 0.95 and kth_day_coverage >= 0.95 and hk_missing_counts == 0
     completeness_impact = (
-        max(0, len(expected_dates) - len(hk_dates))
+        hk_missing_counts
+        + max(0, len(expected_dates) - len(hk_dates))
         + max(0, len(expected_kth_days) - len(kth_days))
         + missing_cells
     )
 
-    grouped = hkust[hkust["User-Group"] != "Total"].groupby(["Date", "Floor"])["User-Count"].sum()
+    grouped = hkust[hkust["User-Group"] != "Total"].groupby(["Date", "Floor"])["User-Count"].sum(min_count=1)
     totals = hkust[hkust["User-Group"] == "Total"].set_index(["Date", "Floor"])["User-Count"]
-    compared = pd.concat([grouped.rename("groups"), totals.rename("total")], axis=1).dropna()
-    group_match = float((compared["groups"] == compared["total"]).mean()) if len(compared) else 0.0
+    compared = pd.concat([grouped.rename("groups"), totals.rename("total")], axis=1)
+    matches = compared["groups"].eq(compared["total"]) & np.isfinite(compared).all(axis=1)
+    group_match = float(matches.mean()) if len(compared) else 0.0
     duplicate_floor_totals = hkust[
         (hkust["User-Group"] == "Total") & (hkust["Floor"] == "All-Floors")
     ].duplicated(["Date", "Floor", "User-Group"]).sum()
     consistency_pass = group_match >= 0.999 and duplicate_floor_totals == 0
-    consistency_impact = int((compared["groups"] != compared["total"]).sum()) + int(duplicate_floor_totals)
+    consistency_impact = int((~matches).sum()) + int(duplicate_floor_totals)
 
-    hk_counts = pd.to_numeric(hkust["User-Count"], errors="coerce")
-    invalid_rows = int((hk_counts < 0).sum())
+    invalid_rows = int(((hk_counts < 0) | ~np.isfinite(hk_counts)).sum())
     invalid_rows += int((kth_values < 0).any(axis=1).sum())
     validity_pass = invalid_rows == 0
     capped_rows = int((kth_values >= 100).any(axis=1).sum())
@@ -146,22 +151,23 @@ def _quality_records(hkust: pd.DataFrame, kth: pd.DataFrame) -> list[QualityReco
         expected_slot_times = pd.DatetimeIndex([])
         observed_slots = 0
     expected_slots = len(expected_slot_times) * len(zones)
-    feature_coverage = observed_slots / expected_slots if expected_slots else 0.0
-    coverage_pass = feature_coverage >= 0.90
+    sampling_coverage = observed_slots / expected_slots if expected_slots else 0.0
+    # The count-only sources supply neither external factors nor feature freshness evidence.
+    coverage_pass = False
 
     return [
         QualityRecord("completeness", "HKUST + KTH", int(completeness_impact), bool(completeness_pass),
-                      f"HKUST date coverage {hk_day_coverage:.2%}; KTH date coverage {kth_day_coverage:.2%}; {missing_cells} missing zone values; mark gaps, never interpolate."),
+                      f"HKUST date coverage {hk_day_coverage:.2%}; KTH date coverage {kth_day_coverage:.2%}; {hk_missing_counts} missing HKUST counts; {missing_cells} missing zone values; mark gaps, never interpolate."),
         QualityRecord("consistency", "HKUST", int(consistency_impact), bool(consistency_pass),
                       f"Group-to-Total exact agreement {group_match:.2%}; use All-Floors for deduplicated total and never add floor values."),
         QualityRecord("validity", "HKUST + KTH", int(invalid_rows + capped_rows), bool(validity_pass),
-                      f"Reject negative counts; treat {capped_rows} KTH capped rows as censored and exclude closed-day zeros by an explicit mask."),
+                      f"Reject missing, non-numeric, non-finite or negative HKUST counts and negative KTH counts; treat {capped_rows} KTH capped rows as censored and exclude closed-day zeros by an explicit mask."),
         QualityRecord("uniqueness", "HKUST + KTH", int(duplicate_rows), bool(duplicate_rows == 0),
                       "Reject duplicate (Date, Floor, User-Group) and timestamp keys; do not silently deduplicate."),
         QualityRecord("timeliness", "HKUST + KTH", 0 if timeliness_pass else 1, bool(timeliness_pass),
                       f"Record feature_as_of at the latest source timestamp; interval ends {pd.Timestamp(data_max).isoformat() if pd.notna(data_max) else 'unknown'}."),
-        QualityRecord("coverage", "KTH", int(max(0, expected_slots - observed_slots)), bool(coverage_pass),
-                      f"Non-missing zone × 30-minute slot occupancy coverage {feature_coverage:.2%}; require at least 90%."),
+        QualityRecord("coverage", "KTH + external factors", int(expected_slots), coverage_pass,
+                      f"G3 coverage 0.00%: external factors and feature freshness evidence are unavailable; reject prediction/export. Non-missing zone × 30-minute slot occupancy coverage {sampling_coverage:.2%} is diagnostic only, not G3."),
     ]
 
 
@@ -197,7 +203,8 @@ def _daily_demand(hkust: pd.DataFrame) -> pd.DataFrame:
     ].copy()
     rows["Date"] = pd.to_datetime(rows["Date"], errors="coerce")
     rows["User-Count"] = pd.to_numeric(rows["User-Count"], errors="coerce")
-    demand = rows.groupby("Date", as_index=False)["User-Count"].sum().sort_values("Date")
+    rows["User-Count"] = rows["User-Count"].mask(~np.isfinite(rows["User-Count"]) | (rows["User-Count"] < 0))
+    demand = rows.groupby("Date", as_index=False)["User-Count"].sum(min_count=1).sort_values("Date")
     demand = demand.set_index("Date").asfreq("D").rename_axis("Date").reset_index()
     demand["previous_day"] = demand["User-Count"].shift(1)
     demand["recent_mean"] = demand["User-Count"].shift(1).rolling(7, min_periods=4).mean()
@@ -253,6 +260,8 @@ def _occupancy_rows(
             if not len(recent):
                 continue
             stamp = times[index]
+            if stamp < training_end <= times[future_index]:
+                continue
             feature = [
                 utilization[index],
                 float(np.mean(recent)),
@@ -383,8 +392,8 @@ def _occupancy_models(
     export: bool,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     timestamps, features, target, feature_metadata = _occupancy_rows(kth)
-    cutoff = np.quantile(timestamps.astype("datetime64[ns]").astype(np.int64), KTH_TRAIN_FRACTION)
-    train_mask = timestamps.astype("datetime64[ns]").astype(np.int64) < cutoff
+    cutoff = pd.Timestamp(feature_metadata["training_end"]).to_datetime64()
+    train_mask = timestamps < cutoff
     test_mask = ~train_mask
     if train_mask.sum() < 10 or test_mask.sum() < 10:
         raise PipelineInputError("KTH time split requires at least 10 training and 10 holdout samples.")
@@ -413,12 +422,15 @@ def _occupancy_models(
 
     labels = (test_target < 0.99).astype(np.int64)
     train_labels = (train_target < 0.99).astype(np.int64)
+    # Finite model outputs do not establish G3's external-factor and freshness coverage.
+    coverage = 0.0
     d2_result: dict[str, Any]
     if len(np.unique(train_labels)) < 2:
         d2_result = {
             "model": "D2",
             "train_rows": int(len(train_target)),
             "test_rows": int(len(test_target)),
+            "coverage": coverage,
             "gate": "FAIL",
             "artifact_exported": False,
             "blocker": "training split has only one seat-availability class",
@@ -431,7 +443,7 @@ def _occupancy_models(
         candidate_brier = float(brier_score_loss(labels, probabilities))
         baseline_brier = float(brier_score_loss(labels, baseline))
         calibration_error = _max_calibration_error(probabilities, labels)
-        coverage = float(np.isfinite(probabilities).mean())
+        finite_prediction_ratio = float(np.isfinite(probabilities).mean())
         passed = candidate_brier < baseline_brier and calibration_error <= 0.05 and coverage >= 0.90
         parity_error = None
         if passed and export:
@@ -450,6 +462,8 @@ def _occupancy_models(
             "constant_baseline_brier": baseline_brier,
             "calibration_error": calibration_error,
             "coverage": coverage,
+            "coverage_blocker": "External factors and feature freshness evidence are unavailable.",
+            "finite_prediction_ratio": finite_prediction_ratio,
             "gate": "PASS" if passed else "FAIL",
             "artifact_exported": parity_error is not None,
             "onnx_max_error": parity_error,
@@ -485,7 +499,7 @@ def run_backtest(data_dir: Path, output_dir: Path, export: bool) -> dict[str, in
             "evaluated_models": 0,
             "passed_models": 0,
             "candidate_artifacts": 0,
-            "candidate_artifacts": 0,
+            "publishable_models": 0,
             "blocked_by_quality_gates": [asdict(record) for record in quality_records if not record.passed],
             "not_trained": {
                 "B1": "No booking/check-in duration records are available in the public source datasets.",
@@ -499,7 +513,7 @@ def run_backtest(data_dir: Path, output_dir: Path, export: bool) -> dict[str, in
             "total": len(quality_records),
             "records": [asdict(record) for record in quality_records],
         })
-        return {"evaluated_models": 0, "passed_models": 0, "publishable_models": 0}
+        return {"evaluated_models": 0, "passed_models": 0, "publishable_models": 0, "candidate_artifacts": 0}
 
     demand_model = _daily_model(hkust, output_dir, export)
     occupancy_models, occupancy_features = _occupancy_models(kth, output_dir, export)
