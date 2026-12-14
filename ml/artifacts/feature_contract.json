@@ -1,0 +1,67 @@
+{
+  "model_version": "week3-2026w50",
+  "B3": {
+    "features": [
+      "previous_7_day_mean_x_weekday_0",
+      "previous_7_day_mean_x_weekday_1",
+      "previous_7_day_mean_x_weekday_2",
+      "previous_7_day_mean_x_weekday_3",
+      "previous_7_day_mean_x_weekday_4",
+      "previous_7_day_mean_x_weekday_5",
+      "previous_7_day_mean_x_weekday_6",
+      "external_in_term",
+      "external_exam",
+      "external_week_norm"
+    ],
+    "source": "HKUST daily Wi-Fi user-count proxy; All-Floors Total is the deduplicated aggregate, floor rows are never added",
+    "target": "daily distinct-user demand for All-Floors (not concurrent occupancy)"
+  },
+  "D1_D2": {
+    "zone_categories": [
+      "KTH Library",
+      "Newton",
+      "North Gallery",
+      "South Gallery",
+      "South-East Gallery",
+      "Ångdomen"
+    ],
+    "capacity_proxy": {
+      "KTH Library": 88.0,
+      "Newton": 100.0,
+      "North Gallery": 100.0,
+      "South Gallery": 100.0,
+      "South-East Gallery": 100.0,
+      "Ångdomen": 55.0
+    },
+    "training_end": "2025-05-19 07:10:34",
+    "feature_names": [
+      "current_utilization",
+      "trailing_20_observation_mean",
+      "hour_sin",
+      "hour_cos",
+      "weekday_0",
+      "weekday_1",
+      "weekday_2",
+      "weekday_3",
+      "weekday_4",
+      "weekday_5",
+      "weekday_6",
+      "zone_KTH Library",
+      "zone_Newton",
+      "zone_North Gallery",
+      "zone_South Gallery",
+      "zone_South-East Gallery",
+      "zone_Ångdomen",
+      "external_in_term",
+      "external_exam",
+      "external_week_norm"
+    ]
+  },
+  "time_split": {
+    "B3": [
+      "before 2018-09-01",
+      "2018-09-01 through 2019-06-30"
+    ],
+    "D1/D2": "chronological 70%/30% split"
+  }
+}

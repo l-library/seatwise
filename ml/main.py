@@ -41,8 +41,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--data-dir",
         type=Path,
-        default=Path(__file__).resolve().parents[1] / "docs" / "evidence",
-        help="原始数据根目录，默认使用 docs/evidence",
+        default=Path(__file__).resolve().parent / "data",
+        help="数据根目录，默认 ml/data（dataverse_files/、kth/、external/）",
     )
     parser.add_argument(
         "--output-dir",

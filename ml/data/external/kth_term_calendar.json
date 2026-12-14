@@ -1,0 +1,10 @@
+{
+  "source": "Approximate KTH term calendar for 2024-2025, hand-curated for course use; not an official KTH calendar",
+  "approximate": true,
+  "ranges": [
+    {"name": "autumn_2024", "start": "2024-08-26", "end": "2025-01-12", "phase": "in_term"},
+    {"name": "spring_2025", "start": "2025-01-13", "end": "2025-06-06", "phase": "in_term"},
+    {"name": "exam_2025", "start": "2025-05-19", "end": "2025-06-06", "phase": "exam"},
+    {"name": "summer_2025", "start": "2025-06-07", "end": "2025-08-31", "phase": "break"}
+  ]
+}

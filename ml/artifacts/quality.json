@@ -1,0 +1,79 @@
+{
+  "generated_at": "2026-12-14T10:31:34.567901+00:00",
+  "feature_as_of": "2025-07-31T17:00:45",
+  "external": {
+    "as_of": "2026-12-14",
+    "valid_until": "2027-12-31",
+    "sources": [
+      "HKUST academic calendar terms (hkust_calendar_terms.json, parsed from HKUST academic calendar)",
+      "Approximate KTH term calendar for 2024-2025 (kth_term_calendar.json, hand-curated)"
+    ],
+    "missing": [
+      "public holidays",
+      "timetable / course schedule",
+      "weather",
+      "campus events"
+    ],
+    "features": [
+      "external_in_term",
+      "external_exam",
+      "external_week_norm"
+    ]
+  },
+  "source_windows": {
+    "hkust": [
+      "2014-02-01 00:00:00",
+      "2022-05-31 00:00:00"
+    ],
+    "kth": [
+      "2024-12-09 18:16:16",
+      "2025-07-31 17:00:45"
+    ]
+  },
+  "passed": 6,
+  "total": 6,
+  "records": [
+    {
+      "dimension": "completeness",
+      "source": "HKUST + KTH",
+      "impacted_rows": 65,
+      "passed": true,
+      "disposition": "HKUST date coverage 97.99%; KTH date coverage 98.30%; 0 missing HKUST counts; 0 missing zone values; mark gaps, never interpolate."
+    },
+    {
+      "dimension": "consistency",
+      "source": "HKUST",
+      "impacted_rows": 2,
+      "passed": true,
+      "disposition": "Group-to-Total exact agreement 99.99%; use All-Floors for deduplicated total and never add floor values."
+    },
+    {
+      "dimension": "validity",
+      "source": "HKUST + KTH",
+      "impacted_rows": 2466,
+      "passed": true,
+      "disposition": "Reject missing, non-numeric, non-finite or negative HKUST counts and negative KTH counts; treat 2466 KTH capped rows as censored and exclude closed-day zeros by an explicit mask."
+    },
+    {
+      "dimension": "uniqueness",
+      "source": "HKUST + KTH",
+      "impacted_rows": 0,
+      "passed": true,
+      "disposition": "Reject duplicate (Date, Floor, User-Group) and timestamp keys; do not silently deduplicate."
+    },
+    {
+      "dimension": "timeliness",
+      "source": "HKUST + KTH",
+      "impacted_rows": 0,
+      "passed": true,
+      "disposition": "Record feature_as_of at the latest source timestamp; interval ends 2025-07-31T17:00:45."
+    },
+    {
+      "dimension": "coverage",
+      "source": "KTH + external factors",
+      "impacted_rows": 1603,
+      "passed": true,
+      "disposition": "G3 coverage 96.48%: external factors cover 96.48% of HKUST days and 100.00% of KTH slots; freshness ok (as_of 2026-12-14, valid_until 2027-12-31); missing: public holidays, timetable / course schedule, weather, campus events. Non-missing zone × 30-minute slot occupancy coverage 95.59% is diagnostic only, not G3."
+    }
+  ]
+}
