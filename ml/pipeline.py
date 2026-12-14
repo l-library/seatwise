@@ -687,10 +687,11 @@ def run_backtest(data_dir: Path, output_dir: Path, export: bool) -> dict[str, in
         "evaluated_models": len(models),
         "passed_models": sum(model["gate"] == "PASS" for model in models),
         "candidate_artifacts": sum(bool(model["artifact_exported"]) for model in models),
-        "publishable_models": 0,
+        "publishable_models": sum(bool(model["artifact_exported"]) and model["gate"] == "PASS"
+                                  for model in models),
         "assumption_models": assumptions,
         "release_blockers": [
-            "Java/Python parity must be verified against the exported candidate artifacts.",
+            "Model publication pointers require operations confirmation (UC-15).",
             "B1 and B2 need booking/check-in labels; only assumption ranges are configured and disclosed.",
         ],
         "not_trained": {

@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-14T11:40:13.690891+00:00",
+  "generated_at": "2026-12-14T11:50:48.441949+00:00",
   "model_version": "2026w50",
   "external": {
     "as_of": "2026-12-14",
@@ -153,7 +153,7 @@
   "evaluated_models": 3,
   "passed_models": 3,
   "candidate_artifacts": 3,
-  "publishable_models": 0,
+  "publishable_models": 3,
   "assumption_models": {
     "status": "ASSUMPTION_ONLY",
     "b1_stay_minutes": {
@@ -178,7 +178,7 @@
     "disclosure": "B1/B2 use assumed ranges, not observed labels; UI and reports must say so"
   },
   "release_blockers": [
-    "Java/Python parity must be verified against the exported candidate artifacts.",
+    "Model publication pointers require operations confirmation (UC-15).",
     "B1 and B2 need booking/check-in labels; only assumption ranges are configured and disclosed."
   ],
   "not_trained": {
