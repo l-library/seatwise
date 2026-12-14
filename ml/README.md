@@ -49,9 +49,20 @@ sampling completeness. Current measured coverage is ~96.5%.
 ## Artifacts
 
 Tracked files in `ml/artifacts/`: `b3-demand.onnx`, `d1-occupancy.onnx`,
-`d2-find-seat.onnx`, `feature_contract.json`, `quality.json`, `backtest.json`,
-`b1_b2_assumptions.json`. Raw data is ignored; artifacts are small and are used by
-the Java `PredictionParityTest`.
+`d2-find-seat.onnx`, `d2-find-seat-test.onnx`, `feature_contract.json`, `quality.json`,
+`backtest.json`, `b1_b2_assumptions.json`. Raw data is ignored; artifacts are small and
+are used by the Java `PredictionParityTest`.
+
+The current active versions are **link-through test versions**:
+
+```text
+b3-2026w50-test
+d1-2026w50-test
+d2-2026w50-test
+```
+
+They are not final tuned models. Future tuning adds a new ONNX file and a new
+`model_version` row; the runtime contract does not change.
 
 B1/B2 have no observed booking/check-in labels; their artifact is
 `ASSUMPTION_ONLY`, not a trained model. Do not present it as measured behaviour.

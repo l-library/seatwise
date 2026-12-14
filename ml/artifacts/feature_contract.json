@@ -1,9 +1,9 @@
 {
-  "model_version": "2026w50",
+  "model_version": "2026w50-test",
   "model_versions": {
-    "B3": "b3-2026w50",
-    "D1": "d1-2026w50",
-    "D2": "d2-2026w50"
+    "B3": "b3-2026w50-test",
+    "D1": "d1-2026w50-test",
+    "D2": "d2-2026w50-test"
   },
   "B3": {
     "features": [
