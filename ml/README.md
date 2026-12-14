@@ -26,10 +26,19 @@ uv run pytest -q
 
 Defaults: `--data-dir ml/data`, `--output-dir ml/artifacts`.
 
+## Raw data and CI
+
+CI runs `pytest` only. Raw HKUST/KTH data is not committed and is not available
+in the cloud: quality/backtest/train require the reviewer/operator to place the
+two raw datasets under `ml/data/dataverse_files/` and `ml/data/kth/`. The PR
+description must say this explicitly; `ml/data/external/` and the exported
+artifacts are committed.
+
 ## External factors
 
 - HKUST term/exam/break and week-of-term from the parsed academic calendar.
-- Approximate KTH term calendar for 2024-2025 (explicitly not official).
+- Approximate KTH term calendar for 2024-2027 (labelled approximate; KTH exam
+  periods are not modelled, `exam` is HKUST-only).
 - Public holidays, timetable, weather and campus events are **not** integrated;
   `manifest.json` lists them as missing and the report carries `external.missing`.
 
