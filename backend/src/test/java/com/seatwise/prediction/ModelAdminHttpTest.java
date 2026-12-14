@@ -65,21 +65,30 @@ class ModelAdminHttpTest {
         jdbc.update("UPDATE model_version SET status = 'ROLLED_BACK'"
                 + " WHERE family = 'FIND_SEAT' AND status = 'ACTIVE'");
         jdbc.update("UPDATE model_version SET status = 'ACTIVE'"
-                + " WHERE model_version = 'd2-2026w50'");
+                + " WHERE model_version = 'd2-2026w50-test'");
     }
 
     @Test
-    void testVersionCanBeActivatedAndItsArtifactIsLoaded() throws Exception {
+    void activeTestVersionArtifactIsLoaded() {
+        String active = jdbc.queryForObject(
+                "SELECT model_version FROM model_version WHERE family = 'FIND_SEAT'"
+                        + " AND status = 'ACTIVE'", String.class);
+        assertTrue("d2-2026w50-test".equals(active));
         assertTrue(scorer.available("d2-find-seat-test.onnx"));
-        mockMvc.perform(post("/api/v1/admin/models/d2-2026w50-test/activate")
+    }
+
+    @Test
+    void inactiveBaseVersionCanBeActivatedAndItsArtifactIsLoaded() throws Exception {
+        assertTrue(scorer.available("d2-find-seat.onnx"));
+        mockMvc.perform(post("/api/v1/admin/models/d2-2026w50/activate")
                         .header("Authorization", OPERATOR)
                         .header("Idempotency-Key", UUID.randomUUID().toString())
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"reason\":\"test same-content version\",\"confirm\":true}"))
+                        .content("{\"reason\":\"base comparison version\",\"confirm\":true}"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.model_version").value("d2-2026w50-test"))
+                .andExpect(jsonPath("$.model_version").value("d2-2026w50"))
                 .andExpect(jsonPath("$.status").value("ACTIVE"));
-        assertTrue(scorer.available("d2-find-seat-test.onnx"));
+        assertTrue(scorer.available("d2-find-seat.onnx"));
     }
 
     @Test

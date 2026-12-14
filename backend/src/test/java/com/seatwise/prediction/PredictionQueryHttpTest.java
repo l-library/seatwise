@@ -27,8 +27,8 @@ import org.springframework.test.web.servlet.MockMvc;
 class PredictionQueryHttpTest {
 
     private static final String TOKEN = "Bearer STUDENT:prediction-user";
-    private static final String D1 = "d1-2026w50";
-    private static final String D2 = "d2-2026w50";
+    private static final String D1 = "d1-2026w50-test";
+    private static final String D2 = "d2-2026w50-test";
     private static final ZoneId SHANGHAI = ZoneId.of("Asia/Shanghai");
 
     @Autowired

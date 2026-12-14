@@ -34,7 +34,7 @@ class PredictionParityTest {
         try (OnnxRuntimeScorer scorer = new OnnxRuntimeScorer(artifacts.resolve("d1-occupancy.onnx"))) {
             assertEquals(0.4f, scorer.score(D1_D2_FEATURES), 1e-3f);
         }
-        try (OnnxRuntimeScorer scorer = new OnnxRuntimeScorer(artifacts.resolve("d2-find-seat.onnx"))) {
+        try (OnnxRuntimeScorer scorer = new OnnxRuntimeScorer(artifacts.resolve("d2-find-seat-test.onnx"))) {
             assertEquals(0.9954971f, scorer.probability(D1_D2_FEATURES, 1), 1e-3f);
         }
     }

@@ -47,7 +47,7 @@ if (-not $slot -or -not $zone) { Write-Output 'no prediction rows; start backend
 
 Check 'mysql healthy' { (& $docker inspect --format '{{.State.Health.Status}}' seatwise-mysql-1) } 'healthy'
 Check 'model artifacts present' {
-    if ((Test-Path 'ml\artifacts\d1-occupancy.onnx') -and (Test-Path 'ml\artifacts\d2-find-seat.onnx') -and
+    if ((Test-Path 'ml\artifacts\d1-occupancy.onnx') -and (Test-Path 'ml\artifacts\d2-find-seat-test.onnx') -and
         (Test-Path 'ml\artifacts\feature_contract.json')) { 'ok' } else { 'missing' }
 } 'ok'
 Check 'find-seat 30m returns six fields' {
@@ -81,6 +81,9 @@ Check 'operator model list has families' {
     $families = @($doc.items | ForEach-Object { $_.family } | Sort-Object -Unique)
     if ($r.Code -eq 200 -and $families.Count -eq 3) { 'ok' } else { "HTTP $($r.Code) families=$($families.Count)" }
 } 'ok'
+Check 'active model versions are link-through test versions' {
+    (MySql "SELECT COUNT(*) FROM model_version WHERE status='ACTIVE' AND model_version LIKE '%-test'")
+} '3'
 Check 'batch rows exist' { [int](MySql "SELECT COUNT(*) FROM occupancy_prediction") -gt 0 } 'True'
 
 Check 'latency p95 under 150ms' {
