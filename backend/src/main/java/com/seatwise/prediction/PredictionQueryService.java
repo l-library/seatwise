@@ -47,7 +47,7 @@ public class PredictionQueryService {
                     "LOW", 0.0, now(), "PREDICTION_DISABLED");
         }
         ModelRepository.Row active = modelRepository.active("FIND_SEAT").orElse(null);
-        if (active == null || !scorer.available()) {
+        if (active == null || !scorer.available(active.artifactFile())) {
             return unavailable(zoneId, zoneName, start, durationMinutes, modelVersion("FIND_SEAT"),
                     "LOW", 0.0, now(), "MODEL_UNAVAILABLE");
         }
@@ -82,7 +82,7 @@ public class PredictionQueryService {
         int safeLimit = Math.max(1, Math.min(limit, 3));
         ModelRepository.Row active = modelRepository.active("FIND_SEAT").orElse(null);
         List<Map<String, Object>> items = new ArrayList<>();
-        if (properties.isEnabled() && active != null && scorer.available()) {
+        if (properties.isEnabled() && active != null && scorer.available(active.artifactFile())) {
             Map<String, Object> current = windowRow(zoneId, start, durationMinutes, active);
             List<String> candidates = jdbc.queryForList("""
                     SELECT DISTINCT zone_id FROM occupancy_prediction
@@ -149,7 +149,7 @@ public class PredictionQueryService {
             return body;
         }
         ModelRepository.Row active = modelRepository.active("OCCUPANCY").orElse(null);
-        if (active == null || !scorer.available()) {
+        if (active == null || !scorer.available(active.artifactFile())) {
             body.put("insufficient_reason", "MODEL_UNAVAILABLE");
             return body;
         }

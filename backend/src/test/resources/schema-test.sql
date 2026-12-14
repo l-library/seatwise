@@ -190,7 +190,10 @@ VALUES
      '{"g2":"PASS","g3":"PASS"}', 'd1-occupancy.onnx'),
     ('d2-2026w50', 'FIND_SEAT', 'ACTIVE', DATE '2024-12-09', DATE '2025-05-18',
      '{"brier":0.002032,"calibration_gap_pp":0.1702,"coverage":1.0}',
-     '{"g2":"PASS","g3":"PASS"}', 'd2-find-seat.onnx');
+     '{"g2":"PASS","g3":"PASS"}', 'd2-find-seat.onnx'),
+    ('d2-2026w50-test', 'FIND_SEAT', 'CANDIDATE', DATE '2024-12-09', DATE '2025-05-18',
+     '{"brier":0.002032,"calibration_gap_pp":0.1702,"coverage":1.0}',
+     '{"g2":"PASS","g3":"PASS"}', 'd2-find-seat-test.onnx');
 
 INSERT INTO policy_version (version, params, status, operator, reason)
 VALUES (

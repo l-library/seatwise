@@ -2,40 +2,39 @@ package com.seatwise.prediction;
 
 import ai.onnxruntime.OrtException;
 import jakarta.annotation.PreDestroy;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
-import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
-/** Loads the exported D1/D2 ONNX artifacts and their feature contract. */
+/** Loads feature contracts and D1/D2 ONNX artifacts by the active model version's file name. */
 @Component
 public class PredictionScorer {
 
     private static final Logger log = LoggerFactory.getLogger(PredictionScorer.class);
     private static final ZoneId SHANGHAI = ZoneId.of("Asia/Shanghai");
 
-    private final OnnxRuntimeScorer occupancy;
-    private final OnnxRuntimeScorer findSeat;
+    private final List<Path> directories;
+    private final Map<String, OnnxRuntimeScorer> artifacts = new ConcurrentHashMap<>();
     private final List<String> zoneCategories;
     private final List<String> featureNames;
 
     public PredictionScorer(PredictionProperties properties, ObjectMapper mapper) {
-        OnnxRuntimeScorer loadedOccupancy = null;
-        OnnxRuntimeScorer loadedFindSeat = null;
+        directories = candidateDirs(properties.getModelDir());
         List<String> loadedZones = List.of();
         List<String> loadedFeatures = List.of();
-        for (Path directory : candidateDirs(properties.getModelDir())) {
+        for (Path directory : directories) {
             try {
-                if (loadedOccupancy != null && loadedFindSeat != null) {
-                    break;
-                }
                 JsonNode contract = mapper.readTree(
                         directory.resolve("feature_contract.json").toFile());
                 JsonNode d1d2 = contract.path("D1_D2");
@@ -47,20 +46,15 @@ public class PredictionScorer {
                 for (JsonNode node : d1d2.path("feature_names")) {
                     names.add(node.asString());
                 }
-                loadedOccupancy = new OnnxRuntimeScorer(
-                        directory.resolve("d1-occupancy.onnx"));
-                loadedFindSeat = new OnnxRuntimeScorer(
-                        directory.resolve("d2-find-seat.onnx"));
                 loadedZones = List.copyOf(zones);
                 loadedFeatures = List.copyOf(names);
-                log.info("prediction scorer loaded D1/D2 from {}", directory);
+                log.info("prediction feature contract loaded from {}", directory);
+                break;
             } catch (Exception exception) {
-                log.warn("prediction artifacts unavailable under {}: {}", directory,
+                log.warn("feature contract unavailable under {}: {}", directory,
                         exception.getMessage());
             }
         }
-        occupancy = loadedOccupancy;
-        findSeat = loadedFindSeat;
         zoneCategories = loadedZones;
         featureNames = loadedFeatures;
     }
@@ -73,22 +67,52 @@ public class PredictionScorer {
         return dirs;
     }
 
-    public boolean available() {
-        return occupancy != null && findSeat != null && featureNames.size() == 20;
+    public boolean available(String artifactFile) {
+        if (featureNames.size() != 20 || artifactFile == null || artifactFile.isBlank()) {
+            return false;
+        }
+        try {
+            artifact(artifactFile);
+            return true;
+        } catch (RuntimeException exception) {
+            log.warn("prediction artifact unavailable: {} ({})", artifactFile,
+                    exception.getMessage());
+            return false;
+        }
     }
 
-    public float occupancy(float[] features) throws OrtException {
-        if (occupancy == null) {
-            throw new IllegalStateException("D1 model is unavailable");
-        }
-        return occupancy.score(features);
+    public float occupancy(String artifactFile, float[] features) throws OrtException {
+        return artifact(artifactFile).score(features);
     }
 
-    public float findSeatProbability(float[] features) throws OrtException {
-        if (findSeat == null) {
-            throw new IllegalStateException("D2 model is unavailable");
+    public float findSeatProbability(String artifactFile, float[] features) throws OrtException {
+        return artifact(artifactFile).probability(features, 1);
+    }
+
+    private OnnxRuntimeScorer artifact(String artifactFile) {
+        if (artifactFile == null || artifactFile.isBlank()
+                || !Path.of(artifactFile).getFileName().toString().equals(artifactFile)
+                || ".".equals(artifactFile) || "..".equals(artifactFile)) {
+            throw new IllegalArgumentException("invalid model artifact file: " + artifactFile);
         }
-        return findSeat.probability(features, 1);
+        return artifacts.computeIfAbsent(artifactFile, this::loadArtifact);
+    }
+
+    private OnnxRuntimeScorer loadArtifact(String artifactFile) {
+        for (Path directory : directories) {
+            Path path = directory.resolve(artifactFile);
+            if (!Files.isRegularFile(path)) {
+                continue;
+            }
+            try {
+                OnnxRuntimeScorer scorer = new OnnxRuntimeScorer(path);
+                log.info("prediction artifact loaded from {}", path);
+                return scorer;
+            } catch (Exception exception) {
+                throw new IllegalStateException("cannot load " + path, exception);
+            }
+        }
+        throw new IllegalStateException("model artifact not found: " + artifactFile);
     }
 
     public List<String> zoneCategories() {
@@ -109,15 +133,13 @@ public class PredictionScorer {
 
     @PreDestroy
     public void close() {
-        try {
-            if (occupancy != null) {
-                occupancy.close();
+        for (OnnxRuntimeScorer scorer : artifacts.values()) {
+            try {
+                scorer.close();
+            } catch (OrtException exception) {
+                log.warn("prediction scorer close failed: {}", exception.getMessage());
             }
-            if (findSeat != null) {
-                findSeat.close();
-            }
-        } catch (OrtException exception) {
-            log.warn("prediction scorer close failed: {}", exception.getMessage());
         }
+        artifacts.clear();
     }
 }

@@ -1,5 +1,6 @@
 package com.seatwise.prediction;
 
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
@@ -8,6 +9,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import java.time.LocalDate;
 import java.util.UUID;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -17,7 +19,6 @@ import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
-import org.springframework.test.web.servlet.MvcResult;
 
 @SpringBootTest(properties = {
         "spring.datasource.url=jdbc:h2:mem:model-admin;MODE=MySQL;DB_CLOSE_DELAY=-1;LOCK_TIMEOUT=10000",
@@ -35,6 +36,9 @@ class ModelAdminHttpTest {
 
     @Autowired
     private JdbcTemplate jdbc;
+
+    @Autowired
+    private PredictionScorer scorer;
 
     @BeforeEach
     void setUp() {
@@ -56,6 +60,28 @@ class ModelAdminHttpTest {
                 "{\"g2\":\"FAIL\",\"g3\":\"PASS\"}", "d2-find-seat.onnx");
     }
 
+    @AfterEach
+    void resetActiveFindSeat() {
+        jdbc.update("UPDATE model_version SET status = 'ROLLED_BACK'"
+                + " WHERE family = 'FIND_SEAT' AND status = 'ACTIVE'");
+        jdbc.update("UPDATE model_version SET status = 'ACTIVE'"
+                + " WHERE model_version = 'd2-2026w50'");
+    }
+
+    @Test
+    void testVersionCanBeActivatedAndItsArtifactIsLoaded() throws Exception {
+        assertTrue(scorer.available("d2-find-seat-test.onnx"));
+        mockMvc.perform(post("/api/v1/admin/models/d2-2026w50-test/activate")
+                        .header("Authorization", OPERATOR)
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"reason\":\"test same-content version\",\"confirm\":true}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.model_version").value("d2-2026w50-test"))
+                .andExpect(jsonPath("$.status").value("ACTIVE"));
+        assertTrue(scorer.available("d2-find-seat-test.onnx"));
+    }
+
     @Test
     void modelListRequiresOperatorAndReturnsSeedFamilies() throws Exception {
         mockMvc.perform(get("/api/v1/admin/models").header("Authorization", STUDENT))
@@ -72,15 +98,14 @@ class ModelAdminHttpTest {
     void operatorCanActivateCandidateAndReplaySameKey() throws Exception {
         String key = UUID.randomUUID().toString();
         String body = "{\"reason\":\"test candidate\",\"confirm\":true}";
-        MvcResult first = mockMvc.perform(post("/api/v1/admin/models/d2-2026w49/activate")
+        mockMvc.perform(post("/api/v1/admin/models/d2-2026w49/activate")
                         .header("Authorization", OPERATOR)
                         .header("Idempotency-Key", key)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.model_version").value("d2-2026w49"))
-                .andExpect(jsonPath("$.status").value("ACTIVE"))
-                .andReturn();
+                .andExpect(jsonPath("$.status").value("ACTIVE"));
 
         mockMvc.perform(post("/api/v1/admin/models/d2-2026w49/activate")
                         .header("Authorization", OPERATOR)

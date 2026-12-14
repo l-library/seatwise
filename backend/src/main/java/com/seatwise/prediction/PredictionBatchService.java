@@ -74,12 +74,14 @@ public class PredictionBatchService {
     }
 
     public int runBatch() {
-        if (!enabled || readOnly == null || !scorer.available()) {
+        if (!enabled || readOnly == null) {
             return 0;
         }
         ModelRepository.Row d1 = modelRepository.active("OCCUPANCY").orElse(null);
         ModelRepository.Row d2 = modelRepository.active("FIND_SEAT").orElse(null);
-        if (d1 == null || d2 == null) {
+        if (d1 == null || d2 == null
+                || !scorer.available(d1.artifactFile())
+                || !scorer.available(d2.artifactFile())) {
             return 0;
         }
         List<Map<String, Object>> zones = readOnly.queryForList(
@@ -119,8 +121,9 @@ public class PredictionBatchService {
                 double coverage = features.availability(slot);
                 nowCoverage = coverage;
                 try {
-                    double probability = clamp(scorer.findSeatProbability(vector));
-                    double occupancy = clamp(scorer.occupancy(vector));
+                    double probability = clamp(scorer.findSeatProbability(
+                            d2.artifactFile(), vector));
+                    double occupancy = clamp(scorer.occupancy(d1.artifactFile(), vector));
                     rows.add(row(zoneId, slot, d2.modelVersion(), band(probability),
                             probability, coverage, now));
                     rows.add(row(zoneId, slot, d1.modelVersion(), occupancyBand(occupancy),
