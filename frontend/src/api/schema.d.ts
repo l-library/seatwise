@@ -114,9 +114,9 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * 找座概率（未验证）
-         * @description 状态：未验证（契约未与实现联调）。
-         *     D2 输出必须带齐 7.1.4 六项：zone / slot / feature_as_of / model_version / band / coverage。
+         * 找座概率
+         * @description D2 输出必须带齐 7.1.4 六项：zone / slot / feature_as_of / model_version / band / coverage。
+         *     30 分钟窗口给出数值概率；更长窗口只在全部半小时行都存在时给出保守分档， probability 为 null（不做未校准的逐段概率相乘）。
          *     数据不足或模型不可用时 available=false、probability=null，页面不显示数字（API.md 1.8）。
          *     proxy_metric=true 表示特征含 WiFi/门禁推断值，界面须标「估算」（R12）。
          */
@@ -137,8 +137,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * 错峰与换座候选（未验证）
-         * @description 状态：未验证（契约未与实现联调）。返回 ≤ 3 个候选区域，每个带概率、步行距离与一句依据（UC-09）。
+         * 错峰与换座候选
+         * @description 返回 ≤ 3 个候选区域，每个带概率、步行距离与一句依据（UC-09）。步行距离来自部署配置的近似值，未接入路径规划；未配置距离的区域不进入候选。
          */
         get: operations["listAlternatives"];
         put?: never;
@@ -157,8 +157,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * 占用轨迹（未验证）
-         * @description 状态：未验证（契约未与实现联调）。30 分钟粒度的 D1 占用轨迹，供座位图做热度底色。
+         * 占用轨迹
+         * @description 30 分钟粒度的 D1 占用轨迹，供座位图做热度底色。
          */
         get: operations["occupancyTimeline"];
         put?: never;
@@ -929,8 +929,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * 模型版本列表（未验证）
-         * @description 状态：未验证（契约未与实现联调）。训练由 ml 侧命令行执行，契约里只有 activate 一个生效入口。
+         * 模型版本列表
+         * @description 训练由 ml 侧命令行执行，契约里只有 activate 一个生效入口。
          */
         get: operations["listModels"];
         put?: never;
@@ -951,8 +951,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * 切换生效模型（未验证）
-         * @description 状态：未验证（契约未与实现联调）。仅 OPERATOR 可按目标模型的 family 切换该族指针，不影响其他族。服务端校验该族全部发布闸门，未通过返回 400 VALIDATION_FAILED；前端不根据指标自行判定。回滚同样校验闸门，≤ 10 分钟（SRS 7.3.5）。同一逻辑重试复用 Idempotency-Key，返回首次 snapshot；不同 actor 403，同 key 改目标或 reason/confirm 返回 400，均无副作用。
+         * 切换生效模型
+         * @description 仅 OPERATOR 可按目标模型的 family 切换该族指针，不影响其他族。服务端校验该族全部发布闸门，未通过返回 400 VALIDATION_FAILED；前端不根据指标自行判定。回滚同样校验闸门，≤ 10 分钟（SRS 7.3.5）。同一逻辑重试复用 Idempotency-Key，返回首次 snapshot；不同 actor 403，同 key 改目标或 reason/confirm 返回 400，均无副作用。
          */
         post: operations["activateModel"];
         delete?: never;
@@ -1191,7 +1191,7 @@ export interface components {
              * @example 2026-11-23T09:45:00+08:00
              */
             feature_as_of: string;
-            /** @example d2-2026w47 */
+            /** @example d2-2026w50 */
             model_version: string;
             band: components["schemas"]["Band"];
             /** @example 0.94 */
@@ -1787,7 +1787,7 @@ export interface components {
         ModelStatus: "CANDIDATE" | "ACTIVE" | "ROLLED_BACK";
         ModelInfo: {
             family: components["schemas"]["ModelFamily"];
-            /** @example d2-2026w47 */
+            /** @example d2-2026w50 */
             model_version: string;
             trained_on?: {
                 /** Format: date */
@@ -1837,7 +1837,7 @@ export interface components {
         Flags: {
             /** @example 12 */
             policy_version: number;
-            /** @example d2-2026w47 */
+            /** @example d2-2026w50 */
             model_version: string | null;
             feature_flag: components["schemas"]["FeatureFlags"];
         };

@@ -148,6 +148,8 @@
 
 `available: false` 时六个口径字段照常返回，`probability` 为 `null`。`coverage < 0.90` 同样不得展示预测数字；G2 未通过但 G3 通过时可保持 `available: true`、`probability: null`，只显示分档。
 
+第三周实现口径：30 分钟窗口返回数值概率；更长的窗口只在所有半小时行都存在时返回保守分档，`probability` 为 `null`，不做未校准的逐段概率相乘。步行距离来自部署配置的近似值，未配置距离的区域不进入候选。模型版本列表与切换接口按模型族维护生效指针；训练仍由离线 `ml` 流程执行。
+
 ## 2 端点总表
 
 | 方法 | 路径 | 角色 | 用例 | 周 |
@@ -244,14 +246,14 @@
 
 `status` 取 `AVAILABLE`、`BOOKED`（含暂离）、`CLOSED`（闭馆或停用）。超额准入放开时 `quota` 大于 1.0，座位状态不变。
 
-`GET /zones/{zone_id}/find-seat-probability?slot_start=...&duration_minutes=120`，D2 的输出必须带齐 7.1.4 的六项：
+`GET /zones/{zone_id}/find-seat-probability?slot_start=...&duration_minutes=30`，D2 的输出必须带齐 7.1.4 的六项：
 
 ```json
 {
   "zone": { "id": "zn_east", "name": "东区" },
-  "slot": { "start": "2026-11-23T10:00:00+08:00", "end": "2026-11-23T12:00:00+08:00" },
+  "slot": { "start": "2026-11-23T10:00:00+08:00", "end": "2026-11-23T10:30:00+08:00" },
   "feature_as_of": "2026-11-23T09:45:00+08:00",
-  "model_version": "d2-2026w47",
+  "model_version": "d2-2026w50",
   "band": "HIGH",
   "coverage": 0.94,
   "available": true,
@@ -264,16 +266,16 @@
 
 `context.data_sources` 与 `context.assumptions` 必填，说明聚合数据来源及假设，不得包含个人身份或他人预约。B2 缺真实标签时须声明假设区间来自离线配置，而不是实测。`band` 取 `LOW`、`MEDIUM`、`HIGH`，G2 未通过时只给 `band`，`probability` 为 `null`。`proxy_metric: true` 表示这个概率吃的特征里有 WiFi 或门禁推断值（R12），界面要标「估算」。
 
-`GET /zones/{zone_id}/alternatives?slot_start=...&duration_minutes=120&limit=3` 返回 ≤ 3 个候选区域，每个带概率、步行距离与一句依据（C2）：
+`GET /zones/{zone_id}/alternatives?slot_start=...&duration_minutes=30&limit=3` 返回 ≤ 3 个候选区域，每个带概率、步行距离与一句依据（C2）：
 
 ```json
 {
   "items": [
     {
       "zone": { "id": "zn_north", "name": "北区" },
-      "slot": { "start": "2026-11-23T10:00:00+08:00", "end": "2026-11-23T12:00:00+08:00" },
+      "slot": { "start": "2026-11-23T10:00:00+08:00", "end": "2026-11-23T10:30:00+08:00" },
       "feature_as_of": "2026-11-23T09:45:00+08:00",
-      "model_version": "d2-2026w47",
+      "model_version": "d2-2026w50",
       "band": "MEDIUM",
       "coverage": 0.91,
       "available": true,
@@ -479,7 +481,7 @@
   "direction_only": false,
   "coverage": 0.94,
   "data_notes": ["2026-10-03 闭馆，已剔除"],
-  "model_version": "d2-2026w47",
+  "model_version": "d2-2026w50",
   "created_at": "2026-11-23T14:02:10+08:00"
 }
 ```
@@ -496,7 +498,7 @@
 {
   "items": [
     {
-      "model_version": "b3-2026w47",
+      "model_version": "b3-2026w50",
       "family": "DAILY_DEMAND",
       "trained_on": { "from": "2014-02-01", "to": "2022-05-31" },
       "status": "ACTIVE",
@@ -504,7 +506,7 @@
       "gates": { "g1": "PASS" }
     },
     {
-      "model_version": "d2-2026w47",
+      "model_version": "d2-2026w50",
       "family": "FIND_SEAT",
       "trained_on": { "from": "2024-12-09", "to": "2025-07-31" },
       "status": "ACTIVE",
@@ -526,7 +528,7 @@
 ```json
 {
   "policy_version": 12,
-  "model_version": "d2-2026w47",
+  "model_version": "d2-2026w50",
   "feature_flag": { "prediction": true, "waitlist": true, "oversell": false, "llm": false }
 }
 ```

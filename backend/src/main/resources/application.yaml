@@ -21,3 +21,17 @@ seatwise:
       interval-ms: 15000
     oversell:
       enabled: false
+  prediction:
+    enabled: ${SEATWISE_PREDICTION_ENABLED:true}
+    interval-ms: 900000
+    initial-delay-ms: 20000
+    lookahead-slots: 48
+    max-age-minutes: 120
+    model-dir: ${SEATWISE_ML_ARTIFACTS:../ml/artifacts}
+    calendar-dir: ${SEATWISE_ML_EXTERNAL:../ml/data/external}
+    readonly-url: ${SPRING_DATASOURCE_URL:jdbc:mysql://localhost:3306/seatwise}
+    readonly-username: ${SEATWISE_RO_USERNAME:seatwise_ro}
+    readonly-password: ${SEATWISE_RO_PASSWORD:}
+    walking-minutes:
+      zn_east: 4
+      zn_north: 7
