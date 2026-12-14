@@ -3,7 +3,7 @@
   "valid_until": "2027-12-31",
   "sources": [
     "HKUST academic calendar terms (hkust_calendar_terms.json, parsed from HKUST academic calendar)",
-    "Approximate KTH term calendar for 2024-2025 (kth_term_calendar.json, hand-curated)"
+    "Approximate KTH term calendar for 2024-2027 (kth_term_calendar.json, hand-curated; includes 2026-2027 runtime coverage)"
   ],
   "missing": [
     "public holidays",
@@ -11,5 +11,5 @@
     "weather",
     "campus events"
   ],
-  "note": "External features are limited to term phase and week-of-term; missing sources are declared, not fabricated. Coverage counts only dates covered by these calendars and within valid_until."
+  "note": "External features are limited to term phase and week-of-term; missing sources are declared, not fabricated. Coverage counts only dates covered by these calendars and within valid_until. The KTH calendar is extended through 2027 as a labelled runtime approximation."
 }

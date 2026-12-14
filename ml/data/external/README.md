@@ -18,8 +18,10 @@ ml/data/
 - **HKUST**: `AcademicCalendarPort.phaseOf(date)`-equivalent features: `in_term`, `exam`,
   `week_of_term_norm`. Term/exam/break dates come from `hkust_calendar_terms.json`.
 - **KTH**: the same three features from an **approximate** KTH term calendar
-  (`kth_term_calendar.json`); it is hand-curated for the 2024-2025 data window and is
-  explicitly labelled approximate.
+  (`kth_term_calendar.json`); it is hand-curated for 2024-2027 (the 2024-2025 data
+  window plus a labelled 2026-2027 runtime approximation) and is explicitly
+  labelled approximate. KTH exam periods are not modelled; `exam` is an
+  HKUST-only feature.
 - **Coverage (G3)**: fraction of zone × 30-minute samples whose date is covered by the
   corresponding calendar, plus the manifest `valid_until` freshness check. The exact
   target is ≥ 90%; sampling completeness alone is never used as coverage.

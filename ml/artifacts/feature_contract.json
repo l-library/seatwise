@@ -1,5 +1,10 @@
 {
-  "model_version": "week3-2026w50",
+  "model_version": "2026w50",
+  "model_versions": {
+    "B3": "b3-2026w50",
+    "D1": "d1-2026w50",
+    "D2": "d2-2026w50"
+  },
   "B3": {
     "features": [
       "previous_7_day_mean_x_weekday_0",

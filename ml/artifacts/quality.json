@@ -1,12 +1,12 @@
 {
-  "generated_at": "2026-12-14T10:31:34.567901+00:00",
+  "generated_at": "2026-12-14T11:39:10.847682+00:00",
   "feature_as_of": "2025-07-31T17:00:45",
   "external": {
     "as_of": "2026-12-14",
     "valid_until": "2027-12-31",
     "sources": [
       "HKUST academic calendar terms (hkust_calendar_terms.json, parsed from HKUST academic calendar)",
-      "Approximate KTH term calendar for 2024-2025 (kth_term_calendar.json, hand-curated)"
+      "Approximate KTH term calendar for 2024-2027 (kth_term_calendar.json, hand-curated; includes 2026-2027 runtime coverage)"
     ],
     "missing": [
       "public holidays",

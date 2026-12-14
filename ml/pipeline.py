@@ -24,7 +24,10 @@ KTH_PARQUET = Path("kth") / "kth_library_occupancy.parquet"
 HKUST_HOLDOUT_START = pd.Timestamp("2018-09-01")
 HKUST_HOLDOUT_END = pd.Timestamp("2019-07-01")
 KTH_TRAIN_FRACTION = 0.70
-MODEL_VERSION = "week3-2026w50"
+MODEL_VERSION = "2026w50"
+B3_MODEL_VERSION = f"b3-{MODEL_VERSION}"
+D1_MODEL_VERSION = f"d1-{MODEL_VERSION}"
+D2_MODEL_VERSION = f"d2-{MODEL_VERSION}"
 EXTERNAL_FEATURES = ["external_in_term", "external_exam", "external_week_norm"]
 
 
@@ -488,6 +491,7 @@ def _daily_model(hkust: pd.DataFrame, output_dir: Path, export: bool,
         )
     return {
         "model": "B3",
+        "model_version": B3_MODEL_VERSION,
         "train_rows": int(len(training)),
         "test_rows": int(len(testing)),
         "test_window": [str(testing["Date"].min().date()), str(testing["Date"].max().date())],
@@ -545,6 +549,7 @@ def _occupancy_models(
     if len(np.unique(train_labels)) < 2:
         d2_result = {
             "model": "D2",
+            "model_version": D2_MODEL_VERSION,
             "train_rows": int(len(train_target)),
             "test_rows": int(len(test_target)),
             "coverage": coverage,
@@ -573,6 +578,7 @@ def _occupancy_models(
             )
         d2_result = {
             "model": "D2",
+            "model_version": D2_MODEL_VERSION,
             "train_rows": int(len(train_target)),
             "test_rows": int(len(test_target)),
             "brier": candidate_brier,
@@ -590,6 +596,7 @@ def _occupancy_models(
     return [
         {
             "model": "D1",
+            "model_version": D1_MODEL_VERSION,
             "train_rows": int(train_mask.sum()),
             "test_rows": int(test_mask.sum()),
             "test_window": [str(pd.Timestamp(timestamps[test_mask].min())), str(pd.Timestamp(timestamps[test_mask].max()))],
@@ -650,6 +657,11 @@ def run_backtest(data_dir: Path, output_dir: Path, export: bool) -> dict[str, in
     if export:
         _write_json(output_dir / "feature_contract.json", {
             "model_version": MODEL_VERSION,
+            "model_versions": {
+                "B3": B3_MODEL_VERSION,
+                "D1": D1_MODEL_VERSION,
+                "D2": D2_MODEL_VERSION,
+            },
             "B3": {
                 "features": [f"previous_7_day_mean_x_weekday_{day}" for day in range(7)] + EXTERNAL_FEATURES,
                 "source": "HKUST daily Wi-Fi user-count proxy; All-Floors Total is the deduplicated aggregate, floor rows are never added",

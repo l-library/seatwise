@@ -44,11 +44,15 @@ class ExternalFactors:
             return False, [0.0, 0.0, 0.0]
         phase = "break"
         term_start = None
-        for item in ranges:
-            if item.start <= day <= item.end:
-                phase = item.phase
-                term_start = item.term_start
-                break
+        selected = next(
+            (item for item in ranges
+             if item.phase == "exam" and item.start <= day <= item.end), None)
+        if selected is None:
+            selected = next(
+                (item for item in ranges if item.start <= day <= item.end), None)
+        if selected is not None:
+            phase = selected.phase
+            term_start = selected.term_start
         in_term = 1.0 if phase == "in_term" else 0.0
         exam = 1.0 if phase == "exam" else 0.0
         week = 0.0
@@ -96,12 +100,21 @@ def _parse_hkust_calendar(path: Path) -> tuple[TermRange, ...]:
 
 def _parse_kth_calendar(path: Path) -> tuple[TermRange, ...]:
     raw = json.loads(path.read_text(encoding="utf-8"))
-    ranges: list[TermRange] = []
+    parsed: list[tuple[date, date, str]] = []
     for term in raw.get("ranges", []):
-        start = date.fromisoformat(term["start"])
-        end = date.fromisoformat(term["end"])
-        ranges.append(TermRange(start, end, term["phase"], start))
-    ranges.sort(key=lambda item: item.start)
+        parsed.append((date.fromisoformat(term["start"]), date.fromisoformat(term["end"]),
+                       term["phase"]))
+    parsed.sort(key=lambda item: item[0])
+    ranges: list[TermRange] = []
+    for index, (start, end, phase) in enumerate(parsed):
+        term_start = start
+        if phase == "exam":
+            for prior_start, _, prior_phase in reversed(parsed[:index]):
+                if prior_phase == "in_term" and prior_start <= start:
+                    term_start = prior_start
+                    break
+        ranges.append(TermRange(start, end, phase, term_start))
+    return tuple(ranges)
     return tuple(ranges)
 
 
