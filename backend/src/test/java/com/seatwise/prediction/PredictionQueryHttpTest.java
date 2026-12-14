@@ -77,7 +77,7 @@ class PredictionQueryHttpTest {
     }
 
     @Test
-    void longerWindowReturnsOnlyConservativeBand() throws Exception {
+    void longerWindowMultipliesHalfHourTestProbabilities() throws Exception {
         insert("zn_east", start, D2, "HIGH", 0.80, 0.95, now());
         insert("zn_east", start.plusMinutes(30), D2, "MEDIUM", 0.60, 0.94, now());
 
@@ -87,14 +87,31 @@ class PredictionQueryHttpTest {
                         .param("duration_minutes", "60"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.available").value(true))
-                .andExpect(jsonPath("$.probability").value(org.hamcrest.Matchers.nullValue()))
+                .andExpect(jsonPath("$.probability").value(0.48))
                 .andExpect(jsonPath("$.band").value("MEDIUM"))
                 .andExpect(jsonPath("$.coverage").value(0.94));
     }
 
     @Test
+    void twoHourWindowAlsoHasNumericTestProbability() throws Exception {
+        insert("zn_east", start, D2, "HIGH", 0.80, 0.95, now());
+        insert("zn_east", start.plusMinutes(30), D2, "MEDIUM", 0.70, 0.95, now());
+        insert("zn_east", start.plusMinutes(60), D2, "MEDIUM", 0.60, 0.95, now());
+        insert("zn_east", start.plusMinutes(90), D2, "LOW", 0.50, 0.95, now());
+
+        mockMvc.perform(get("/api/v1/zones/zn_east/find-seat-probability")
+                        .header("Authorization", TOKEN)
+                        .param("slot_start", local(start))
+                        .param("duration_minutes", "120"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.available").value(true))
+                .andExpect(jsonPath("$.probability").value(0.168))
+                .andExpect(jsonPath("$.band").value("LOW"));
+    }
+
+    @Test
     void coverageBelowGateHidesProbability() throws Exception {
-        insert("zn_east", start, D2, "MEDIUM", 0.70, 0.89, now());
+        insert("zn_east", start, D2, "MEDIUM", 0.65, 0.89, now());
 
         mockMvc.perform(get("/api/v1/zones/zn_east/find-seat-probability")
                         .header("Authorization", TOKEN)

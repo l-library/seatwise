@@ -116,7 +116,7 @@ export interface paths {
         /**
          * 找座概率
          * @description D2 输出必须带齐 7.1.4 六项：zone / slot / feature_as_of / model_version / band / coverage。
-         *     30 分钟窗口给出数值概率；更长窗口只在全部半小时行都存在时给出保守分档， probability 为 null（不做未校准的逐段概率相乘）。
+         *     30 分钟窗口给出数值概率；更长窗口也返回数值，按全部半小时 test 模型概率的乘积 计算，作为本轮链路联调的未校准时窗估计（不是最终时长校准结果）。
          *     数据不足或模型不可用时 available=false、probability=null，页面不显示数字（API.md 1.8）。
          *     proxy_metric=true 表示特征含 WiFi/门禁推断值，界面须标「估算」（R12）。
          */

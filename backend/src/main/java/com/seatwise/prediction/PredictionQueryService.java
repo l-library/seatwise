@@ -208,9 +208,10 @@ public class PredictionQueryService {
             return null;
         }
         double coverage = 1.0;
+        double probability = 1.0;
+        boolean probabilityAvailable = true;
         LocalDateTime featureAsOf = null;
-        String band = "HIGH";
-        Map<String, Object> first = rows.get(0);
+        String fallbackBand = "HIGH";
         for (int index = 0; index < periods; index++) {
             Map<String, Object> row = rows.get(index);
             if (!toLocal(row.get("slot_start")).equals(start.plusMinutes((long) SLOT_MINUTES * index))) {
@@ -221,12 +222,18 @@ public class PredictionQueryService {
             if (featureAsOf == null || rowAsOf.isAfter(featureAsOf)) {
                 featureAsOf = rowAsOf;
             }
-            band = lowerBand(band, String.valueOf(row.get("band")));
+            fallbackBand = lowerBand(fallbackBand, String.valueOf(row.get("band")));
+            Object stored = row.get("probability");
+            if (stored == null) {
+                probabilityAvailable = false;
+            } else {
+                probability *= ((Number) stored).doubleValue();
+            }
         }
+        Double windowProbability = probabilityAvailable ? round(probability) : null;
         Map<String, Object> combined = new LinkedHashMap<>();
-        combined.put("probability", periods == 1 && first.get("probability") != null
-                ? first.get("probability") : null);
-        combined.put("band", band);
+        combined.put("probability", windowProbability);
+        combined.put("band", windowProbability == null ? fallbackBand : bandOf(windowProbability));
         combined.put("coverage", coverage);
         combined.put("feature_as_of", featureAsOf);
         return combined;
@@ -304,9 +311,11 @@ public class PredictionQueryService {
         List<String> missing = calendar.missing();
         String assumptions = "Model transfer from KTH is a course-level proxy; campus zones use "
                 + "a zero zone prior because the training zone categories are KTH areas; "
-                + "30-minute probabilities are numeric, longer windows return only a conservative "
-                + "band (not a multiplied probability); walking minutes come from configured "
-                + "approximations; B1/B2 are assumptions, not measured labels"
+                + "30-minute probabilities come from the active test model and longer windows "
+                + "multiply the half-hour probabilities (an intentionally uncalibrated test-only "
+                + "window estimate; future tuned ONNX can replace the model without changing the "
+                + "API); walking minutes come from configured approximations; B1/B2 are "
+                + "assumptions, not measured labels"
                 + (missing.isEmpty() ? "." : "; missing external sources: "
                 + String.join(", ", missing) + ".");
         Map<String, Object> context = new LinkedHashMap<>();
@@ -344,6 +353,17 @@ public class PredictionQueryService {
                     + current.get("band") + "）";
         }
         return "同模型同时段预测可用性排名靠前";
+    }
+
+    private static String bandOf(double probability) {
+        if (probability < 0.4) {
+            return "LOW";
+        }
+        return probability < 0.7 ? "MEDIUM" : "HIGH";
+    }
+
+    private static double round(double value) {
+        return Math.round(value * 10_000.0) / 10_000.0;
     }
 
     private static String lowerBand(String left, String right) {

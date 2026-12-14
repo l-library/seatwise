@@ -57,10 +57,10 @@ Check 'find-seat 30m returns six fields' {
         $doc.model_version -and $doc.band -and $null -ne $doc.coverage -and $doc.context.data_sources -and
         $doc.available -eq $true -and $null -ne $doc.probability) { 'ok' } else { "HTTP $($r.Code)" }
 } 'ok'
-Check 'find-seat 60m returns conservative band only' {
+Check 'find-seat 60m multiplies half-hour test probabilities' {
     $r = Http "/zones/$zone/find-seat-probability?slot_start=$slot&duration_minutes=60" 'STUDENT:u2023011'
     $doc = $r.Body | ConvertFrom-Json
-    if ($r.Code -eq 200 -and $doc.available -eq $true -and $null -eq $doc.probability -and $doc.band) { 'ok' } else { "HTTP $($r.Code) available=$($doc.available)" }
+    if ($r.Code -eq 200 -and $doc.available -eq $true -and $null -ne $doc.probability -and $doc.band) { 'ok' } else { "HTTP $($r.Code) available=$($doc.available)" }
 } 'ok'
 Check 'unknown zone -> 404' {
     (Http "/zones/zn_missing/find-seat-probability?slot_start=$slot&duration_minutes=30" 'STUDENT:u2023011').Code
