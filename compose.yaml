@@ -1,4 +1,34 @@
 services:
+  web:
+    build: ./frontend
+    ports:
+      - "${WEB_HOST:-127.0.0.1}:${WEB_PORT:-8080}:80"
+    depends_on:
+      api:
+        condition: service_healthy
+
+  api:
+    build: ./backend
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/seatwise
+      SPRING_DATASOURCE_USERNAME: seatwise_app
+      SPRING_DATASOURCE_PASSWORD: ${SEATWISE_WRITE_PASSWORD:?Set SEATWISE_WRITE_PASSWORD in .env}
+      SPRING_FLYWAY_USER: seatwise_migrator
+      SPRING_FLYWAY_PASSWORD: ${SEATWISE_MIGRATOR_PASSWORD:?Set SEATWISE_MIGRATOR_PASSWORD in .env}
+      SEATWISE_RO_PASSWORD: ${SEATWISE_RO_PASSWORD:?Set SEATWISE_RO_PASSWORD in .env}
+      SEATWISE_SEAT_CODE_SECRET: ${SEATWISE_SEAT_CODE_SECRET:?Set SEATWISE_SEAT_CODE_SECRET in .env}
+      SEATWISE_ML_ARTIFACTS: /opt/seatwise/artifacts
+      SEATWISE_ML_EXTERNAL: /opt/seatwise/external
+      SEATWISE_PREDICTION_ENABLED: ${SEATWISE_PREDICTION_ENABLED:-true}
+      # Only one API instance runs jobs until a dedicated worker is deployed.
+      SEATWISE_BOOKING_WORKER_ENABLED: "true"
+    volumes:
+      - ${ML_ARTIFACTS_DIR:-./ml/artifacts}:/opt/seatwise/artifacts:ro
+      - ${ML_EXTERNAL_DIR:-./ml/data/external}:/opt/seatwise/external:ro
+    depends_on:
+      mysql:
+        condition: service_healthy
+
   mysql:
     image: mysql:8.4
     environment:
