@@ -12,6 +12,9 @@ const navIcons = {
   '/admin': ChartNoAxesCombined,
   '/admin/facilities': LayoutGrid,
   '/admin/policies': SlidersHorizontal,
+  '/admin/simulations': ChartNoAxesCombined,
+  '/ops': SlidersHorizontal,
+  '/ops/controls': ShieldCheck,
   '/admin/appeals': Gavel,
 }
 

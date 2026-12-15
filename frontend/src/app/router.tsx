@@ -18,6 +18,7 @@ export const routes: RouteObject[] = [
   { path: '/login', Component: LoginPage },
   {
     Component: SessionBoundary,
+    HydrateFallback: () => <p role="status">正在加载页面…</p>,
     children: [
       {
         path: '/student', Component: StudentShell,
@@ -33,10 +34,12 @@ export const routes: RouteObject[] = [
           { index: true, Component: OverviewPage },
           { path: 'facilities', Component: FacilitiesPage },
           { path: 'policies', Component: PolicyPage },
+          { path: 'simulations', lazy: async () => ({ Component: (await import('../pages/admin/SimulationPage')).default }) },
           { path: 'appeals', Component: AdminAppealsPage },
         ],
       },
       { path: '/ops', Component: OpsShell },
+      { path: '/ops/controls', lazy: async () => ({ Component: (await import('../pages/OpsControlsPage')).default }) },
     ],
   },
   { path: '*', Component: NotFoundPage },

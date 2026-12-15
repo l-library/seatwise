@@ -331,7 +331,7 @@ body {
 
   .sw-login-hero {
     @apply relative flex h-24 items-center justify-between overflow-hidden px-5 text-white sm:h-28 sm:px-8 lg:h-auto lg:flex-col lg:px-10 lg:py-8;
-    background: linear-gradient(145deg, #1e3a8a 0%, #3b82f6 55%, #93c5fd 100%);
+    background: linear-gradient(145deg, #1e3a8a 0%, #1e40af 55%, #1d4ed8 100%);
   }
 
   .sw-login-hero > :first-child {

@@ -110,5 +110,5 @@ function Models() {
 }
 export default function OpsShell() {
   if (readSession()?.role !== 'OPERATOR') return <ForbiddenPage />
-  return <PageFrame title="运维端"><Models /></PageFrame>
+  return <PageFrame title="运维端" links={[{ to: '/ops', label: '模型运维' }, { to: '/ops/controls', label: '开关与告警' }]}><Models /></PageFrame>
 }

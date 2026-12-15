@@ -7,6 +7,7 @@ const links = [
   { to: '/admin', label: '运营看板' },
   { to: '/admin/facilities', label: '区域与座位' },
   { to: '/admin/policies', label: '治理政策' },
+  { to: '/admin/simulations', label: '政策模拟' },
   { to: '/admin/appeals', label: '申诉处理' },
 ]
 
