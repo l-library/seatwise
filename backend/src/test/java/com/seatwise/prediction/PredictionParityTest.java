@@ -17,7 +17,8 @@ class PredictionParityTest {
     @Test
     void scoresExportedCandidateAndPersistenceArtifactsWithinPythonParityTolerance()
             throws IOException, OrtException {
-        Path artifacts = Path.of(System.getProperty("seatwise.ml.artifacts", "../ml/artifacts"));
+        Path artifacts = PredictionScorer.resolveModelDirectory(
+                Path.of(System.getProperty("seatwise.ml.artifacts", "../ml/artifacts")));
         assumeTrue(Files.isDirectory(artifacts), "ML artifacts not present at " + artifacts);
 
         Map<String, float[]> b3 = Map.of(

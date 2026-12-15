@@ -10,3 +10,6 @@ artifacts/*
 !artifacts/backtest.json
 !artifacts/quality.json
 !artifacts/b1_b2_assumptions.json
+!artifacts/CURRENT_RELEASE
+!artifacts/releases/
+!artifacts/releases/**

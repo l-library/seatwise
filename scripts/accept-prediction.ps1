@@ -46,12 +46,17 @@ $zone = (MySql "SELECT zone_id FROM occupancy_prediction WHERE model_version LIK
 if (-not $slot -or -not $zone) { Write-Output 'no prediction rows; start backend and wait for the batch'; exit 1 }
 
 Check 'mysql healthy' { (& $docker inspect --format '{{.State.Health.Status}}' seatwise-mysql-1) } 'healthy'
+$artifactDir = 'ml\artifacts'
+if (Test-Path 'ml\artifacts\CURRENT_RELEASE') {
+    $relative = (Get-Content 'ml\artifacts\CURRENT_RELEASE' -Raw -Encoding UTF8).Trim()
+    if ($relative) { $artifactDir = Join-Path 'ml\artifacts' $relative }
+}
 Check 'model artifacts present' {
-    if ((Test-Path 'ml\artifacts\d1-occupancy-2026w51.onnx') -and
-        (Test-Path 'ml\artifacts\d1-occupancy-persistence.onnx') -and
-        (Test-Path 'ml\artifacts\d2-find-seat-2026w51.onnx') -and
-        (Test-Path 'ml\artifacts\d2-find-seat-persistence.onnx') -and
-        (Test-Path 'ml\artifacts\feature_contract.json')) { 'ok' } else { 'missing' }
+    if ((Test-Path (Join-Path $artifactDir 'd1-occupancy-2026w51.onnx')) -and
+        (Test-Path (Join-Path $artifactDir 'd1-occupancy-persistence.onnx')) -and
+        (Test-Path (Join-Path $artifactDir 'd2-find-seat-2026w51.onnx')) -and
+        (Test-Path (Join-Path $artifactDir 'd2-find-seat-persistence.onnx')) -and
+        (Test-Path (Join-Path $artifactDir 'feature_contract.json'))) { 'ok' } else { 'missing' }
 } 'ok'
 Check 'find-seat 30m returns six fields' {
     $r = Http "/zones/$zone/find-seat-probability?slot_start=$slot&duration_minutes=30" 'STUDENT:u2023011'

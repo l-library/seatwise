@@ -175,40 +175,45 @@ def _stage_feature_contract(work_dir: Path) -> None:
 
 
 def _publish(staged: Path, output_dir: Path, names: tuple[str, ...]) -> None:
-    """Replace the release set only after every staged file is ready; roll back on failure."""
+    """Build an immutable release directory, then atomically switch CURRENT_RELEASE."""
     output_dir.mkdir(parents=True, exist_ok=True)
-    prepared: list[tuple[Path, Path]] = []
-    backups: dict[Path, Path | None] = {}
+    releases = output_dir / "releases"
+    releases.mkdir(parents=True, exist_ok=True)
+    release_id = f"{MODEL_VERSION}-{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}-{uuid.uuid4().hex[:8]}"
+    release_dir = releases / release_id
+    staging = releases / f".staging-{uuid.uuid4().hex}"
+    pointer = output_dir / "CURRENT_RELEASE"
+    pointer_temp = output_dir / f".CURRENT_RELEASE.{uuid.uuid4().hex}.tmp"
     try:
+        staging.mkdir()
         for name in names:
             source = staged / name
             if not source.is_file():
                 raise PipelineInputError(f"staged artifact missing: {source}")
-            temporary = output_dir / f".{name}.{uuid.uuid4().hex}.tmp"
-            shutil.copy2(source, temporary)
-            prepared.append((temporary, output_dir / name))
-        for _, target in prepared:
-            if target.is_file():
-                backup = output_dir / f".{target.name}.{uuid.uuid4().hex}.bak"
-                shutil.copy2(target, backup)
-                backups[target] = backup
-            else:
-                backups[target] = None
-        for temporary, target in prepared:
-            os.replace(temporary, target)
+            shutil.copy2(source, staging / name)
+        os.replace(staging, release_dir)
+        pointer_temp.write_text(f"releases/{release_id}", encoding="utf-8")
+        os.replace(pointer_temp, pointer)
     except Exception:
-        for target, backup in backups.items():
-            if backup is None:
-                target.unlink(missing_ok=True)
-            elif backup.is_file():
-                os.replace(backup, target)
+        shutil.rmtree(staging, ignore_errors=True)
+        shutil.rmtree(release_dir, ignore_errors=True)
         raise
     finally:
-        for temporary, _ in prepared:
-            temporary.unlink(missing_ok=True)
-        for backup in backups.values():
-            if backup is not None:
-                backup.unlink(missing_ok=True)
+        pointer_temp.unlink(missing_ok=True)
+
+
+def current_release(output_dir: Path) -> Path | None:
+    pointer = output_dir / "CURRENT_RELEASE"
+    if not pointer.is_file():
+        return None
+    relative = pointer.read_text(encoding="utf-8").strip()
+    if not relative:
+        return None
+    root = output_dir.resolve()
+    release = (output_dir / relative).resolve()
+    if not release.is_dir() or not release.is_relative_to(root):
+        return None
+    return release
 
 
 def run_final_backtest(data_dir: Path, output_dir: Path, export: bool) -> dict[str, int]:

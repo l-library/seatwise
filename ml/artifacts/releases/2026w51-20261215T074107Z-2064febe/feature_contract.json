@@ -1,0 +1,169 @@
+{
+  "model_version": "2026w51",
+  "model_versions": {
+    "B3": {
+      "candidate": "b3-2026w51",
+      "persistence": "b3-2026w51-persistence"
+    },
+    "D1": {
+      "candidate": "d1-2026w51",
+      "persistence": "d1-2026w51-persistence"
+    },
+    "D2": {
+      "candidate": "d2-2026w51",
+      "persistence": "d2-2026w51-persistence"
+    }
+  },
+  "B3": {
+    "candidate_artifact": "b3-demand-2026w51.onnx",
+    "persistence_artifact": "b3-demand-persistence.onnx",
+    "input_heads": [
+      {
+        "name": "sequence",
+        "shape": [28, 13],
+        "features": [
+          "log1p_daily_demand", "weekday_0", "weekday_1", "weekday_2",
+          "weekday_3", "weekday_4", "weekday_5", "weekday_6",
+          "in_term", "exam", "week_norm", "month_sin", "month_cos"
+        ]
+      },
+      {
+        "name": "context",
+        "shape": [41],
+        "features": [
+          "lag_1", "lag_2", "lag_3", "lag_4", "lag_5", "lag_6", "lag_7",
+          "lag_8", "lag_9", "lag_10", "lag_11", "lag_12", "lag_13", "lag_14",
+          "roll_mean_7", "roll_mean_14", "roll_mean_28", "roll_std_7",
+          "roll_std_14", "recent_mean", "weekday_0", "weekday_1", "weekday_2",
+          "weekday_3", "weekday_4", "weekday_5", "weekday_6",
+          "weekday_0_x_recent", "weekday_1_x_recent", "weekday_2_x_recent",
+          "weekday_3_x_recent", "weekday_4_x_recent", "weekday_5_x_recent",
+          "weekday_6_x_recent", "month_sin", "month_cos", "doy_sin", "doy_cos",
+          "in_term", "exam", "week_norm"
+        ]
+      },
+      {
+        "name": "timetable_context",
+        "shape": [7],
+        "reserved": true,
+        "features": ["timetable_0", "timetable_1", "timetable_2", "timetable_3", "timetable_4", "timetable_5", "timetable_6"]
+      },
+      {
+        "name": "holiday_context",
+        "shape": [2],
+        "reserved": true,
+        "features": ["holiday", "holiday_eve"]
+      }
+    ],
+    "output": {
+      "name": "quantiles",
+      "shape": [2],
+      "semantics": ["P50", "P90"],
+      "unit": "distinct users/day"
+    },
+    "source": "HKUST daily Wi-Fi user-count proxy; All-Floors Total is the deduplicated aggregate",
+    "target": "daily distinct-user demand for All-Floors (not concurrent occupancy)",
+    "note": "B3 currently has no production consumer; heads are ready for future runtime use."
+  },
+  "D1": {
+    "candidate_artifact": "d1-occupancy-2026w51.onnx",
+    "persistence_artifact": "d1-occupancy-persistence.onnx",
+    "zone_categories": [
+      "KTH Library", "Newton", "North Gallery", "South Gallery",
+      "South-East Gallery", "Ångdomen"
+    ],
+    "capacity_proxy": {
+      "KTH Library": 88.95,
+      "Newton": 94.0,
+      "North Gallery": 99.0,
+      "South Gallery": 96.85,
+      "South-East Gallery": 98.0,
+      "Ångdomen": 55.0
+    },
+    "input_heads": [
+      {
+        "name": "sequence",
+        "shape": [24, 10],
+        "features": [
+          "utilization", "hour_sin", "hour_cos", "weekday_0", "weekday_1",
+          "weekday_2", "weekday_3", "weekday_4", "weekday_5", "weekday_6"
+        ]
+      },
+      {
+        "name": "target_features",
+        "shape": [4, 9],
+        "features": ["hour_sin", "hour_cos", "weekday_0", "weekday_1", "weekday_2", "weekday_3", "weekday_4", "weekday_5", "weekday_6"]
+      },
+      {
+        "name": "zone_features",
+        "shape": [7],
+        "features": [
+          "zone_KTH Library", "zone_Newton", "zone_North Gallery", "zone_South Gallery",
+          "zone_South-East Gallery", "zone_Ångdomen", "capacity_norm"
+        ]
+      },
+      {
+        "name": "external_context",
+        "shape": [3],
+        "reserved": true,
+        "features": ["external_in_term", "external_exam", "external_week_norm"]
+      }
+    ],
+    "output": {
+      "name": "quantiles",
+      "shape": [4, 2],
+      "semantics": ["horizon=P50/P90 for 30-minute steps"],
+      "unit": "utilization 0-1"
+    },
+    "horizon_steps": 4,
+    "note": "D1 does not consume B1/B3; external_context is reserved and currently unused."
+  },
+  "D2": {
+    "candidate_artifact": "d2-find-seat-2026w51.onnx",
+    "persistence_artifact": "d2-find-seat-persistence.onnx",
+    "label": {
+      "definition": "find_seat_success = future_utilization < 0.80",
+      "class_weight": {"0": 1.5, "1": 1},
+      "proxy_metric": true
+    },
+    "input_heads": [
+      {
+        "name": "d1_quantiles",
+        "shape": [2],
+        "features": ["d1_p50", "d1_p90"]
+      },
+      {
+        "name": "seat_context",
+        "shape": [4],
+        "features": ["capacity", "available_p50", "available_p90", "uncertainty"]
+      },
+      {
+        "name": "target_features",
+        "shape": [9],
+        "features": ["hour_sin", "hour_cos", "weekday_0", "weekday_1", "weekday_2", "weekday_3", "weekday_4", "weekday_5", "weekday_6"]
+      },
+      {
+        "name": "zone_features",
+        "shape": [6],
+        "features": ["zone_KTH Library", "zone_Newton", "zone_North Gallery", "zone_South Gallery", "zone_South-East Gallery", "zone_Ångdomen"]
+      },
+      {
+        "name": "d1_path",
+        "shape": [4, 2],
+        "reserved": true,
+        "features": ["P50/P90 for horizon 1-4"]
+      }
+    ],
+    "output": {
+      "name": "probabilities",
+      "shape": [2],
+      "semantics": ["P(no seat)", "P(find seat) at class index 1"],
+      "unit": "probability"
+    },
+    "note": "Candidate uses D1 P50/P90 plus capacity/available seats; d1_path is reserved for a future D2 architecture."
+  },
+  "time_split": {
+    "B3": ["training before 2018-09-01", "validation 2017-09-01..2018-08-31", "test 2018-09-01..2019-06-30"],
+    "D1/D2": "chronological 55%/15%/30% split; final candidate refit uses all pre-test data"
+  }
+}

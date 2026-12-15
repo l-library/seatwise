@@ -1,7 +1,8 @@
 # ONNX 输入输出契约
 
 本文档冻结 2026w51 运行时 B3 / D1 / D2 的 ONNX 输入头、输出头与版本切换方式。
-机器可读副本见 [`ml/artifacts/feature_contract.json`](../ml/artifacts/feature_contract.json)。
+机器可读契约模板见 [`ml/artifacts/feature_contract.json`](../ml/artifacts/feature_contract.json)；
+当前运行 release 中的快照由 `ml/artifacts/CURRENT_RELEASE` 指针解析。
 
 > 后续调优原则：只要新 ONNX 的输入头名称、形状、语义和输出头名称、形状不变，**只新增 ONNX 文件和 `model_version` 行，不需要改后端 Java 代码**。
 
@@ -38,6 +39,25 @@ d2-2026w51-persistence
 | D2 | `d2-find-seat-2026w51.onnx` | `d2-find-seat-persistence.onnx` |
 
 - `feature_contract.json` 是输入头与特征语义的说明源；`model_version` 行的 `artifact_file` 指向具体 ONNX。
+
+发布布局：
+
+```text
+ml/artifacts/releases/<release-id>/
+  b3-demand-2026w51.onnx
+  b3-demand-persistence.onnx
+  d1-occupancy-2026w51.onnx
+  d1-occupancy-persistence.onnx
+  d2-find-seat-2026w51.onnx
+  d2-find-seat-persistence.onnx
+  feature_contract.json
+  backtest.json
+ml/artifacts/CURRENT_RELEASE   # 内容：releases/<release-id>
+```
+
+训练先完整写入不可变的 release 目录，再用临时文件 + `os.replace` 原子切换
+`CURRENT_RELEASE`。后端 `PredictionScorer` 启动时解析该指针并固定使用同一 release；
+发布中断最多留下未被指针引用的 staging/release，不会混用新旧批次。
 
 ## 2. B3：日需求分位数
 

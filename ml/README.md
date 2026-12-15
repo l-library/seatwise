@@ -48,9 +48,12 @@ sampling completeness. Current measured coverage is ~96.5%.
 
 ## Artifacts
 
-Tracked files in `ml/artifacts/`: the 2026w51 candidate and persistence ONNX files,
-`feature_contract.json`, `quality.json`, `backtest.json`, `b1_b2_assumptions.json`.
-Raw data is ignored; artifacts are small and are used by the Java `PredictionParityTest`.
+`ml/artifacts/` tracks the active immutable release under `releases/<release-id>/`
+(six ONNX files, `feature_contract.json`, `backtest.json`), the `CURRENT_RELEASE`
+pointer, the contract template `feature_contract.json`, the latest evaluation
+`backtest.json`, `quality.json`, and `b1_b2_assumptions.json`. Raw data is ignored;
+artifacts are small and are used by the Java `PredictionParityTest` through the
+`CURRENT_RELEASE` pointer.
 
 The current active versions are the tuned candidates:
 

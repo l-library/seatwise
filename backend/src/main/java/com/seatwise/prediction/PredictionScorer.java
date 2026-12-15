@@ -2,6 +2,8 @@ package com.seatwise.prediction;
 
 import ai.onnxruntime.OrtException;
 import jakarta.annotation.PreDestroy;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDateTime;
@@ -55,10 +57,37 @@ public class PredictionScorer {
 
     private static List<Path> candidateDirs(String configured) {
         List<Path> dirs = new ArrayList<>();
-        dirs.add(Path.of(configured));
-        dirs.add(Path.of("..", "ml", "artifacts"));
-        dirs.add(Path.of("ml", "artifacts"));
+        for (Path root : List.of(
+                Path.of(configured), Path.of("..", "ml", "artifacts"),
+                Path.of("ml", "artifacts"))) {
+            Path release = resolveModelDirectory(root);
+            if (!dirs.contains(release)) {
+                dirs.add(release);
+            }
+            if (!dirs.contains(root)) {
+                dirs.add(root);
+            }
+        }
         return dirs;
+    }
+
+    /** Resolve CURRENT_RELEASE once; the scorer pins that release for its lifetime. */
+    public static Path resolveModelDirectory(Path root) {
+        Path pointer = root.resolve("CURRENT_RELEASE");
+        if (!Files.isRegularFile(pointer)) {
+            return root;
+        }
+        try {
+            String relative = Files.readString(pointer, StandardCharsets.UTF_8).trim();
+            Path release = root.resolve(relative).normalize();
+            if (!relative.isEmpty() && release.startsWith(root.normalize())
+                    && Files.isDirectory(release)) {
+                return release;
+            }
+        } catch (IOException exception) {
+            log.warn("prediction release pointer unavailable: {}", exception.getMessage());
+        }
+        return root;
     }
 
     public boolean available(String artifactFile) {
