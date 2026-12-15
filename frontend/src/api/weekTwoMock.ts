@@ -1,5 +1,4 @@
 import { readSession } from '../auth/session'
-import { demoZoneStatus } from './demo'
 import type { components } from './schema'
 
 type Schema = components['schemas']
@@ -13,8 +12,8 @@ type ReportKey = Schema['ReportResponse']['report_key']
 type Zone = Schema['Zone']
 type ManagedSeat = Schema['ManagedSeat']
 type Slot = Schema['Slot']
-type DemoZoneStatus = (typeof demoZoneStatus)[keyof typeof demoZoneStatus]
-type Facility = { zone: Zone; capacity: number; status: DemoZoneStatus; seats: ManagedSeat[]; closures?: Schema['Closure'][] }
+type ZoneStatus = NonNullable<Zone['status']>
+type Facility = { zone: Zone; capacity: number; status: ZoneStatus; seats: ManagedSeat[]; closures?: Schema['Closure'][] }
 
 const now = () => new Date().toISOString()
 const day = (offset = 0) => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai', dateStyle: 'short' })
@@ -31,10 +30,10 @@ const sessions = new Map<string, Session>()
 let canRestoreSession = true
 const replay = new Map<string, { owner: string; fingerprint: string; response: Response }>()
 const zones = new Map<string, Facility>([
-  ['zn_east', { zone: { id: 'zn_east', name: '东区', open_from: '08:00', open_to: '22:00', seat_total: 3, seat_available: 2 }, capacity: 12, status: demoZoneStatus.open, seats: [
+  ['zn_east', { zone: { id: 'zn_east', name: '东区', open_from: '08:00', open_to: '22:00', seat_total: 3, seat_available: 2, capacity: 12, status: 'ACTIVE' }, capacity: 12, status: 'ACTIVE', seats: [
     { id: 'seat_e1', label: 'E-01', status: 'ACTIVE' }, { id: 'seat_e2', label: 'E-02', status: 'ACTIVE' }, { id: 'seat_e3', label: 'E-03', status: 'DISABLED' },
   ] }],
-  ['zn_north', { zone: { id: 'zn_north', name: '北区', open_from: '09:00', open_to: '20:00', seat_total: 1, seat_available: 1 }, capacity: 8, status: demoZoneStatus.open, seats: [
+  ['zn_north', { zone: { id: 'zn_north', name: '北区', open_from: '09:00', open_to: '20:00', seat_total: 1, seat_available: 1, capacity: 8, status: 'ACTIVE' }, capacity: 8, status: 'ACTIVE', seats: [
     { id: 'seat_n1', label: 'N-01', status: 'ACTIVE' },
   ] }],
 ])
@@ -121,7 +120,7 @@ function slotFrom(start: unknown, minutes: unknown): Slot | undefined {
 }
 const overlaps = (first: Slot, second: Slot) => Date.parse(first.start) < Date.parse(second.end) && Date.parse(second.start) < Date.parse(first.end)
 function venueOpen({ zone, status, closures }: Facility, slot: Slot) {
-  if (status === demoZoneStatus.closed) return false
+  if (status === 'CLOSED') return false
   const start = Date.parse(slot.start)
   const end = Date.parse(slot.end)
   const date = shanghaiIso(start).slice(0, 10)
@@ -279,12 +278,13 @@ function facilityWrite(path: string, payload: Record<string, unknown>) {
   const openFrom = payload.open_from ?? current?.zone.open_from
   const openTo = payload.open_to ?? current?.zone.open_to
   const capacity = payload.capacity === undefined ? current?.capacity : payload.capacity
-  const status = current && payload.status !== undefined ? payload.status : current?.status ?? demoZoneStatus.open
+  const status = current && payload.status !== undefined ? payload.status : current?.status ?? 'ACTIVE'
   if (!text(name) || !validClock(openFrom) || !validClock(openTo) || openFrom >= openTo || !int(capacity) || capacity < 1) return invalid('区域名称、容量或开放时段无效。')
-  if (status !== demoZoneStatus.open && status !== demoZoneStatus.closed) return invalid(`演示区域状态仅接受 ${demoZoneStatus.open} 或 ${demoZoneStatus.closed}。`)
+  if (status !== 'ACTIVE' && status !== 'CLOSED') return invalid('区域状态仅接受 ACTIVE 或 CLOSED。')
   const seats = current?.seats ?? []
   const zone: Zone = { id: current?.zone.id ?? id('zn'), name: name.trim(), open_from: openFrom, open_to: openTo,
-    seat_total: seats.length, seat_available: status === demoZoneStatus.closed ? 0 : seats.filter((seat) => seat.status === 'ACTIVE').length }
+    seat_total: seats.length, seat_available: status === 'CLOSED' ? 0 : seats.filter((seat) => seat.status === 'ACTIVE').length,
+    capacity, status: status as ZoneStatus }
   zones.set(zone.id, { ...current, zone, seats, capacity, status })
   return json(zone, current ? 200 : 201)
 }
@@ -322,6 +322,7 @@ function importSeats(zoneId: string, csv: string) {
     }
   })
   facility.zone.seat_total = facility.seats.length
+  facility.zone.seat_available = facility.status === 'CLOSED' ? 0 : facility.seats.filter((seat) => seat.status === 'ACTIVE').length
   return json(result)
 }
 
@@ -494,8 +495,9 @@ function read(path: string, search: URLSearchParams, me: Session) {
   if (path === '/zones') {
     const date = search.get('date') ?? day()
     if (!calendarDate(date)) return invalid('日期格式无效。')
-    const items = [...zones.values()].map(({ zone, seats, status }) => ({ ...zone,
-      seat_available: status === demoZoneStatus.closed ? 0 : seats.filter((seat) => seat.status === 'ACTIVE').length }))
+    const items = [...zones.values()].map(({ zone, seats, status, capacity }) => ({ ...zone,
+      seat_available: status === 'CLOSED' ? 0 : seats.filter((seat) => seat.status === 'ACTIVE').length,
+      capacity, status }))
     return json<Schema['ZoneList']>({ items })
   }
   if (section === 'zones' && action === 'seats') {

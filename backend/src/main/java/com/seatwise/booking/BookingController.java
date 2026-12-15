@@ -1,5 +1,6 @@
 package com.seatwise.booking;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.seatwise.common.Auth;
 import com.seatwise.common.PageResponse;
@@ -43,13 +44,16 @@ public class BookingController {
     public record ZoneView(String id, String name) {
     }
 
+    @JsonInclude(JsonInclude.Include.NON_NULL)
     public record ZoneListItem(
             String id,
             String name,
             @JsonProperty("open_from") String openFrom,
             @JsonProperty("open_to") String openTo,
             @JsonProperty("seat_total") int seatTotal,
-            @JsonProperty("seat_available") int seatAvailable) {
+            @JsonProperty("seat_available") int seatAvailable,
+            Integer capacity,
+            String status) {
     }
 
     public record ZoneListView(List<ZoneListItem> items) {
@@ -109,7 +113,9 @@ public class BookingController {
                         zone.openFrom(),
                         zone.openTo(),
                         zone.seatTotal(),
-                        zone.seatAvailable()))
+                        zone.seatAvailable(),
+                        zone.capacity(),
+                        zone.status()))
                 .toList();
         return new ZoneListView(items);
     }

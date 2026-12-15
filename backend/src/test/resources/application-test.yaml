@@ -12,6 +12,8 @@ spring:
     enabled: false
 
 seatwise:
+  auth:
+    legacy-token-enabled: true
   insight:
     aggregation:
       enabled: false

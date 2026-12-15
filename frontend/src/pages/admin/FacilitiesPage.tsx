@@ -23,7 +23,8 @@ function ZoneForm({ zone, saved }: { zone?: Zone; saved: (name: string) => void 
     const open_to = String(data.get('to'))
     const capacityInput = String(data.get('capacity') ?? '')
     const capacity = Number(capacityInput)
-    const status = String(data.get('status') ?? '').trim()
+    const statusValue = String(data.get('status') ?? '').trim()
+    const status = statusValue === 'ACTIVE' || statusValue === 'CLOSED' ? statusValue : ''
     if (!name || !reason || !validClock(open_from) || !validClock(open_to) || open_from >= open_to) {
       return setValidation('请填写名称和理由，并设置同日有效的开放起止时间。')
     }
@@ -46,14 +47,18 @@ function ZoneForm({ zone, saved }: { zone?: Zone; saved: (name: string) => void 
       <label className="sw-field">区域名称<input name="name" defaultValue={zone?.name} required /></label>
       <div>
         <label className="sw-field">{zone ? '新容量（可选）' : '容量'}<input type="number" name="capacity" min="1" step="1" required={!zone}
-          aria-describedby={zone ? 'zone-capacity-hint' : undefined} /></label>
-        {zone && <p id="zone-capacity-hint">当前容量未返回；留空不变。</p>}
+          defaultValue={zone?.capacity} aria-describedby={zone ? 'zone-capacity-hint' : undefined} /></label>
+        {zone && <p id="zone-capacity-hint">当前容量{zone.capacity === undefined ? '未返回；留空不变。' : ` ${zone.capacity}；留空不变。`}</p>}
       </div>
       <label className="sw-field">开放起点<input name="from" type="time" defaultValue={zone?.open_from} required /></label>
       <label className="sw-field">开放终点<input name="to" type="time" defaultValue={zone?.open_to} required /></label>
       {zone && <div>
-        <label className="sw-field">设置区域状态（可选）<input name="status" aria-describedby="zone-status-hint" /></label>
-        <p id="zone-status-hint">状态值按后端维护的编码填写；当前状态未返回，留空不变。</p>
+        <label className="sw-field">设置区域状态（可选）<select name="status" defaultValue={zone.status ?? ''} aria-describedby="zone-status-hint">
+          <option value="">保持不变</option>
+          <option value="ACTIVE">ACTIVE · 开放</option>
+          <option value="CLOSED">CLOSED · 关闭</option>
+        </select></label>
+        <p id="zone-status-hint">当前状态{zone.status === undefined ? '未返回，留空不变。' : ` ${zone.status}；留空不变。`}关闭区域只阻止新预约，不释放已有预约。</p>
       </div>}
       <label className="sw-field">维护理由<input name="reason" required /></label>
       <button className="sw-primary w-fit self-end">{write.pending ? '保存中…' : '保存区域'}</button>
@@ -138,7 +143,7 @@ export default function FacilitiesPage() {
         {!zones.length && <p>暂无区域。</p>}
         <ul className="grid gap-2 sm:grid-cols-2">{zones.map((zone) => <li key={zone.id} className="sw-card">
           <h3 className="font-semibold text-heading">{zone.name}</h3>
-          <p>开放时段：{zone.open_from}–{zone.open_to} · 座位数 {zone.seat_total}</p>
+          <p>开放时段：{zone.open_from}–{zone.open_to} · 座位数 {zone.seat_total} · 容量 {zone.capacity ?? '按启用座位数'} · 状态 {zone.status ?? 'ACTIVE'}</p>
           <div className="flex flex-wrap gap-2">
             <button type="button" className="sw-button" disabled={Boolean(editing) || creating} onClick={() => { setManaged(undefined); setClosing(undefined); setEditing(zone.id) }}>编辑 {zone.name}</button>
             <button type="button" className="sw-button" disabled={Boolean(editing) || creating} aria-pressed={managed?.id === zone.id} onClick={() => { setClosing(undefined); setManaged(zone) }}>维护 {zone.name} 座位</button>
@@ -162,13 +167,16 @@ function SeatImport({ zone, imported }: { zone: Zone; imported: () => void }) {
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!file?.size) return setValidation('请选择非空 CSV 文件。')
-    const complete = await write.run((idempotencyKey, signal) => apiImportSeats(zone.id, file, { ...authOptions(signal), idempotencyKey }))
+    const reason = String(new FormData(event.currentTarget).get('reason')).trim()
+    if (!reason) return setValidation('请填写导入理由。')
+    const complete = await write.run((idempotencyKey, signal) => apiImportSeats(zone.id, file, reason, { ...authOptions(signal), idempotencyKey }))
     if (complete) { setResult(complete); imported() }
   }
   return <form className="space-y-2 border-t border-line pt-3" onSubmit={submit} onChange={() => { write.edited(); setResult(undefined); setValidation('') }}>
     <h4 className="font-semibold text-heading">批量导入座位</h4>
     <fieldset className="space-y-2" disabled={write.pending}>
       <label className="sw-field">座位 CSV 文件<input name="file" type="file" accept=".csv,text/csv" required onChange={(event) => setFile(event.currentTarget.files?.[0])} /></label>
+      <label className="sw-field">导入理由<input name="reason" required /></label>
       <button className="sw-button">{write.pending ? '正在导入…' : '导入 CSV'}</button>
     </fieldset>
     {validation && <p className="sw-error" role="alert">{validation}</p>}

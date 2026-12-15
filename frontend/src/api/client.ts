@@ -189,11 +189,13 @@ type ImportSeatsOperation = Operation<'/admin/zones/{zone_id}/seats/import', 'po
 export async function apiImportSeats(
   zoneId: ImportSeatsOperation['parameters']['path']['zone_id'],
   file: File,
+  reason: string,
   opts: RequestOptions & IdempotencyOptions<ImportSeatsOperation>,
 ): Promise<SuccessBody<ImportSeatsOperation>> {
   const fields = new FormData()
   const field: keyof ImportSeatsOperation['requestBody']['content']['multipart/form-data'] = 'file'
   fields.set(field, file)
+  fields.set('reason', reason)
   return requestJson('POST', '/admin/zones/{zone_id}/seats/import', { ...opts, pathParams: { zone_id: zoneId } }, fields) as Promise<SuccessBody<ImportSeatsOperation>>
 }
 

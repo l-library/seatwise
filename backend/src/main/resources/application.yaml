@@ -14,6 +14,9 @@ spring:
     user: ${SPRING_FLYWAY_USER:seatwise_migrator}
     password: ${SPRING_FLYWAY_PASSWORD:${SEATWISE_MIGRATOR_PASSWORD:}}
 seatwise:
+  auth:
+    # 仅测试 profile 打开旧 ROLE:id 令牌；生产必须关闭。
+    legacy-token-enabled: false
   booking:
     seat-code-secret: ${SEATWISE_SEAT_CODE_SECRET:}
     worker:
