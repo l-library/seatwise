@@ -32,6 +32,20 @@ jobs:
   backend:
     name: backend
     runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_ROOT_HOST: '%'
+          MYSQL_DATABASE: seatwise
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -proot"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
     defaults:
       run:
         working-directory: backend
@@ -42,8 +56,15 @@ jobs:
           distribution: temurin
           java-version: '25'
           cache: maven
+      - name: Initialize MySQL permission probe
+        run: |
+          docker run --rm --network host -i mysql:8.4 mysql -h127.0.0.1 -uroot -proot \
+            < src/test/resources/mysql-permission-probe.sql
       - run: ./mvnw --batch-mode checkstyle:check
       - run: ./mvnw --batch-mode test
+        env:
+          SEATWISE_RO_TEST_URL: jdbc:mysql://127.0.0.1:3306/seatwise
+          SEATWISE_RO_TEST_PASSWORD: seatwise_ro
       - run: ./mvnw --batch-mode -DskipTests package
 
   ml:

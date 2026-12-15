@@ -1,5 +1,15 @@
 # ml
 .venv/
 .pytest_cache/
-data/
-artifacts/
+data/*
+!data/external/
+!data/external/**
+artifacts/*
+!artifacts/*.onnx
+!artifacts/feature_contract.json
+!artifacts/backtest.json
+!artifacts/quality.json
+!artifacts/b1_b2_assumptions.json
+!artifacts/CURRENT_RELEASE
+!artifacts/releases/
+!artifacts/releases/**

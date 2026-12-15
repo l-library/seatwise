@@ -15,5 +15,7 @@ seatwise:
   insight:
     aggregation:
       enabled: false
+  prediction:
+    enabled: false
   booking:
     seat-code-secret: 12345678901234567890123456789012

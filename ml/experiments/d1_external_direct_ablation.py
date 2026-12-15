@@ -1,0 +1,42 @@
+"""Direct multi-horizon D1 ablation without calendar features."""
+
+from __future__ import annotations
+
+import json
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from d1_quantile_data import split_masks
+from d1_quantile_torch import prepare, train_one
+
+OUTPUT = ROOT / "artifacts" / "d1-experiments"
+
+
+def main() -> None:
+    data = prepare()
+    data["sequence"][..., 10:] = 0.0
+    data["target_features"][..., 9:] = 0.0
+    meta = json.loads((OUTPUT / "features.json").read_text(encoding="utf-8"))
+    masks = split_masks(data["dates"], data["label_end"], meta)
+    train_mask = masks["train"]
+    validation_mask = masks["validation"]
+    refit_mask = masks["full_train"]
+    config = {"d_model": 48, "heads": 4, "layers": 2, "dropout": 0.1,
+              "lr": 1e-3, "batch": 256, "epochs": 60, "patience": 8}
+    started = time.time()
+    result = train_one(data, config, "direct", seed=7, train_mask=train_mask,
+                       validation_mask=validation_mask, refit_mask=refit_mask,
+                       save_prefix="d1_direct_no_external", test_mask=masks["test"])
+    result["seconds"] = round(time.time() - started, 1)
+    (OUTPUT / "external_direct_ablation.json").write_text(
+        json.dumps(result, indent=2) + "\n", encoding="utf-8")
+    print(json.dumps(result, indent=2))
+
+
+if __name__ == "__main__":
+    main()

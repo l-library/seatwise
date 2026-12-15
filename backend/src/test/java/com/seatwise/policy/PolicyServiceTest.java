@@ -91,6 +91,30 @@ class PolicyServiceTest {
         verify(repository, times(4)).findActive();
     }
 
+    @Test
+    void activePolicyViewExposesDefaultAwayTimeout() {
+        when(repository.findActive()).thenReturn(Optional.of(policyRow(3, null)));
+
+        Map<String, Object> active = service.current(
+                new Auth.CurrentUser("admin", Auth.Role.ADMIN));
+
+        Map<?, ?> params = assertInstanceOf(Map.class, active.get("params"));
+        assertEquals(30, params.get("away_timeout_minutes"));
+        assertEquals(10, params.get("grace_period_minutes"));
+    }
+
+    @Test
+    void retiredPolicyViewKeepsMissingAwayTimeout() {
+        when(repository.findByVersion(2))
+                .thenReturn(Optional.of(policyRow(2, "RETIRED", null)));
+
+        Map<String, Object> historical = service.get(
+                2, new Auth.CurrentUser("admin", Auth.Role.ADMIN));
+
+        Map<?, ?> params = assertInstanceOf(Map.class, historical.get("params"));
+        assertFalse(params.containsKey("away_timeout_minutes"));
+    }
+
     private void assertStudentCurrentPolicy(int version, Map<String, Integer> expectedDeltas) {
         Map<String, Object> body = service.current(new Auth.CurrentUser("student", Auth.Role.STUDENT));
 
@@ -112,6 +136,11 @@ class PolicyServiceTest {
     }
 
     private PolicyRepository.Row policyRow(int version, Map<String, Integer> deltas) {
+        return policyRow(version, "ACTIVE", deltas);
+    }
+
+    private PolicyRepository.Row policyRow(int version, String status,
+            Map<String, Integer> deltas) {
         Map<String, Object> params = new LinkedHashMap<>(Map.of(
                 "grace_period_minutes", 10,
                 "max_booking_minutes", Map.of("single", 120, "daily", 360),
@@ -122,7 +151,7 @@ class PolicyServiceTest {
         }
         LocalDateTime at = LocalDateTime.parse("2026-12-11T00:00:00");
         return new PolicyRepository.Row(version, objectMapper.writeValueAsString(params),
-                "ACTIVE", at, "admin", "调整政策", at);
+                status, at, "admin", "调整政策", at);
     }
 
     @Test

@@ -114,9 +114,9 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * 找座概率（未验证）
-         * @description 状态：未验证（契约未与实现联调）。
-         *     D2 输出必须带齐 7.1.4 六项：zone / slot / feature_as_of / model_version / band / coverage。
+         * 找座概率
+         * @description D2 输出必须带齐 7.1.4 六项：zone / slot / feature_as_of / model_version / band / coverage。
+         *     30/60/120 等 duration_minutes 只表示预约/查询长度；find-seat-probability 返回到达时点在场馆找到一个空位的概率，不再把多个半小时 D2 概率相乘。 D2 当前使用 future_utilization < 0.80 的代理标签和类别权重，属于代理口径。
          *     数据不足或模型不可用时 available=false、probability=null，页面不显示数字（API.md 1.8）。
          *     proxy_metric=true 表示特征含 WiFi/门禁推断值，界面须标「估算」（R12）。
          */
@@ -137,8 +137,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * 错峰与换座候选（未验证）
-         * @description 状态：未验证（契约未与实现联调）。返回 ≤ 3 个候选区域，每个带概率、步行距离与一句依据（UC-09）。
+         * 错峰与换座候选
+         * @description 返回 ≤ 3 个候选区域，每个带概率、步行距离与一句依据（UC-09）。步行距离来自部署配置的近似值，未接入路径规划；未配置距离的区域不进入候选。
          */
         get: operations["listAlternatives"];
         put?: never;
@@ -157,8 +157,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * 占用轨迹（未验证）
-         * @description 状态：未验证（契约未与实现联调）。30 分钟粒度的 D1 占用轨迹，供座位图做热度底色。
+         * 占用轨迹
+         * @description 30 分钟粒度的 D1 占用轨迹，供座位图做热度底色。
          */
         get: operations["occupancyTimeline"];
         put?: never;
@@ -929,8 +929,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * 模型版本列表（未验证）
-         * @description 状态：未验证（契约未与实现联调）。训练由 ml 侧命令行执行，契约里只有 activate 一个生效入口。
+         * 模型版本列表
+         * @description 训练由 ml 侧命令行执行，契约里只有 activate 一个生效入口。
          */
         get: operations["listModels"];
         put?: never;
@@ -951,8 +951,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * 切换生效模型（未验证）
-         * @description 状态：未验证（契约未与实现联调）。仅 OPERATOR 可按目标模型的 family 切换该族指针，不影响其他族。服务端校验该族全部发布闸门，未通过返回 400 VALIDATION_FAILED；前端不根据指标自行判定。回滚同样校验闸门，≤ 10 分钟（SRS 7.3.5）。同一逻辑重试复用 Idempotency-Key，返回首次 snapshot；不同 actor 403，同 key 改目标或 reason/confirm 返回 400，均无副作用。
+         * 切换生效模型
+         * @description 仅 OPERATOR 可按目标模型的 family 切换该族指针，不影响其他族。服务端校验该族全部发布闸门，未通过返回 400 VALIDATION_FAILED；前端不根据指标自行判定。回滚同样校验闸门，≤ 10 分钟（SRS 7.3.5）。同一逻辑重试复用 Idempotency-Key，返回首次 snapshot；不同 actor 403，同 key 改目标或 reason/confirm 返回 400，均无副作用。
          */
         post: operations["activateModel"];
         delete?: never;
@@ -1191,7 +1191,7 @@ export interface components {
              * @example 2026-11-23T09:45:00+08:00
              */
             feature_as_of: string;
-            /** @example d2-2026w47 */
+            /** @example d2-2026w51 */
             model_version: string;
             band: components["schemas"]["Band"];
             /** @example 0.94 */
@@ -1228,11 +1228,19 @@ export interface components {
         TimelinePoint: {
             /** Format: date-time */
             slot_start: string;
+            /** @description D1 占用 P50。 */
+            p50: number;
+            /** @description D1 占用 P90。 */
+            p90: number;
             band: components["schemas"]["Band"];
-            probability: number | null;
+            /**
+             * @deprecated
+             * @description 旧兼容字段，D1 返回 null；找座概率请使用 find-seat-probability。
+             */
+            probability?: number | null;
             coverage: number;
         };
-        /** @description D1 区域占用趋势；band 为占用分档，不是 D2 找座成功率。前端不使用 series.probability 绘制找座概率，不推断单座状态。 */
+        /** @description D1 区域占用趋势；band 为占用分档，p50/p90 为占用分位，不是 D2 找座成功率。前端不推断单座状态。 */
         OccupancyTimeline: {
             proxy_metric: boolean;
             context: components["schemas"]["PredictionContext"];
@@ -1362,7 +1370,10 @@ export interface components {
             tier: string;
             /** @example 180 */
             window_days: number;
-            /** @example 95 */
+            /**
+             * @description 高于当前分的最近优先档位；没有更高档位时为 null，RESTRICTED 用户同样返回最近档位。
+             * @example 95
+             */
             next_tier_score?: number | null;
             /** Format: date-time */
             updated_at: string;
@@ -1767,6 +1778,8 @@ export interface components {
         ModelFamily: "DAILY_DEMAND" | "OCCUPANCY" | "FIND_SEAT";
         /** @description 缺失指标不填零。日需求 MAE 单位为人次，占用 MAE 为比例，找座 MAE 为概率误差；不同族不可混比。 */
         ModelMetrics: {
+            /** @description true 表示可切换的 persistence 对比版本，不是发布候选；即使切换，查询和批处理仍按 gates 降级。 */
+            baseline?: boolean;
             mae?: number;
             persistence_mae?: number;
             /** @description 比例，0.20 表示相对 persistence 改善 20%。 */
@@ -1784,7 +1797,7 @@ export interface components {
         ModelStatus: "CANDIDATE" | "ACTIVE" | "ROLLED_BACK";
         ModelInfo: {
             family: components["schemas"]["ModelFamily"];
-            /** @example d2-2026w47 */
+            /** @example d2-2026w51 */
             model_version: string;
             trained_on?: {
                 /** Format: date */
@@ -1794,10 +1807,12 @@ export interface components {
             };
             status: components["schemas"]["ModelStatus"];
             metrics: components["schemas"]["ModelMetrics"];
-            /** @description 服务端发布判定。DAILY_DEMAND 必须含 g1；OCCUPANCY 和 FIND_SEAT 必须含 g2、g3。缺失或任一 FAIL 均不可切换。 */
+            /** @description 服务端发布判定。DAILY_DEMAND 必须含 g1；OCCUPANCY 和 FIND_SEAT 必须含 g2、g3。缺失或任一 FAIL 均不可发布；metrics.baseline=true 的 persistence 对比版本可按基线验收策略切换，但只用于对照，查询/批处理仍按 gates 降级。 */
             gates: {
                 [key: string]: "PASS" | "FAIL";
             };
+            /** @description 由服务端按 gates 计算；persistence 对比版本即使可切换，gates 失败时仍为 false，查询不返回数字。 */
+            release_eligible?: boolean;
         };
         ModelList: {
             items: components["schemas"]["ModelInfo"][];
@@ -1834,7 +1849,7 @@ export interface components {
         Flags: {
             /** @example 12 */
             policy_version: number;
-            /** @example d2-2026w47 */
+            /** @example d2-2026w51 */
             model_version: string | null;
             feature_flag: components["schemas"]["FeatureFlags"];
         };

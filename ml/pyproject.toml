@@ -10,6 +10,7 @@ dependencies = [
     "pyarrow>=18",
     "scikit-learn>=1.6",
     "skl2onnx>=1.18",
+    "torch==2.10.0",
 ]
 
 [dependency-groups]

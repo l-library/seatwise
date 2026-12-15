@@ -1,13 +1,16 @@
 import json
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
 import pytest
 from sklearn.linear_model import LinearRegression, LogisticRegression
 
+from external import load_external
 from main import main
 from pipeline import (
     PipelineInputError,
+    _assumption_models,
     _export_onnx,
     _daily_demand,
     _daily_model,
@@ -314,3 +317,43 @@ def test_occupancy_rejects_missing_holdout_instead_of_moving_cutoff(tmp_path) ->
 
     with pytest.raises(PipelineInputError, match="at least 10 training and 10 holdout samples"):
         _occupancy_models(kth, tmp_path, export=False)
+
+def test_external_calendar_features_are_available_for_covered_dates() -> None:
+    factors = load_external(Path(__file__).resolve().parent / "data")
+
+    assert factors is not None
+    assert factors.fresh()
+    assert factors.coverage_hkust(pd.DatetimeIndex(["2019-01-15"])) == 1.0
+    assert factors.coverage_kth(pd.DatetimeIndex(["2025-02-03"])) == 1.0
+    available, features = factors.hkust_features(pd.Timestamp("2019-01-15").date())
+    assert available
+    assert len(features) == 3
+
+
+def test_quality_coverage_passes_with_external_factors() -> None:
+    factors = load_external(Path(__file__).resolve().parent / "data")
+    if factors is None:
+        pytest.skip("external factors are not present")
+
+    dates = pd.date_range("2019-01-07", periods=30, freq="D")
+    hkust = pd.DataFrame([
+        {"Date": date, "Floor": "All-Floors", "User-Group": group, "User-Count": 10}
+        for date in dates
+        for group in ("Students", "Total")
+    ])
+    times = pd.date_range("2025-01-13", periods=30 * 48, freq="30min")
+    kth = pd.DataFrame({"time": times, "Zone A": 10})
+
+    records = {record.dimension: record for record in _quality_records(hkust, kth, factors)}
+
+    assert all(record.passed for record in records.values())
+    assert "G3 coverage 100.00%" in records["coverage"].disposition
+
+
+def test_b1_b2_assumptions_are_exported_as_declared_assumptions() -> None:
+    assumptions = _assumption_models(Path(__file__).resolve().parent / "data")
+
+    assert assumptions is not None
+    assert assumptions["status"] == "ASSUMPTION_ONLY"
+    assert assumptions["b1_stay_minutes"]["median"] > 0
+    assert assumptions["b2_no_show_rate"]["range"] == [0.08, 0.16]

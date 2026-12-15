@@ -1,0 +1,250 @@
+# ONNX 输入输出契约
+
+本文档冻结 2026w51 运行时 B3 / D1 / D2 的 ONNX 输入头、输出头与版本切换方式。
+机器可读契约模板见 [`ml/artifacts/feature_contract.json`](../ml/artifacts/feature_contract.json)；
+当前运行 release 中的快照由 `ml/artifacts/CURRENT_RELEASE` 指针解析。
+
+> 后续调优原则：只要新 ONNX 的输入头名称、形状、语义和输出头名称、形状不变，**只新增 ONNX 文件和 `model_version` 行，不需要改后端 Java 代码**。
+
+## 1. 共同约定
+
+- 类型：所有输入使用 `float32`；batch 维度为动态维度，运行时 batch 为 1。
+- 加载：后端按 active `model_version.artifact_file` 加载 ONNX，不使用硬编码模型路径。
+- 输入头：后端按输入头名称构造并传递，不按模型文件内部顺序猜测。
+- 输出头：按输出名称读取：
+  - B3 / D1：`quantiles`
+  - D2：`probabilities`
+- 当前 candidate 版本：
+
+```text
+b3-2026w51
+d1-2026w51
+d2-2026w51
+```
+
+- 当前 persistence 版本：
+
+```text
+b3-2026w51-persistence
+d1-2026w51-persistence
+d2-2026w51-persistence
+```
+
+当前 artifact 文件：
+
+| 模型族 | candidate | persistence |
+|---|---|---|
+| B3 | `b3-demand-2026w51.onnx` | `b3-demand-persistence.onnx` |
+| D1 | `d1-occupancy-2026w51.onnx` | `d1-occupancy-persistence.onnx` |
+| D2 | `d2-find-seat-2026w51.onnx` | `d2-find-seat-persistence.onnx` |
+
+- `feature_contract.json` 是输入头与特征语义的说明源；`model_version` 行的 `artifact_file` 指向具体 ONNX。
+
+发布布局：
+
+```text
+ml/artifacts/releases/<release-id>/
+  b3-demand-2026w51.onnx
+  b3-demand-persistence.onnx
+  d1-occupancy-2026w51.onnx
+  d1-occupancy-persistence.onnx
+  d2-find-seat-2026w51.onnx
+  d2-find-seat-persistence.onnx
+  feature_contract.json
+  backtest.json
+ml/artifacts/CURRENT_RELEASE   # 内容：releases/<release-id>
+```
+
+训练先完整写入不可变的 release 目录，再用临时文件 + `os.replace` 原子切换
+`CURRENT_RELEASE`。后端 `PredictionScorer` 启动时解析该指针并固定使用同一 release；
+发布中断最多留下未被指针引用的 staging/release，不会混用新旧批次。
+
+## 2. B3：日需求分位数
+
+### 输入头
+
+| 名称 | 形状 | 语义 | 当前模型 |
+|---|---|---|---|
+| `sequence` | `[batch, 28, 13]` | 过去 28 个日需求序列 | 使用 |
+| `context` | `[batch, 41]` | 目标日上下文、滞后项、滚动统计、日历 | 使用 |
+| `timetable_context` | `[batch, 7]` | 课表预留输入头 | 不使用 |
+| `holiday_context` | `[batch, 2]` | 节假日预留输入头 | 不使用 |
+
+`sequence` 的 13 列：
+
+```text
+log1p(日需求)
+weekday one-hot 7
+in_term
+exam
+week_norm
+month_sin
+month_cos
+```
+
+`context` 包含：
+
+```text
+lag_1..lag_14
+roll_mean_7 / 14 / 28
+roll_std_7 / 14
+recent_mean
+weekday one-hot 7
+weekday_x_recent 7
+month_sin / month_cos
+doy_sin / doy_cos
+in_term / exam / week_norm
+```
+
+### 输出头
+
+```text
+名称：quantiles
+形状：[batch, 2]
+位置 0：P50 日需求
+位置 1：P90 日需求
+单位：去重用户数 / 天
+```
+
+### 运行时状态
+
+B3 当前没有后端生产消费端。`timetable_context` 和 `holiday_context` 尚无后端特征来源；未来若要让新架构使用这两个头，仍需要补数据源和特征填充代码。
+
+## 3. D1：区域占用 P50/P90
+
+### 输入头
+
+| 名称 | 形状 | 语义 | 当前模型 |
+|---|---|---|---|
+| `sequence` | `[batch, 24, 10]` | 过去 24 个半小时占用历史 | 使用 |
+| `target_features` | `[batch, 4, 9]` | 未来 4 个目标时段已知时间特征 | 使用 |
+| `zone_features` | `[batch, 7]` | 6 个区域 one-hot + 容量/100 | 使用 |
+| `external_context` | `[batch, 3]` | 外部日历预留输入头 | 不使用 |
+
+`sequence` 的 10 列：
+
+```text
+utilization
+hour_sin
+hour_cos
+weekday one-hot 7
+```
+
+`target_features` 每个目标时段 9 列：
+
+```text
+hour_sin
+hour_cos
+weekday one-hot 7
+```
+
+`zone_features`：
+
+```text
+zone_KTH Library
+zone_Newton
+zone_North Gallery
+zone_South Gallery
+zone_South-East Gallery
+zone_Ångdomen
+capacity_norm = capacity / 100
+```
+
+### 输出头
+
+```text
+名称：quantiles
+形状：[batch, 4, 2]
+horizon 0..3：对应 30 / 60 / 90 / 120 分钟后的占用
+位置 0：P50 利用率
+位置 1：P90 利用率
+单位：0–1
+```
+
+D1 是自回归模型：先预测 30 分钟，再把预测的 P50 追加进历史继续预测；ONNX 输出的是已经滚动完成的 4 步结果。
+
+D1 不使用 B1、B3；`external_context` 已由后端填入当前日历数据，但当前模型不使用它，未来新 D1 架构可以直接使用这个输入头。
+
+## 4. D2：到场时点找座成功概率
+
+### 输入头
+
+| 名称 | 形状 | 语义 | 当前模型 |
+|---|---|---|---|
+| `d1_quantiles` | `[batch, 2]` | 目标时段 D1 的 P50/P90 | 使用 |
+| `seat_context` | `[batch, 4]` | 容量、可用座位估计、不确定性 | 使用 |
+| `target_features` | `[batch, 9]` | 目标时段小时/星期 | 使用 |
+| `zone_features` | `[batch, 6]` | 6 个区域 one-hot | 使用 |
+| `d1_path` | `[batch, 4, 2]` | D1 的 4 步完整路径 | 不使用 |
+
+`seat_context`：
+
+```text
+capacity
+available_p50 = capacity * (1 - p50)
+available_p90 = capacity * (1 - p90)
+uncertainty = p90 - p50
+```
+
+### 输出头
+
+```text
+名称：probabilities
+形状：[batch, 2]
+位置 0：P(找不到座)
+位置 1：P(找到座)
+```
+
+后端读取位置 1。
+
+### 语义边界
+
+当前 D2 的事件是：
+
+> 给定区域和到场时点，到场时能否找到空位
+
+`slot_start` 是到场时点；`duration_minutes` 是预约/查询长度，当前不是 D2 的模型输入。30/60/120 分钟查询都读取同一个到场时点的 D2 概率，不再做半小时概率乘积。
+
+如果未来改成“整个停留期间持续有座”的事件，需要重新定义标签、训练窗口级 D2，并新增时长相关输入头；这会改变本契约，不属于“仅替换 ONNX”的范围。
+
+`d1_path` 已由后端填入 D1 的四步路径，当前 D2 不使用它；未来 path-aware D2 可以直接使用该输入头。
+
+## 5. 后续只换 ONNX 的流程
+
+满足以下条件时，后端不需要改代码：
+
+1. 新 ONNX 使用本文档中已有的输入头名称和形状；
+2. 新 ONNX 输出头名称和形状与当前契约一致；
+3. 新架构使用的输入头后端已经能填数（例如 D1 的 `external_context`、D2 的 `d1_path`）；
+4. 新模型仍然由 `model_version` 行的 `artifact_file` 指向。
+
+操作流程：
+
+```text
+1. 离线训练并导出新 ONNX
+2. 写入 / 更新 feature_contract（只有输入输出契约变化时才需要）
+3. 新增 model_version 行，设置新的 artifact_file、trained_from/to、metrics、gates
+4. 通过 admin API 切换 active 指针
+5. 运行 PredictionParityTest 和 accept-prediction 验证
+```
+
+新版本不应修改已有版本的 `artifact_file`，而是新增版本行。persistence 版本使用 `metrics.baseline=true` 作为对比验收材料；候选版本仍必须通过 `gates`。
+
+## 6. 哪些变化会需要改后端
+
+以下情况不属于“只换 ONNX”：
+
+- 新增输入头名称或改变输入头形状；
+- 改变输出头名称或输出形状/语义（例如从 `[batch, 2]` 变成 `[batch, 4, 2]`）；
+- 新模型需要后端尚未填充的输入头（例如 B3 的 `timetable_context` 或 D2 的新 `duration_context`）；
+- 更换模型加载方式、输出概率含义或六字段/结果表契约；
+- 新的模型族。
+
+如果确实是其中一种变化，应同时更新 `feature_contract.json`、Java 特征构造/解析代码和测试。
+
+## 7. 验证入口
+
+- `backend/src/test/java/com/seatwise/prediction/PredictionParityTest.java`：检查 ONNX 输入输出形状和样例输出；
+- `scripts/accept-prediction.ps1`：运行时候选/结果检查；
+- `ml/main.py --task train` / `backtest`：离线训练、导出和回测入口；
+- `ml/artifacts/feature_contract.json`：机器可读输入头契约。

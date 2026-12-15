@@ -1,0 +1,15 @@
+{
+  "source": "Approximate KTH term calendar for 2024-2027, hand-curated for course use; not an official KTH calendar. Exam periods are not modelled for KTH; exam is an HKUST-only feature.",
+  "approximate": true,
+  "ranges": [
+    {"name": "autumn_2024", "start": "2024-08-26", "end": "2025-01-12", "phase": "in_term"},
+    {"name": "spring_2025", "start": "2025-01-13", "end": "2025-06-06", "phase": "in_term"},
+    {"name": "summer_2025", "start": "2025-06-07", "end": "2025-08-31", "phase": "break"},
+    {"name": "autumn_2025", "start": "2025-09-01", "end": "2026-01-11", "phase": "in_term"},
+    {"name": "spring_2026", "start": "2026-01-12", "end": "2026-06-05", "phase": "in_term"},
+    {"name": "summer_2026", "start": "2026-06-06", "end": "2026-08-30", "phase": "break"},
+    {"name": "autumn_2026", "start": "2026-08-31", "end": "2027-01-10", "phase": "in_term"},
+    {"name": "spring_2027", "start": "2027-01-11", "end": "2027-06-04", "phase": "in_term"},
+    {"name": "summer_2027", "start": "2027-06-05", "end": "2027-12-31", "phase": "break"}
+  ]
+}
