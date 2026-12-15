@@ -24,14 +24,24 @@ test('mock 模式不在区域编辑和导入表单重复展示演示说明', asy
 test('区域编辑不回填未知容量和状态，留空只发送原有字段，仍能独立停启座位', async () => {
   vi.stubEnv('DEV', true)
   vi.stubEnv('VITE_SEATWISE_MOCK', 'false')
-  const fetcher = vi.fn(mockFetch)
+  const fetcher = vi.fn(async (url: string, init: RequestInit) => {
+    const response = await mockFetch(url, init)
+    if (url !== '/api/v1/zones' || (init?.method && init.method !== 'GET')) return response
+    const body = await response.json() as { items: Record<string, unknown>[] }
+    return Response.json({ ...body, items: body.items.map((item) => {
+      const copy = { ...item }
+      delete copy.capacity
+      delete copy.status
+      return copy
+    }) })
+  })
   vi.stubGlobal('fetch', fetcher)
   const session = await apiPost('/auth/login', { username: 'admin', password: 'demo' }, {})
   writeSession(session)
   render(<MemoryRouter><FacilitiesPage /></MemoryRouter>)
   fireEvent.click(await screen.findByRole('button', { name: '编辑 东区' }))
   expect(screen.getByRole<HTMLInputElement>('spinbutton', { name: '新容量（可选）' }).value).toBe('')
-  expect(screen.getByRole<HTMLInputElement>('textbox', { name: '设置区域状态（可选）' }).value).toBe('')
+  expect(screen.getByRole<HTMLSelectElement>('combobox', { name: '设置区域状态（可选）' }).value).toBe('')
   expect(screen.getByText('当前容量未返回；留空不变。')).toBeTruthy()
   expect(screen.getByText(/当前状态未返回，留空不变/)).toBeTruthy()
   expect(screen.queryByText(/DEMO_OPEN|DEMO_CLOSED/)).toBeNull()
@@ -54,12 +64,15 @@ test('区域编辑不回填未知容量和状态，留空只发送原有字段�
 test('显式更新区域容量及后端状态编码，无效容量不发送，后端拒绝理由原样展示', async () => {
   vi.stubEnv('DEV', false)
   vi.stubEnv('VITE_SEATWISE_MOCK', 'true')
-  const updateZone = vi.fn((init: RequestInit) => {
-    const { status } = JSON.parse(String(init.body))
-    if (status === 'UNKNOWN') return Response.json({
-      type: 'https://seatwise.local/problems/validation', title: '状态校验失败', status: 400,
-      code: 'VALIDATION_FAILED', detail: '未知区域状态。', trace_id: 'invalid-zone-status',
-    }, { status: 400, headers: { 'Content-Type': 'application/problem+json' } })
+  let rejectNext = true
+  const updateZone = vi.fn((_init: RequestInit) => {
+    if (rejectNext) {
+      rejectNext = false
+      return Response.json({
+        type: 'https://seatwise.local/problems/validation', title: '状态校验失败', status: 400,
+        code: 'VALIDATION_FAILED', detail: '区域状态暂不可用。', trace_id: 'invalid-zone-status',
+      }, { status: 400, headers: { 'Content-Type': 'application/problem+json' } })
+    }
     return Response.json({ id: 'zn_north', name: '北区', open_from: '09:00', open_to: '20:00', seat_total: 1, seat_available: 1 })
   })
   vi.stubGlobal('fetch', async (url: string, init: RequestInit) => url === '/api/v1/admin/zones/zn_north' ? updateZone(init) : mockFetch(url, init))
@@ -69,7 +82,7 @@ test('显式更新区域容量及后端状态编码，无效容量不发送，�
   fireEvent.click(await screen.findByRole('button', { name: '编辑 北区' }))
   expect(screen.queryByText(/DEMO_OPEN|DEMO_CLOSED/)).toBeNull()
   const capacity = screen.getByRole('spinbutton', { name: '新容量（可选）' })
-  const status = screen.getByRole('textbox', { name: '设置区域状态（可选）' })
+  const status = screen.getByRole('combobox', { name: '设置区域状态（可选）' })
   const save = screen.getByRole('button', { name: '保存区域' })
   fireEvent.change(screen.getByRole('textbox', { name: '维护理由' }), { target: { value: '调整区域' } })
   fireEvent.change(capacity, { target: { value: '1.5' } })
@@ -77,17 +90,16 @@ test('显式更新区域容量及后端状态编码，无效容量不发送，�
   expect((await screen.findByRole('alert')).textContent).toBe('容量须为正整数。')
   expect(updateZone).not.toHaveBeenCalled()
   fireEvent.change(capacity, { target: { value: '6' } })
-  fireEvent.change(status, { target: { value: 'UNKNOWN' } })
+  fireEvent.change(status, { target: { value: 'CLOSED' } })
   fireEvent.click(save)
-  await screen.findByText('未知区域状态。')
-  fireEvent.change(status, { target: { value: ' ACCESS_RESTRICTED ' } })
+  await screen.findByText('区域状态暂不可用。')
   fireEvent.click(save)
   await screen.findByText('北区 已保存。')
   expect(updateZone).toHaveBeenCalledTimes(2)
   const [patch] = updateZone.mock.calls[1]
   expect(patch.method).toBe('PATCH')
   expect(JSON.parse(String(patch.body))).toEqual({
-    name: '北区', open_from: '09:00', open_to: '20:00', reason: '调整区域', capacity: 6, status: 'ACCESS_RESTRICTED',
+    name: '北区', open_from: '09:00', open_to: '20:00', reason: '调整区域', capacity: 6, status: 'CLOSED',
   })
   expect(new Headers(patch.headers).get('Authorization')).toBe(`Bearer ${session.access_token}`)
   expect(new Headers(patch.headers).get('Idempotency-Key')).toBeTruthy()
@@ -110,6 +122,7 @@ test('区域容量约束 CSV 导入，逐行展示结果，临时闭馆使用北
   fireEvent.click(screen.getByRole('button', { name: '保存区域' }))
   fireEvent.click(await screen.findByRole('button', { name: '维护 研习室 座位' }))
   fireEvent.change(screen.getByLabelText('座位 CSV 文件'), { target: { files: [new File(['\ufefflabel\r\n"S,01"\r\n"S,01"\r\nS-02\r\n'], 'seats.csv', { type: 'text/csv' })] } })
+  fireEvent.change(screen.getByLabelText('导入理由'), { target: { value: '新学期扩容' } })
   fireEvent.submit(screen.getByRole('button', { name: '导入 CSV' }).closest('form')!)
   await screen.findByText('已导入 1 条，跳过 2 条。')
   expect(screen.getByText('第 3 行：重复座位号。')).toBeTruthy()

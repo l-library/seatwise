@@ -44,6 +44,7 @@ public class ApiExceptionHandler {
             Map.entry("WAITLIST_FULL", "候补队列已满"),
             Map.entry("WAITLIST_ALREADY_JOINED", "已加入该候补队列"),
             Map.entry("RATE_LIMITED", "请求过于频繁"),
+            Map.entry("ACCOUNT_LOCKED", "账号已锁定"),
             Map.entry("IDEMPOTENCY_RESULT_UNAVAILABLE", "首次响应结果不可用"),
             Map.entry("SERVICE_UNAVAILABLE", "服务暂不可用"));
 
@@ -58,7 +59,8 @@ public class ApiExceptionHandler {
         ResponseEntity.BodyBuilder response = ResponseEntity.status(ex.status())
                 .contentType(MediaType.APPLICATION_PROBLEM_JSON);
         Object retryAfter = ex.extras().get("retry_after_seconds");
-        if ("RATE_LIMITED".equals(ex.code()) && retryAfter != null) {
+        if (("RATE_LIMITED".equals(ex.code()) || "ACCOUNT_LOCKED".equals(ex.code()))
+                && retryAfter != null) {
             response.header(HttpHeaders.RETRY_AFTER, retryAfter.toString());
         }
         return response.body(detail);

@@ -46,11 +46,11 @@ tags:
 paths:
   /auth/login:
     post:
-      summary: 登录（未验证）
+      summary: 登录
       deprecated: false
       description: |
-        状态：未验证（契约未与实现联调）。
-        演示环境用本地账号，IdentityProviderPort 后续替换为 CAS/OAuth（DESIGN 7.4）。
+        本地账号密码登录，签发 8 小时不透明令牌；令牌只存哈希，登出即失效。
+        IdentityProviderPort 后续可替换为 CAS/OAuth（DESIGN 7.4）。
         限流 5 次/分钟/IP，连续失败 5 次锁 15 分钟（SRS 7.2.1）。
       operationId: login
       tags:
@@ -85,9 +85,9 @@ paths:
       security: []
   /auth/logout:
     post:
-      summary: 登出（未验证）
+      summary: 登出
       deprecated: false
-      description: 状态：未验证（契约未与实现联调）。使当前令牌失效。
+      description: 使当前令牌失效。重复登出返回 401。
       operationId: logout
       tags:
         - 1 身份认证
@@ -103,9 +103,9 @@ paths:
         - bearerAuth: []
   /auth/me:
     get:
-      summary: 当前身份（未验证）
+      summary: 当前身份
       deprecated: false
-      description: 状态：未验证（契约未与实现联调）。返回当前会话的 user 与 role。
+      description: 返回当前会话的 user 与 role；信用分由账本派生。
       operationId: me
       tags:
         - 1 身份认证
@@ -1765,9 +1765,9 @@ paths:
         - bearerAuth: []
   /admin/zones:
     post:
-      summary: 新建区域（未验证）
+      summary: 新建区域
       deprecated: false
-      description: 状态：未验证（契约未与实现联调）。所有管理端写操作要求 reason，写审计（SRS 7.5.5）。
+      description: 所有管理端写操作要求 reason，写审计（SRS 7.5.5）。新建区域状态为 ACTIVE，capacity 为此时段预约配额。
       operationId: createZone
       tags:
         - 8 管理端
@@ -1799,9 +1799,9 @@ paths:
         - bearerAuth: []
   /admin/zones/{zone_id}:
     patch:
-      summary: 修改区域（未验证）
+      summary: 修改区域
       deprecated: false
-      description: 状态：未验证（契约未与实现联调）。名称、容量、开放时段、状态。
+      description: 名称、容量、开放时段、状态；只提交需要变更的字段，reason 必填。关闭区域不释放已有预约。
       operationId: updateZone
       tags:
         - 8 管理端
@@ -1844,8 +1844,8 @@ paths:
         - bearerAuth: []
   /admin/zones/{zone_id}/seats:
     get:
-      summary: 列出区域维护座位（未验证）
-      description: 状态：未验证（契约未与实现联调）。仅管理员可读；不依赖时段，不含预约明细。
+      summary: 列出区域维护座位
+      description: 仅管理员可读；不依赖时段，不含预约明细。
       operationId: listManagedSeats
       tags:
         - 8 管理端
@@ -1879,9 +1879,9 @@ paths:
         - bearerAuth: []
   /admin/zones/{zone_id}/seats/import:
     post:
-      summary: 批量导入座位（未验证）
+      summary: 批量导入座位
       deprecated: false
-      description: 状态：未验证（契约未与实现联调）。multipart/form-data 上传 CSV。
+      description: multipart/form-data 上传 CSV，首列为 label；重复或空标签跳过并回报行号。reason 必填并写审计。
       operationId: importSeats
       tags:
         - 8 管理端
@@ -1904,8 +1904,14 @@ paths:
                   type: string
                   format: binary
                   example: ''
+                reason:
+                  type: string
+                  maxLength: 500
+                  description: 导入理由，写入审计
+                  example: 秋季新增座位
               required:
                 - file
+                - reason
             example:
               file: ''
         required: true
@@ -1933,9 +1939,9 @@ paths:
         - bearerAuth: []
   /admin/seats/{seat_id}:
     patch:
-      summary: 停用或启用座位（未验证）
+      summary: 停用或启用座位
       deprecated: false
-      description: 状态：未验证（契约未与实现联调）。新客户端使用 ACTIVE / DISABLED；不可人工写 BOOKED，停用不隐式释放预约。
+      description: 新客户端使用 ACTIVE / DISABLED；不可人工写 BOOKED，停用不隐式释放预约。
       operationId: updateSeat
       tags:
         - 8 管理端
@@ -1960,7 +1966,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Seat'
+                $ref: '#/components/schemas/ManagedSeat'
           headers: {}
         '400':
           $ref: '#/components/responses/BadRequest'
@@ -1978,9 +1984,9 @@ paths:
         - bearerAuth: []
   /admin/zones/{zone_id}/closures:
     post:
-      summary: 临时闭馆（未验证）
+      summary: 临时闭馆
       deprecated: false
-      description: 状态：未验证（契约未与实现联调）。闭馆期请求预约返回 409 RULE_VIOLATION/SEAT_NOT_AVAILABLE。
+      description: 闭馆期请求预约返回 409 RULE_VIOLATION；与已有预约冲突时拒绝创建闭馆区间。
       operationId: createClosure
       tags:
         - 8 管理端
@@ -2681,6 +2687,17 @@ components:
         seat_available:
           type: integer
           example: 37
+        capacity:
+          type: integer
+          description: 区域时段预约配额；未设置时按启用座位数计算。
+          example: 100
+        status:
+          $ref: '#/components/schemas/ZoneStatus'
+    ZoneStatus:
+      type: string
+      enum:
+        - ACTIVE
+        - CLOSED
     ZoneList:
       type: object
       required:
@@ -3776,8 +3793,7 @@ components:
           type: string
           description: 当日开放终点，HH:mm（Asia/Shanghai）；必须晚于 open_from，相等或反序无效。
         status:
-          type: string
-          description: 区域状态，取值由管理端维护。
+          $ref: '#/components/schemas/ZoneStatus'
         reason:
           type: string
     SeatMaintenanceStatus:

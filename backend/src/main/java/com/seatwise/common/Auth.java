@@ -4,10 +4,13 @@ import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.http.HttpStatus;
 
 /**
- * 演示环境的临时身份解析：{@code Authorization: Bearer <ROLE>:<userId>}。
- * 统一认证接入后（UC-16）替换为真正的令牌校验；契约里的 401/403 语义保持不变。
+ * 请求级身份解析。生产只接受 {@link com.seatwise.auth.AuthSessionFilter} 校验过的服务端会话；
+ * 测试 profile 可显式开启旧的 {@code Bearer <ROLE>:<userId>} 兼容格式。
  */
 public final class Auth {
+
+    public static final String CURRENT_USER_ATTRIBUTE = Auth.class.getName() + ".currentUser";
+    public static final String LEGACY_ENABLED_ATTRIBUTE = Auth.class.getName() + ".legacyEnabled";
 
     public enum Role {
         STUDENT,
@@ -22,6 +25,13 @@ public final class Auth {
     }
 
     public static CurrentUser require(HttpServletRequest request) {
+        Object authenticated = request.getAttribute(CURRENT_USER_ATTRIBUTE);
+        if (authenticated instanceof CurrentUser currentUser) {
+            return currentUser;
+        }
+        if (!Boolean.TRUE.equals(request.getAttribute(LEGACY_ENABLED_ATTRIBUTE))) {
+            throw new ProblemException(HttpStatus.UNAUTHORIZED, "UNAUTHENTICATED", "令牌无效或已过期");
+        }
         String header = request.getHeader("Authorization");
         if (header == null || !header.startsWith("Bearer ")) {
             throw new ProblemException(HttpStatus.UNAUTHORIZED, "UNAUTHENTICATED", "缺少访问令牌");

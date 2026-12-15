@@ -340,9 +340,9 @@ test('区域 PATCH 保存容量和演示状态，关停阻止新预约但保留�
   const admin = await login('admin')
   const zone = await apiPost('/admin/zones', { name: '区域维护测试区', capacity: 4, open_from: '08:00', open_to: '18:00', reason: '新增' }, { token: admin })
   const pathParams = { zone_id: zone.id }
-  const update = (changes: { capacity?: number; status?: string }) => apiPatch('/admin/zones/{zone_id}', { reason: '区域调整', ...changes },
+  const update = (changes: { capacity?: number; status?: 'ACTIVE' | 'CLOSED' }) => apiPatch('/admin/zones/{zone_id}', { reason: '区域调整', ...changes },
     { token: admin, pathParams, idempotencyKey: newIdempotencyKey() })
-  const upload = (labels: string) => apiImportSeats(zone.id, new File([`label\n${labels}`], 'seats.csv', { type: 'text/csv' }), { token: admin })
+  const upload = (labels: string) => apiImportSeats(zone.id, new File([`label\n${labels}`], 'seats.csv', { type: 'text/csv' }), '测试导入', { token: admin })
   const managed = () => apiGet('/admin/zones/{zone_id}/seats', { token: admin, pathParams })
   const map = (slot_start: string) => apiGet('/zones/{zone_id}/seats', { token, pathParams, query: { slot_start, duration_minutes: '30' } })
   const start = '2033-03-18T10:00:00+08:00'
@@ -354,12 +354,10 @@ test('区域 PATCH 保存容量和演示状态，关停阻止新预约但保留�
   const ledger = await apiGet('/credit/ledger', { token })
 
   await expect(update({ capacity: 0 })).rejects.toMatchObject({ status: 400, code: 'VALIDATION_FAILED' })
-  await expect(update({ status: 'DISABLED' })).rejects.toMatchObject({ status: 400, code: 'VALIDATION_FAILED' })
-  await expect(update({ capacity: 1, status: 'DEMO_CLOSED' })).resolves.toMatchObject({ seat_total: 2, seat_available: 0 })
+  await expect(update({ status: 'DISABLED' as 'ACTIVE' })).rejects.toMatchObject({ status: 400, code: 'VALIDATION_FAILED' })
+  await expect(update({ capacity: 1, status: 'CLOSED' })).resolves.toMatchObject({ seat_total: 2, seat_available: 0 })
   const read = (await apiGet('/zones', { token })).items.find(({ id }) => id === zone.id)
-  expect(read).toMatchObject({ seat_total: 2, seat_available: 0 })
-  expect(read).not.toHaveProperty('capacity')
-  expect(read).not.toHaveProperty('status')
+  expect(read).toMatchObject({ seat_total: 2, seat_available: 0, capacity: 1, status: 'CLOSED' })
   expect((await map(start)).seats.map(({ status }) => status)).toEqual(['CLOSED', 'CLOSED'])
   await expect(reserve(before.items[1].id)).rejects.toMatchObject({ status: 409, code: 'RULE_VIOLATION',
     problem: { violations: [expect.objectContaining({ code: 'ZONE_CLOSED' })] } })
@@ -373,7 +371,7 @@ test('区域 PATCH 保存容量和演示状态，关停阻止新预约但保留�
   await update({ capacity: 3 })
   expect((await map(start)).seats.map(({ status }) => status)).toEqual(['CLOSED', 'CLOSED'])
   await expect(upload('M-03\nM-04')).resolves.toMatchObject({ imported: 1, skipped: 1 })
-  await update({ status: 'DEMO_OPEN' })
+  await update({ status: 'ACTIVE' })
   expect((await map(start)).seats.map(({ status }) => status)).toEqual(['BOOKED', 'AVAILABLE', 'AVAILABLE'])
   expect((await map(from)).seats.every(({ status }) => status === 'CLOSED')).toBe(true)
   expect((await map('2033-03-18T18:00:00+08:00')).seats.every(({ status }) => status === 'CLOSED')).toBe(true)

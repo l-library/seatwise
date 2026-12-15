@@ -14,9 +14,9 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * 登录（未验证）
-         * @description 状态：未验证（契约未与实现联调）。
-         *     演示环境用本地账号，IdentityProviderPort 后续替换为 CAS/OAuth（DESIGN 7.4）。
+         * 登录
+         * @description 本地账号密码登录，签发 8 小时不透明令牌；令牌只存哈希，登出即失效。
+         *     IdentityProviderPort 后续可替换为 CAS/OAuth（DESIGN 7.4）。
          *     限流 5 次/分钟/IP，连续失败 5 次锁 15 分钟（SRS 7.2.1）。
          */
         post: operations["login"];
@@ -36,8 +36,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * 登出（未验证）
-         * @description 状态：未验证（契约未与实现联调）。使当前令牌失效。
+         * 登出
+         * @description 使当前令牌失效。重复登出返回 401。
          */
         post: operations["logout"];
         delete?: never;
@@ -54,8 +54,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * 当前身份（未验证）
-         * @description 状态：未验证（契约未与实现联调）。返回当前会话的 user 与 role。
+         * 当前身份
+         * @description 返回当前会话的 user 与 role；信用分由账本派生。
          */
         get: operations["me"];
         put?: never;
@@ -707,8 +707,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * 新建区域（未验证）
-         * @description 状态：未验证（契约未与实现联调）。所有管理端写操作要求 reason，写审计（SRS 7.5.5）。
+         * 新建区域
+         * @description 所有管理端写操作要求 reason，写审计（SRS 7.5.5）。新建区域状态为 ACTIVE，capacity 为此时段预约配额。
          */
         post: operations["createZone"];
         delete?: never;
@@ -731,8 +731,8 @@ export interface paths {
         options?: never;
         head?: never;
         /**
-         * 修改区域（未验证）
-         * @description 状态：未验证（契约未与实现联调）。名称、容量、开放时段、状态。
+         * 修改区域
+         * @description 名称、容量、开放时段、状态；只提交需要变更的字段，reason 必填。关闭区域不释放已有预约。
          */
         patch: operations["updateZone"];
         trace?: never;
@@ -745,8 +745,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * 列出区域维护座位（未验证）
-         * @description 状态：未验证（契约未与实现联调）。仅管理员可读；不依赖时段，不含预约明细。
+         * 列出区域维护座位
+         * @description 仅管理员可读；不依赖时段，不含预约明细。
          */
         get: operations["listManagedSeats"];
         put?: never;
@@ -767,8 +767,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * 批量导入座位（未验证）
-         * @description 状态：未验证（契约未与实现联调）。multipart/form-data 上传 CSV。
+         * 批量导入座位
+         * @description multipart/form-data 上传 CSV，首列为 label；重复或空标签跳过并回报行号。reason 必填并写审计。
          */
         post: operations["importSeats"];
         delete?: never;
@@ -791,8 +791,8 @@ export interface paths {
         options?: never;
         head?: never;
         /**
-         * 停用或启用座位（未验证）
-         * @description 状态：未验证（契约未与实现联调）。新客户端使用 ACTIVE / DISABLED；不可人工写 BOOKED，停用不隐式释放预约。
+         * 停用或启用座位
+         * @description 新客户端使用 ACTIVE / DISABLED；不可人工写 BOOKED，停用不隐式释放预约。
          */
         patch: operations["updateSeat"];
         trace?: never;
@@ -807,8 +807,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * 临时闭馆（未验证）
-         * @description 状态：未验证（契约未与实现联调）。闭馆期请求预约返回 409 RULE_VIOLATION/SEAT_NOT_AVAILABLE。
+         * 临时闭馆
+         * @description 闭馆期请求预约返回 409 RULE_VIOLATION；与已有预约冲突时拒绝创建闭馆区间。
          */
         post: operations["createClosure"];
         delete?: never;
@@ -1140,7 +1140,15 @@ export interface components {
             seat_total: number;
             /** @example 37 */
             seat_available: number;
+            /**
+             * @description 区域时段预约配额；未设置时按启用座位数计算。
+             * @example 100
+             */
+            capacity?: number;
+            status?: components["schemas"]["ZoneStatus"];
         };
+        /** @enum {string} */
+        ZoneStatus: "ACTIVE" | "CLOSED";
         ZoneList: {
             items: components["schemas"]["Zone"][];
         };
@@ -1655,8 +1663,7 @@ export interface components {
             open_from?: string;
             /** @description 当日开放终点，HH:mm（Asia/Shanghai）；必须晚于 open_from，相等或反序无效。 */
             open_to?: string;
-            /** @description 区域状态，取值由管理端维护。 */
-            status?: string;
+            status?: components["schemas"]["ZoneStatus"];
             reason: string;
         };
         /** @enum {string} */
@@ -3435,6 +3442,11 @@ export interface operations {
                      * @example
                      */
                     file: string;
+                    /**
+                     * @description 导入理由，写入审计
+                     * @example 秋季新增座位
+                     */
+                    reason: string;
                 };
             };
         };
@@ -3480,7 +3492,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Seat"];
+                    "application/json": components["schemas"]["ManagedSeat"];
                 };
             };
             /** @description 字段缺失、格式错、未知枚举（VALIDATION_FAILED）或缺少二次确认（CONFIRMATION_REQUIRED） */

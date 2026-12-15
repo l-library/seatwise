@@ -57,6 +57,15 @@ public class RateLimitService {
 
     /** 记录一次请求并给出是否放行；{@code userId} 为 null 表示未认证，只按 IP 限流。 */
     public Decision consume(String userId, String remoteAddress) {
+        return consume("ip", userId, remoteAddress, LIMIT_PER_WINDOW);
+    }
+
+    /** 独立 IP 维度的固定窗口限流，例如登录 5 次/分钟。 */
+    public Decision consumeIp(String dimension, String remoteAddress, int limit) {
+        return consume(dimension, null, remoteAddress, limit);
+    }
+
+    private Decision consume(String ipDimension, String userId, String remoteAddress, int limit) {
         Instant now = clock.instant();
         long epochSecond = now.getEpochSecond();
         long windowStart = epochSecond - Math.floorMod(epochSecond, WINDOW_SECONDS);
@@ -68,9 +77,8 @@ public class RateLimitService {
             if (userId != null) {
                 userHits = recordHit(bucketKey("user", userId), windowStart, expiresAt);
             }
-            int ipHits = recordHit(bucketKey("ip", remoteAddress), windowStart, expiresAt);
-            boolean allowed = (userId == null || userHits <= LIMIT_PER_WINDOW)
-                    && ipHits <= LIMIT_PER_WINDOW;
+            int ipHits = recordHit(bucketKey(ipDimension, remoteAddress), windowStart, expiresAt);
+            boolean allowed = (userId == null || userHits <= limit) && ipHits <= limit;
             return new Decision(allowed, retryAfterSeconds);
         });
         if (decision == null) {

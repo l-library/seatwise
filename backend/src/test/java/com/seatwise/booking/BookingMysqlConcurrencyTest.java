@@ -109,6 +109,45 @@ class BookingMysqlConcurrencyTest {
         }
     }
 
+    @Test
+    void oneHundredConcurrentMysqlRequestsCannotBookTheSameLastSeat() throws Exception {
+        OffsetDateTime start = LocalDate.now(ZoneOffset.UTC)
+                .plusDays(1)
+                .atTime(10, 0)
+                .atOffset(ZoneOffset.UTC);
+        long seatId = jdbcTemplate.queryForObject(
+                "SELECT id FROM seat WHERE label = 'E-01'", Long.class);
+        int users = 100;
+        CountDownLatch ready = new CountDownLatch(users);
+        CountDownLatch begin = new CountDownLatch(1);
+        ExecutorService executor = Executors.newFixedThreadPool(users);
+        try {
+            List<Future<String>> attempts = new ArrayList<>();
+            for (int index = 0; index < users; index++) {
+                String userId = "mysql-user-" + index;
+                attempts.add(executor.submit(() ->
+                        tryCreate(userId, seatId, start, ready, begin)));
+            }
+            assertTrue(ready.await(10, TimeUnit.SECONDS));
+            begin.countDown();
+            int created = 0;
+            int seatTaken = 0;
+            for (Future<String> attempt : attempts) {
+                String result = attempt.get(30, TimeUnit.SECONDS);
+                if ("CREATED".equals(result)) {
+                    created++;
+                } else if ("SEAT_TAKEN".equals(result)) {
+                    seatTaken++;
+                }
+            }
+            assertEquals(1, created);
+            assertEquals(users - 1, seatTaken);
+            assertEquals(1, jdbcTemplate.queryForObject("SELECT COUNT(*) FROM booking", Integer.class));
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
     private String tryCreate(
             String userId,
             long seatId,

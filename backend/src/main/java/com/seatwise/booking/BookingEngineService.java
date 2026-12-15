@@ -174,6 +174,7 @@ public class BookingEngineService {
         }
         ZoneHours hours = lockZone(seat.zoneId());
         requireValidSlot(hours, start, end, now);
+        requireNotClosed(seat.zoneId(), start, end);
         if (quotaFull(seat.zoneId(), start, end, policy)) {
             throw new BookingEngineException(
                     "RULE_VIOLATION",
@@ -860,10 +861,12 @@ public class BookingEngineService {
 
     private ZoneHours lockZone(String zoneId) {
         List<ZoneHours> zones = jdbcTemplate.query(
-                "SELECT open_from, open_to FROM zone WHERE id = ? FOR UPDATE",
+                "SELECT open_from, open_to, capacity, status FROM zone WHERE id = ? FOR UPDATE",
                 (resultSet, rowNumber) -> new ZoneHours(
                         resultSet.getTime("open_from").toLocalTime(),
-                        resultSet.getTime("open_to").toLocalTime()),
+                        resultSet.getTime("open_to").toLocalTime(),
+                        resultSet.getObject("capacity", Integer.class),
+                        resultSet.getString("status")),
                 zoneId);
         if (zones.isEmpty()) {
             throw new BookingEngineException("NOT_FOUND", "Zone does not exist");
@@ -882,7 +885,7 @@ public class BookingEngineService {
             long unavailableSeatId) {
         return jdbcTemplate.query(
                 ("""
-                SELECT s.id, s.label, z.id AS zone_id, z.name AS zone_name
+                SELECT s.id, s.label, z.id AS zone_id, z.name AS zone_name, z.status AS zone_status
                 FROM seat s JOIN zone z ON z.id = s.zone_id
                 WHERE s.zone_id = ? AND s.status = 'ACTIVE' AND s.id <> ?
                   AND NOT EXISTS (
@@ -897,7 +900,8 @@ public class BookingEngineService {
                         resultSet.getString("label"),
                         new ZoneReference(
                                 resultSet.getString("zone_id"),
-                                resultSet.getString("zone_name"))),
+                                resultSet.getString("zone_name"),
+                                resultSet.getString("zone_status"))),
                 zoneId,
                 unavailableSeatId,
                 end,
@@ -905,10 +909,12 @@ public class BookingEngineService {
     }
 
     private boolean quotaFull(String zoneId, LocalDateTime start, LocalDateTime end, Policy policy) {
-        Integer capacity = jdbcTemplate.queryForObject(
-                "SELECT COUNT(*) FROM seat WHERE zone_id = ? AND status = 'ACTIVE'",
-                Integer.class,
-                zoneId);
+        Integer capacity = jdbcTemplate.queryForObject("""
+                SELECT COALESCE(z.capacity, COUNT(CASE WHEN s.status = 'ACTIVE' THEN 1 END))
+                FROM zone z LEFT JOIN seat s ON s.zone_id = z.id
+                WHERE z.id = ?
+                GROUP BY z.id, z.capacity
+                """, Integer.class, zoneId);
         if (capacity == null || capacity == 0) {
             return true;
         }
@@ -951,6 +957,7 @@ public class BookingEngineService {
                 continue;
             }
             if (!withinZoneHours(candidateUtc, candidateEnd, zoneHours)
+                    || closureOverlaps(zoneId, candidateUtc, candidateEnd)
                     || quotaFull(zoneId, candidateUtc, candidateEnd, policy)
                     || !dailyAdmissionFits(
                             userId, candidateUtc, durationMinutes, policy.dailyBookingMinutes())
@@ -1008,15 +1015,32 @@ public class BookingEngineService {
             LocalDateTime endUtc,
             Instant now) {
         List<ZoneHours> hours = jdbcTemplate.query(
-                "SELECT open_from, open_to FROM zone WHERE id = ?",
+                "SELECT open_from, open_to, capacity, status FROM zone WHERE id = ?",
                 (resultSet, rowNumber) -> new ZoneHours(
                         resultSet.getTime("open_from").toLocalTime(),
-                        resultSet.getTime("open_to").toLocalTime()),
+                        resultSet.getTime("open_to").toLocalTime(),
+                        resultSet.getObject("capacity", Integer.class),
+                        resultSet.getString("status")),
                 zoneId);
         if (hours.isEmpty()) {
             throw new BookingEngineException("NOT_FOUND", "Zone does not exist");
         }
         requireValidSlot(hours.get(0), startUtc, endUtc, now);
+        requireNotClosed(zoneId, startUtc, endUtc);
+    }
+
+    private void requireNotClosed(String zoneId, LocalDateTime startUtc, LocalDateTime endUtc) {
+        if (closureOverlaps(zoneId, startUtc, endUtc)) {
+            throw ruleViolation("ZONE_CLOSED", "Zone is temporarily closed for the requested slot");
+        }
+    }
+
+    private boolean closureOverlaps(String zoneId, LocalDateTime startUtc, LocalDateTime endUtc) {
+        Integer closures = jdbcTemplate.queryForObject("""
+                SELECT COUNT(*) FROM zone_closure
+                WHERE zone_id = ? AND from_at < ? AND to_at > ?
+                """, Integer.class, zoneId, endUtc, startUtc);
+        return closures != null && closures > 0;
     }
 
     private static void requireValidSlot(
@@ -1026,6 +1050,9 @@ public class BookingEngineService {
             Instant now) {
         if (startUtc.isBefore(LocalDateTime.ofInstant(now, ZoneOffset.UTC))) {
             throw ruleViolation("SLOT_EXPIRED", "Requested slot has already started");
+        }
+        if (!"ACTIVE".equals(zoneHours.status())) {
+            throw ruleViolation("ZONE_CLOSED", "Zone is closed for maintenance");
         }
         if (!withinZoneHours(startUtc, endUtc, zoneHours)) {
             throw ruleViolation("ZONE_CLOSED", "Requested slot is outside the zone opening hours");
@@ -1133,16 +1160,19 @@ public class BookingEngineService {
                 .toLocalDateTime();
         return jdbcTemplate.query(
                 """
-                SELECT z.id, z.name, z.open_from, z.open_to,
+                SELECT z.id, z.name, z.open_from, z.open_to, z.capacity, z.status,
                        COUNT(CASE WHEN s.status = 'ACTIVE' THEN 1 END) AS seat_total,
                        SUM(CASE WHEN s.status = 'ACTIVE' AND NOT EXISTS (
                            SELECT 1 FROM booking b
                            WHERE b.seat_id = s.id AND b.state IN ('PENDING_CHECKIN', 'IN_USE', 'AWAY')
                              AND b.slot_start <= ? AND b.slot_end > ?
+                       ) AND NOT EXISTS (
+                           SELECT 1 FROM zone_closure c
+                           WHERE c.zone_id = z.id AND c.from_at <= ? AND c.to_at > ?
                        ) THEN 1 ELSE 0 END) AS seat_available
                 FROM zone z
                 LEFT JOIN seat s ON s.zone_id = z.id
-                GROUP BY z.id, z.name, z.open_from, z.open_to
+                GROUP BY z.id, z.name, z.open_from, z.open_to, z.capacity, z.status
                 ORDER BY z.id
                 """,
                 (resultSet, rowNumber) -> new ZoneSummary(
@@ -1151,7 +1181,11 @@ public class BookingEngineService {
                         resultSet.getTime("open_from").toLocalTime().format(DateTimeFormatter.ofPattern("HH:mm")),
                         resultSet.getTime("open_to").toLocalTime().format(DateTimeFormatter.ofPattern("HH:mm")),
                         resultSet.getInt("seat_total"),
-                        resultSet.getInt("seat_available")),
+                        resultSet.getInt("seat_available"),
+                        resultSet.getObject("capacity", Integer.class),
+                        resultSet.getString("status")),
+                reference,
+                reference,
                 reference,
                 reference);
     }
@@ -1164,10 +1198,11 @@ public class BookingEngineService {
         }
         LocalDateTime end = start.plusMinutes(durationMinutes);
         List<ZoneReference> zones = jdbcTemplate.query(
-                "SELECT id, name FROM zone WHERE id = ?",
+                "SELECT id, name, status FROM zone WHERE id = ?",
                 (resultSet, rowNumber) -> new ZoneReference(
                         resultSet.getString("id"),
-                        resultSet.getString("name")),
+                        resultSet.getString("name"),
+                        resultSet.getString("status")),
                 zoneId);
         if (zones.isEmpty()) {
             throw new BookingEngineException("NOT_FOUND", "Zone does not exist");
@@ -1176,7 +1211,11 @@ public class BookingEngineService {
                 """
                 SELECT s.id, s.label,
                        CASE
-                           WHEN s.status <> 'ACTIVE' THEN 'CLOSED'
+                           WHEN ? <> 'ACTIVE' OR s.status <> 'ACTIVE' THEN 'CLOSED'
+                           WHEN EXISTS (
+                               SELECT 1 FROM zone_closure c
+                               WHERE c.zone_id = s.zone_id AND c.from_at < ? AND c.to_at > ?
+                           ) THEN 'CLOSED'
                            WHEN EXISTS (
                                SELECT 1 FROM booking b
                                WHERE b.seat_id = s.id AND b.state IN ('PENDING_CHECKIN', 'IN_USE', 'AWAY')
@@ -1192,6 +1231,9 @@ public class BookingEngineService {
                         PublicIds.seat(resultSet.getLong("id")),
                         resultSet.getString("label"),
                         resultSet.getString("seat_status")),
+                zones.get(0).status(),
+                end,
+                start,
                 end,
                 start,
                 zoneId);
@@ -1264,7 +1306,8 @@ public class BookingEngineService {
     private record Seat(String zoneId, String label, String status) {
     }
 
-    private record ZoneHours(LocalTime openFrom, LocalTime openTo) {
+    private record ZoneHours(
+            LocalTime openFrom, LocalTime openTo, Integer capacity, String status) {
     }
 
     private record Slot(LocalDateTime start, LocalDateTime end) {
@@ -1272,7 +1315,7 @@ public class BookingEngineService {
 
     public record BookingResult(BookingRecord booking, IdempotencyService.Replay replay) { }
 
-    public record ZoneReference(String id, String name) {
+    public record ZoneReference(String id, String name, String status) {
     }
 
     public record ZoneSummary(
@@ -1281,7 +1324,9 @@ public class BookingEngineService {
             String openFrom,
             String openTo,
             int seatTotal,
-            int seatAvailable) {
+            int seatAvailable,
+            Integer capacity,
+            String status) {
     }
 
     public record SeatMap(
