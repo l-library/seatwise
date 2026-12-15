@@ -93,6 +93,33 @@ docker compose up -d mysql
 
 运行后端时不需要手工导出数据库变量：`backend` 启动会通过 `spring.config.import` 自动读取仓库根的 `.env`（文件不存在则忽略）。因此 `cd backend && .\mvnw.cmd spring-boot:run` 就能连库；需要指向别的库时，仍可用 `SPRING_DATASOURCE_URL`、`SPRING_DATASOURCE_USERNAME`、`SPRING_DATASOURCE_PASSWORD`、`SPRING_FLYWAY_URL`、`SPRING_FLYWAY_USER`、`SPRING_FLYWAY_PASSWORD` 环境变量覆盖（优先级高于 `.env`）。迁移账号只给 Flyway 用，应用运行时用业务账号。
 
+## Docker Compose 运行前后端
+
+需要 Docker Engine / Desktop 和 Compose v2+，宿主机无需安装 Java、Node 或 pnpm。前端在 Node 24 + pnpm 12.18.0 中构建，由 Nginx 托管；后端在 JDK 25 中构建，用 JRE 25 运行。
+
+首次使用时复制 `.env.example` 为 `.env`（已有 `.env` 不要覆盖），替换四个数据库密码及签到密钥。数据库密码必须各自至少 32 位、仅含字母数字，签到密钥至少 32 个字符。示例值仅供占位。
+
+```bash
+docker compose up -d --build --wait
+docker compose ps
+python scripts/check-compose.py
+```
+
+默认访问 <http://127.0.0.1:8080>。冒烟脚本需要 Python 3，仅检查静态资源、SPA 深链接、API 转发及未认证请求，不创建业务数据。宿主机端口可通过 `.env` 的 `WEB_PORT` 修改；修改后将新地址传给脚本，例如 `python scripts/check-compose.py http://127.0.0.1:18080`。
+
+- `web` 将 `/api/` 原路径转发给 `api:8080`，其他页面支持 React Router 深链接。前端是正式构建，不启用开发 mock。
+- `api` 不发布宿主机端口，使用 `mysql:3306`，由独立迁移账号执行 Flyway；业务及预测仍使用各自的受限账号。API 健康检查要求未登录的 `/api/v1/zones` 返回 401，仅代表 HTTP 服务就绪，不是持续的数据库健康探针。MySQL 健康后启动 API，API 健康后启动 web。
+- 当前仅部署单个 API 实例，并在其中启用预约超时与候补定时任务；汇总、预测任务沿用现有实现。不支持直接扩容 API；独立 worker 拆分尚未实现。
+- MySQL 沿用 `mysql_data` 卷。只读挂载 `./ml/artifacts` 和 `./ml/data/external`；可用 `ML_ARTIFACTS_DIR`、`ML_EXTERNAL_DIR` 指定宿主机目录。模型或校历缺失时沿用应用降级逻辑；`SEATWISE_PREDICTION_ENABLED=false` 可关闭预测。离线训练不在容器运行链路中。
+- 默认仅绑定本机，MySQL 也仅绑定本机。需要远程访问时配置 `WEB_HOST`，并在外层提供 HTTPS 和访问控制。当前 Flyway 会初始化 `student`、`admin`、`operator` 演示账号（密码均为 `demo`），**替换这些凭据前不可公开部署**。容器化本身不代表已完成生产安全加固。
+
+```bash
+docker compose logs -f api web
+docker compose down
+```
+
+`down` 保留数据库数据；**不要添加 `-v`，否则会删除数据库卷**。已有数据库初始化后，修改 `.env` 不会自动修改库内账号密码，需要同步轮换数据库凭据，不能靠删卷解决。源码修改后重新执行带 `--build` 的启动命令；模型文件更新不需要重建镜像。
+
 ## 风险与对策（DESIGN 2.5）
 
 | 风险 | 缓解 |
