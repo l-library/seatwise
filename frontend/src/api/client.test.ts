@@ -1,4 +1,5 @@
-import { afterEach, expect, test, vi } from 'vitest'
+import { afterEach, expect, expectTypeOf, test, vi } from 'vitest'
+import type { components } from './schema'
 import { ApiError, apiGet, apiGetReportCsv, apiPost } from './client'
 
 afterEach(() => {
@@ -31,6 +32,14 @@ test('200: 解析 JSON，带 token 时发 Authorization，无 token 时不发', 
   await apiGet('/zones')
   const [, secondInit] = fetchMock.mock.calls[1] as unknown as [string, RequestInit]
   expect(new Headers(secondInit.headers).get('authorization')).toBeNull()
+})
+
+test('202 模拟受理保留任务号与轮询间隔，类型不再退化为 undefined', async () => {
+  const accepted = { simulation_id: 'sim-15-20', status: 'QUEUED', poll_after_seconds: 2 }
+  stubFetch(() => Response.json(accepted, { status: 202 }))
+  const result = await apiPost('/admin/simulations', { baseline: 'current', candidate_params: { grace_period_minutes: 20 }, window: { from: '2026-11-01', to: '2026-11-29' } }, {})
+  expectTypeOf(result).toEqualTypeOf<components['schemas']['SimulationAccepted']>()
+  expect(result).toEqual(accepted)
 })
 
 test('problem+json 错误体映射为带 code 与 trace_id 的 ApiError', async () => {

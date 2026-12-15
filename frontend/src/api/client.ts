@@ -56,6 +56,7 @@ type RequestBody<Op> =
 type SuccessBody<Op> =
   Op extends { responses: { 200: { content: { 'application/json': infer Body } } } } ? Body
   : Op extends { responses: { 201: { content: { 'application/json': infer Body } } } } ? Body
+  : Op extends { responses: { 202: { content: { 'application/json': infer Body } } } } ? Body
   : undefined
 
 /**

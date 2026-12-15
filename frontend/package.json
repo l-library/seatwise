@@ -9,6 +9,8 @@
     "build": "tsc -b && vite build",
     "lint": "oxlint",
     "test": "vitest run",
+    "test:load": "node --test scripts/week4-load.check.mjs",
+    "load:week4": "node scripts/week4-load.mjs",
     "preview": "vite preview",
     "gen:api": "openapi-typescript ../docs/openapi.yaml -o src/api/schema.d.ts",
     "check:api": "openapi-typescript ../docs/openapi.yaml -o src/api/schema.d.ts --check"

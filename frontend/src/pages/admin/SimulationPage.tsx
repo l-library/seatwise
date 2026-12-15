@@ -1,0 +1,174 @@
+import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { Link } from 'react-router'
+import { apiGet, apiPost } from '../../api/client'
+import type { components } from '../../api/schema'
+import { authOptions } from '../../auth/session'
+import RequestError from '../RequestError'
+import { useQuery, useWrite } from '../requestState'
+import { shanghaiToday } from '../time'
+
+type Schema = components['schemas']
+type Task = { accepted: Schema['SimulationAccepted']; request: Schema['SimulationCreateRequest']; version: number; grace: number }
+const metrics = { effective_utilization: '有效利用率', waste_seat_minutes: '浪费座·分钟', find_seat_failure_rate: '找座失败率', reject_rate: '拒绝率' }
+const confidence = { HIGH: '高', MEDIUM: '中', LOW: '低' }
+const statuses = { QUEUED: '排队中', RUNNING: '运行中', DONE: '已完成', FAILED: '失败' }
+const object = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value)
+const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value)
+const graceValid = (value: unknown): value is number => finite(value) && Number.isInteger(value) && value >= 5 && value <= 30
+const dateValid = (value: string) => /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value
+const options = (signal: AbortSignal) => authOptions(AbortSignal.any([signal, AbortSignal.timeout(5_000)]))
+async function loadPolicy(signal: AbortSignal) {
+  const value = await apiGet('/policies/current', options(signal))
+  if (!Number.isSafeInteger(value.policy_version) || value.policy_version < 1 || !graceValid(value.params?.grace_period_minutes)) throw new Error('生效政策缺少有效宽限期，无法发起模拟。')
+  return value
+}
+function readAccepted(value: unknown): Schema['SimulationAccepted'] {
+  if (!object(value) || typeof value.simulation_id !== 'string' || !value.simulation_id.trim() || typeof value.status !== 'string' || !Object.hasOwn(statuses, value.status) ||
+    !finite(value.poll_after_seconds) || !Number.isSafeInteger(value.poll_after_seconds) || value.poll_after_seconds < 1 || value.poll_after_seconds > 2_147_483) throw new Error('模拟受理响应无效，未开始轮询；请核对服务端任务。')
+  return value as Schema['SimulationAccepted']
+}
+function readReport(value: unknown, task: Task): Schema['Simulation'] {
+  if (!object(value) || value.simulation_id !== task.accepted.simulation_id || typeof value.status !== 'string' || !Object.hasOwn(statuses, value.status) || !Array.isArray(value.results)) throw new Error('模拟响应的任务或状态无效。')
+  if (value.status === 'DONE') {
+    if (!object(value.baseline) || value.baseline.policy_version !== task.version || !object(value.baseline.params) || value.baseline.params.grace_period_minutes !== task.grace ||
+      !object(value.candidate) || !object(value.candidate.params) || value.candidate.params.grace_period_minutes !== task.request.candidate_params.grace_period_minutes ||
+      !object(value.window) || value.window.from !== task.request.window.from || value.window.to !== task.request.window.to || typeof value.direction_only !== 'boolean') throw new Error('模拟结果缺少对比口径或与请求不一致，不能展示或保存。')
+    const rows = value.results
+    if (rows.length !== 4 || new Set(rows.map((row: unknown) => object(row) ? row.key : undefined)).size !== 4 || !rows.every((row: unknown) => {
+      if (!object(row) || typeof row.key !== 'string' || !Object.hasOwn(metrics, row.key) || !finite(row.baseline) || !finite(row.candidate) || !finite(row.delta)) return false
+      const ratio = row.key !== 'waste_seat_minutes'
+      return row.unit === (ratio ? 'ratio' : 'seat_minutes') && row.baseline >= 0 && row.candidate >= 0 && (!ratio || (row.baseline <= 1 && row.candidate <= 1)) &&
+        Math.abs(row.candidate - row.baseline - row.delta) < 1e-8 && (row.confidence === undefined || (typeof row.confidence === 'string' && Object.hasOwn(confidence, row.confidence)))
+    })) throw new Error('模拟四项指标不完整或数值无效，不能展示或保存。')
+  }
+  if ((value.model_version !== undefined && value.model_version !== null && (typeof value.model_version !== 'string' || !value.model_version.trim())) ||
+    (value.coverage !== undefined && (!finite(value.coverage) || value.coverage < 0 || value.coverage > 1)) ||
+    (value.data_notes !== undefined && (!Array.isArray(value.data_notes) || !value.data_notes.every((note) => typeof note === 'string')))) throw new Error('模拟数据说明无效。')
+  return value as Schema['Simulation']
+}
+
+function Report({ task, restart }: { task: Task; restart: () => void }) {
+  const heading = useRef<HTMLHeadingElement>(null)
+  const savedNotice = useRef<HTMLParagraphElement>(null)
+  const [revision, setRevision] = useState(0)
+  const [result, setResult] = useState<Schema['Simulation']>()
+  const [error, setError] = useState<unknown>()
+  const [reading, setReading] = useState(true)
+  const [reason, setReason] = useState('')
+  const [saved, setSaved] = useState<number>()
+  const [validation, setValidation] = useState('')
+  const write = useWrite()
+  useEffect(() => { heading.current?.focus() }, [])
+  useEffect(() => { if (saved !== undefined) savedNotice.current?.focus() }, [saved])
+  useEffect(() => {
+    const controller = new AbortController()
+    let timer: ReturnType<typeof setTimeout> | undefined
+    async function poll() {
+      try {
+        const report = readReport(await apiGet('/admin/simulations/{simulation_id}', { ...options(controller.signal), pathParams: { simulation_id: task.accepted.simulation_id } }), task)
+        if (controller.signal.aborted) return
+        setResult(report); setReading(false)
+        if (report.status === 'QUEUED' || report.status === 'RUNNING') timer = setTimeout(() => { void poll() }, task.accepted.poll_after_seconds * 1_000)
+      } catch (cause) {
+        if (!controller.signal.aborted) { setError(cause); setReading(false) }
+      }
+    }
+    void poll()
+    return () => { controller.abort(); clearTimeout(timer) }
+  }, [task, revision])
+  async function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!reason.trim()) return setValidation('请输入新版本变更理由。')
+    if (result?.status !== 'DONE' || error || reading || saved !== undefined) return
+    const response = await write.run(async (idempotencyKey, signal) => {
+      const current = await loadPolicy(signal)
+      if (current.policy_version !== task.version) throw new Error('生效政策已变化，请重新模拟后再保存，避免参数继承到其他版本。')
+      const draft = await apiPost('/policies', { params: task.request.candidate_params, reason: reason.trim() }, { ...options(signal), idempotencyKey })
+      if (!Number.isSafeInteger(draft.policy_version) || draft.policy_version < 1 || draft.policy_version === task.version) throw new Error('保存结果缺少版本号，请保留原内容重试或核对政策版本。')
+      return draft
+    })
+    if (response) setSaved(response.policy_version)
+  }
+  const report = !error && !reading ? result : undefined
+  return <section className="sw-card" aria-labelledby="simulation-result-title">
+    <h3 ref={heading} tabIndex={-1} id="simulation-result-title" className="font-semibold text-heading">模拟报告：{task.accepted.simulation_id}</h3>
+    <p role="status">{reading ? '正在读取模拟结果…' : error ? '结果读取失败，已暂停轮询。' : `任务${statuses[result?.status ?? task.accepted.status]}`}</p>
+    <RequestError error={error} retry={() => { setReading(true); setError(undefined); setRevision((value) => value + 1) }} />
+    {report?.status === 'FAILED' && <p className="sw-error" role="alert">模拟失败，未生成可保存的结果。请核对服务后重新发起。</p>}
+    {report?.status === 'DONE' && <>
+      <p>{report.window?.from} 至 {report.window?.to}（结束日期不含） · 基线版本 {task.version}</p>
+      <p>{report.direction_only ? '数据不足，仅给方向；隐藏指标数值，结果不作为生效依据。' : '模拟结果仅作参考，不等于上线效果；低置信或未提供置信的指标只给方向。'}</p>
+      <p>覆盖率：{report.coverage === undefined ? '未提供' : `${Number((report.coverage * 100).toFixed(2))}%`} · 模型版本：{report.model_version ?? '未提供'}</p>
+      <div className="overflow-x-auto" role="region" aria-label="政策模拟对比表，可横向滚动" tabIndex={0}>
+        <table className="w-full min-w-120 text-left text-sm">
+          <caption className="pb-3 text-left">签到宽限期 {task.grace} 分钟与 {task.request.candidate_params.grace_period_minutes} 分钟对比</caption>
+          <thead><tr>{['指标', `当前 ${task.grace} 分钟`, `候选 ${task.request.candidate_params.grace_period_minutes} 分钟`, '变化', '置信'].map((label) => <th className="border-b border-line p-2" scope="col" key={label}>{label}</th>)}</tr></thead>
+          <tbody>{report.results.map((row) => {
+            const ratio = row.unit === 'ratio'
+            const directional = report.direction_only || row.confidence === 'LOW' || row.confidence === undefined
+            const format = (value: number) => `${Number((value * (ratio ? 100 : 1)).toFixed(2))}${ratio ? '%' : ' 座·分钟'}`
+            return <tr key={row.key}><th className="border-b border-line p-2" scope="row">{metrics[row.key]}</th>
+              <td className="border-b border-line p-2">{directional ? '不展示数值' : format(row.baseline)}</td>
+              <td className="border-b border-line p-2">{directional ? '不展示数值' : format(row.candidate)}</td>
+              <td className="border-b border-line p-2">{row.delta > 0 ? '增加' : row.delta < 0 ? '减少' : '不变'}{!directional && row.delta !== 0 && ` ${Number((Math.abs(row.delta) * (ratio ? 100 : 1)).toFixed(2))}${ratio ? ' pp' : ' 座·分钟'}`}</td>
+              <td className="border-b border-line p-2">{report.direction_only ? '仅方向' : row.confidence ? `${confidence[row.confidence]}${directional ? '（仅方向）' : ''}` : '未提供（仅方向）'}</td></tr>
+          })}</tbody>
+        </table>
+      </div>
+      <ul className="list-inside list-disc">{report.data_notes?.map((note, index) => <li key={index}>{note}</li>)}</ul>
+      {saved !== undefined ? <p ref={savedNotice} tabIndex={-1} role="status">版本 {saved} 已保存为草稿，未生效。<Link className="sw-link" to="/admin/policies">查看治理政策</Link></p> : <form onSubmit={save} onChange={() => { write.edited(); setValidation('') }}>
+        <fieldset className="space-y-3" disabled={write.pending}>
+          <label className="sw-field">新版本变更理由<input required value={reason} onChange={(event) => setReason(event.target.value)} /></label>
+          <p>只保存候选参数为草稿。生效需在治理政策页另行确认；若当前版本已变化，须重新模拟后再保存。</p>
+          <button className="sw-primary">{write.pending ? '保存中…' : '保存为新版本'}</button>
+        </fieldset>
+        {validation && <p role="alert" className="sw-error">{validation}</p>}
+        <RequestError error={write.error} />
+      </form>}
+    </>}
+    <button type="button" className="sw-button" disabled={write.pending} onClick={restart}>停止查看并返回参数（不取消服务端任务）</button>
+  </section>
+}
+
+export default function SimulationPage() {
+  const heading = useRef<HTMLHeadingElement>(null)
+  const [revision, setRevision] = useState(0)
+  const policy = useQuery(loadPolicy, revision)
+  const [task, setTask] = useState<Task>()
+  const [validation, setValidation] = useState('')
+  const write = useWrite()
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!('data' in policy) || !policy.data.params) return
+    const fields = new FormData(event.currentTarget)
+    const from = String(fields.get('from'))
+    const to = String(fields.get('to'))
+    const grace = Number(fields.get('grace'))
+    if (!dateValid(from) || !dateValid(to) || from >= to || to > shanghaiToday()) return setValidation('请选择有效历史区间，结束日期须晚于开始日期且不晚于今天。')
+    if (!graceValid(grace) || grace === policy.data.params.grace_period_minutes) return setValidation('候选宽限期须为 5–30 分钟的整数，且与当前不同。')
+    const request: Schema['SimulationCreateRequest'] = { baseline: 'current', candidate_params: { grace_period_minutes: grace }, window: { from, to } }
+    const accepted = await write.run(async (idempotencyKey, signal) => readAccepted(await apiPost('/admin/simulations', request, { ...options(signal), idempotencyKey })))
+    if (accepted) setTask({ accepted, request, version: policy.data.policy_version, grace: policy.data.params.grace_period_minutes! })
+  }
+  return <section className="space-y-4">
+    <h2 ref={heading} tabIndex={-1} className="sw-title">政策效果模拟</h2>
+    <p>在历史事件上比较签到宽限期；不修改预约、信用或当前生效政策。数据不足时只显示方向。</p>
+    <p className="text-sm sw-muted">模拟服务尚待真实联调；接口未接通时会显示错误，不生成示例报告。网络失败后请先核对是否已有任务，再决定重试。</p>
+    {task ? <Report task={task} restart={() => { setTask(undefined); write.edited(); setRevision((value) => value + 1); heading.current?.focus() }} /> : <>
+      {policy.loading ? <p role="status">正在读取生效政策…</p> : 'error' in policy ? <RequestError error={policy.error} retry={() => setRevision((value) => value + 1)} /> : <form className="sw-card" onSubmit={submit} onChange={() => { write.edited(); setValidation('') }}>
+        <h3 className="font-semibold text-heading">基线：版本 {policy.data.policy_version} · 宽限期 {policy.data.params?.grace_period_minutes} 分钟</h3>
+        <fieldset className="space-y-3" disabled={write.pending}>
+          <div className="grid gap-3 sm:grid-cols-3">
+            <label className="sw-field">历史开始日期<input type="date" name="from" max={shanghaiToday()} required /></label>
+            <label className="sw-field">历史结束日期（不含）<input type="date" name="to" max={shanghaiToday()} required /></label>
+            <label className="sw-field">候选签到宽限期（分钟）<input type="number" name="grace" min="5" max="30" step="1" required defaultValue={20} /></label>
+          </div>
+          <p className="text-sm">建议选择至少四周历史数据；不足时由服务端降级为方向性报告。</p>
+          <button className="sw-primary">{write.pending ? '提交中…' : '发起模拟'}</button>
+        </fieldset>
+        {validation && <p role="alert" className="sw-error">{validation}</p>}
+        <RequestError error={write.error} />
+      </form>}
+    </>}
+  </section>
+}
