@@ -1,6 +1,6 @@
 {
   "generated_at": "2026-12-14T13:59:27.214186+00:00",
-  "model_version": "2026w50-test",
+  "model_version": "2026w51",
   "external": {
     "as_of": "2026-12-14",
     "valid_until": "2027-12-31",
@@ -23,137 +23,59 @@
   "models": [
     {
       "model": "B3",
-      "model_version": "b3-2026w50-test",
-      "train_rows": 1666,
+      "model_version": "b3-2026w51",
+      "train_rows": 1276,
       "test_rows": 303,
       "test_window": [
         "2018-09-01",
         "2019-06-30"
       ],
-      "mae": 617.9722290039062,
-      "persistence_mae": 834.9570957095709,
-      "relative_improvement": 0.2598754688362336,
+      "mae": 336.7432556152344,
+      "persistence_mae": 834.9570922851562,
+      "relative_improvement": 0.5966939330101013,
+      "p50_coverage": 0.4752475247524752,
+      "p90_coverage": 0.9108910891089109,
       "gate": "PASS",
-      "artifact_exported": true,
-      "onnx_max_error": 0.00048828125
+      "artifact_exported": true
     },
     {
       "model": "D1",
-      "model_version": "d1-2026w50-test",
-      "train_rows": 293031,
-      "test_rows": 58871,
+      "model_version": "d1-2026w51",
+      "train_rows": 23136,
+      "test_rows": 5835,
       "test_window": [
-        "2025-05-19 07:26:21",
-        "2025-06-23 23:10:52"
+        "2025-05-19",
+        "2025-06-23"
       ],
-      "candidate_mae": 0.04319186508655548,
-      "candidate_gate": "FAIL",
-      "selected_model": "PERSISTENCE_FALLBACK",
-      "mae": 0.032637182623147964,
-      "persistence_mae": 0.032637182623147964,
+      "mae": 0.02038455754518509,
+      "persistence_mae": 0.02992396056652069,
+      "relative_improvement": 0.3187881112098694,
+      "p50_coverage": 0.8041131105398458,
+      "p90_coverage": 0.954241645244216,
+      "h4_mae": 0.05058412626385689,
+      "h4_relative_improvement": 0.40829139947891235,
       "gate": "PASS",
-      "artifact_exported": true,
-      "onnx_max_error": 0.0
+      "artifact_exported": true
     },
     {
       "model": "D2",
-      "model_version": "d2-2026w50-test",
-      "train_rows": 293031,
-      "test_rows": 58871,
-      "brier": 0.0020322182681411505,
-      "constant_baseline_brier": 0.0020861654547420913,
-      "calibration_error": 0.0017018100620330712,
-      "calibration_curve": [
-        {
-          "bin": 0,
-          "lower": 0.878821611404419,
-          "upper": 0.9955392479896545,
-          "n": 5887,
-          "predicted": 0.9785,
-          "actual": 0.9794
-        },
-        {
-          "bin": 1,
-          "lower": 0.9955392479896545,
-          "upper": 0.9990807771682739,
-          "n": 5874,
-          "predicted": 0.998,
-          "actual": 0.9997
-        },
-        {
-          "bin": 2,
-          "lower": 0.9990807771682739,
-          "upper": 0.9997686743736267,
-          "n": 5881,
-          "predicted": 0.9995,
-          "actual": 1.0
-        },
-        {
-          "bin": 3,
-          "lower": 0.9997686743736267,
-          "upper": 0.999923586845398,
-          "n": 5890,
-          "predicted": 0.9999,
-          "actual": 1.0
-        },
-        {
-          "bin": 4,
-          "lower": 0.999923586845398,
-          "upper": 0.9999842643737793,
-          "n": 5867,
-          "predicted": 1.0,
-          "actual": 1.0
-        },
-        {
-          "bin": 5,
-          "lower": 0.9999842643737793,
-          "upper": 0.999995231628418,
-          "n": 5861,
-          "predicted": 1.0,
-          "actual": 1.0
-        },
-        {
-          "bin": 6,
-          "lower": 0.999995231628418,
-          "upper": 0.9999992847442627,
-          "n": 5808,
-          "predicted": 1.0,
-          "actual": 1.0
-        },
-        {
-          "bin": 7,
-          "lower": 0.9999992847442627,
-          "upper": 0.9999997615814209,
-          "n": 4039,
-          "predicted": 1.0,
-          "actual": 1.0
-        },
-        {
-          "bin": 8,
-          "lower": 0.9999997615814209,
-          "upper": 1.0,
-          "n": 13764,
-          "predicted": 1.0,
-          "actual": 1.0
-        }
-      ],
-      "coverage": 1.0,
-      "coverage_missing": [
-        "public holidays",
-        "timetable / course schedule",
-        "weather",
-        "campus events"
-      ],
-      "finite_prediction_ratio": 1.0,
+      "model_version": "d2-2026w51",
+      "train_rows": 26580,
+      "test_rows": 23340,
+      "brier": 0.015035766940977633,
+      "constant_baseline_brier": 0.04061729700438144,
+      "calibration_gap_pp": 0.8515448522405267,
+      "auc": 0.990127223013129,
+      "coverage": 0.9648,
       "gate": "PASS",
-      "artifact_exported": true,
-      "onnx_max_error": 1.1920928955078125e-07
+      "artifact_exported": true
     }
   ],
   "evaluated_models": 3,
   "passed_models": 3,
-  "candidate_artifacts": 3,
+  "candidate_artifacts": 6,
   "publishable_models": 3,
+  "baseline_models": 3,
   "assumption_models": {
     "status": "ASSUMPTION_ONLY",
     "b1_stay_minutes": {
@@ -178,7 +100,7 @@
     "disclosure": "B1/B2 use assumed ranges, not observed labels; UI and reports must say so"
   },
   "release_blockers": [
-    "Model publication pointers require operations confirmation (UC-15).",
+    "Production D1 input uses aggregate booking activity as an occupancy proxy; the demo zone has no qualifying aggregate history, so live D1 P50/P90 can be degenerate.",
     "B1 and B2 need booking/check-in labels; only assumption ranges are configured and disclosed."
   ],
   "not_trained": {
@@ -187,9 +109,10 @@
   },
   "time_split": {
     "B3": [
-      "before 2018-09-01",
-      "2018-09-01 through 2019-06-30"
+      "training before 2018-09-01",
+      "validation 2017-09-01..2018-08-31",
+      "test 2018-09-01..2019-06-30"
     ],
-    "D1/D2": "chronological 70%/30% split; no shuffled rows"
+    "D1/D2": "chronological 55%/15%/30% split; final candidates refit on all pre-test data"
   }
 }

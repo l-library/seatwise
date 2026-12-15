@@ -148,7 +148,7 @@
 
 `available: false` 时六个口径字段照常返回，`probability` 为 `null`。`coverage < 0.90` 同样不得展示预测数字；G2 未通过但 G3 通过时可保持 `available: true`、`probability: null`，只显示分档。
 
-第三周实现口径：30 分钟窗口返回数值概率；更长窗口也返回数值，按全部半小时 test 模型概率的乘积计算，作为本轮链路联调的未校准时窗估计（不是最终时长校准结果）。步行距离来自部署配置的近似值，未配置距离的区域不进入候选。模型版本列表与切换接口按模型族维护生效指针；训练仍由离线 `ml` 流程执行。当前生效的是链路联调用的 `*-2026w50-test` 版本，后续调优通过新增 ONNX 和 `model_version` 行切换。
+第三周实现口径：D2 返回到场时点的找座成功概率；30/60/120 等 `duration_minutes` 是预约/查询长度，不再将多个半小时 D2 概率相乘。步行距离来自部署配置的近似值，未配置距离的区域不进入候选。模型版本列表与切换接口按模型族维护生效指针；训练仍由离线 `ml` 流程执行。当前生效候选为 `*-2026w51`，每个族另有 `*-2026w51-persistence` 对比版本用于版本切换验收。
 
 ## 2 端点总表
 
@@ -253,7 +253,7 @@
   "zone": { "id": "zn_east", "name": "东区" },
   "slot": { "start": "2026-11-23T10:00:00+08:00", "end": "2026-11-23T10:30:00+08:00" },
   "feature_as_of": "2026-11-23T09:45:00+08:00",
-  "model_version": "d2-2026w50",
+  "model_version": "d2-2026w51",
   "band": "HIGH",
   "coverage": 0.94,
   "available": true,
@@ -275,7 +275,7 @@
       "zone": { "id": "zn_north", "name": "北区" },
       "slot": { "start": "2026-11-23T10:00:00+08:00", "end": "2026-11-23T10:30:00+08:00" },
       "feature_as_of": "2026-11-23T09:45:00+08:00",
-      "model_version": "d2-2026w50",
+      "model_version": "d2-2026w51",
       "band": "MEDIUM",
       "coverage": 0.91,
       "available": true,
@@ -289,7 +289,7 @@
 }
 ```
 
-`GET /zones/{zone_id}/occupancy-timeline?from=...&to=...` 返回 30 分钟粒度的 D1 区域占用轨迹，含 `proxy_metric`、`context` 与 `series[]`。`band` 表示占用分档，不能冒充 D2 找座成功率，也不能推断单座状态；前端不使用此接口的 `series.probability` 展示找座概率。未来两小时的 D2 趋势按每个半小时分别查询 `find-seat-probability`，每个结果独立校验六项口径。
+`GET /zones/{zone_id}/occupancy-timeline?from=...&to=...` 返回 30 分钟粒度的 D1 区域占用轨迹，含 `proxy_metric`、`context` 与 `series[]`。每个点返回 D1 占用 `p50`、`p90` 和 `band`；`band` 表示占用分档，不能冒充 D2 找座成功率，也不能推断单座状态。旧的 `series.probability` 字段已废弃，固定为 null；未来两小时的 D2 趋势按每个半小时分别查询 `find-seat-probability`，每个结果独立校验六项口径。
 
 ### 3.3 预约与使用
 
@@ -481,7 +481,7 @@
   "direction_only": false,
   "coverage": 0.94,
   "data_notes": ["2026-10-03 闭馆，已剔除"],
-  "model_version": "d2-2026w50",
+  "model_version": "d2-2026w51",
   "created_at": "2026-11-23T14:02:10+08:00"
 }
 ```
@@ -498,7 +498,7 @@
 {
   "items": [
     {
-      "model_version": "b3-2026w50",
+      "model_version": "b3-2026w51",
       "family": "DAILY_DEMAND",
       "trained_on": { "from": "2014-02-01", "to": "2022-05-31" },
       "status": "ACTIVE",
@@ -506,7 +506,7 @@
       "gates": { "g1": "PASS" }
     },
     {
-      "model_version": "d2-2026w50",
+      "model_version": "d2-2026w51",
       "family": "FIND_SEAT",
       "trained_on": { "from": "2024-12-09", "to": "2025-07-31" },
       "status": "ACTIVE",
@@ -519,23 +519,23 @@
 
 日粒度看 `relative_gain ≥ 0.20`，30 分钟前瞻看相对 persistence 不劣 10% 与校准偏差，两条闸门不共用口径（R8）。
 
-模型按 `family`（`DAILY_DEMAND` / `OCCUPANCY` / `FIND_SEAT`）各有一个生效指针。`metrics` 字段单位：`relative_gain`、`coverage` 为比例；`calibration_gap_pp` 为百分点（`3.1` = 3.1 pp，G2 上限 5 pp）；日需求 MAE 为人次，占用 MAE 为比例，找座 MAE 为概率误差。缺失指标显示未提供，不填零。发布资格由服务端 `gates` 决定，日粒度需 g1，另外两族需 g2、g3，缺失或任一 FAIL 均不可切换。
+模型按 `family`（`DAILY_DEMAND` / `OCCUPANCY` / `FIND_SEAT`）各有一个生效指针。`metrics` 字段单位：`relative_gain`、`coverage` 为比例；`calibration_gap_pp` 为百分点（`3.1` = 3.1 pp，G2 上限 5 pp）；日需求 MAE 为人次，占用 MAE 为比例，找座 MAE 为概率误差。缺失指标显示未提供，不填零。发布资格由服务端 `gates` 决定，日粒度需 g1，另外两族需 g2、g3，缺失或任一 FAIL 均不可切换。`metrics.baseline=true` 标识 persistence 对比版本，可由服务端按基线验收策略切换，不视为发布候选。
 
-`POST /admin/models/{model_version}/activate` 带 `{"reason": "...", "confirm": true}` 和必填 UUID v7 `Idempotency-Key`，仅运维可切换目标模型所属族的生效指针，不影响其他族。理由拒绝纯空白，并去除首尾空白后入指纹；服务端校验发布闸门，未通过返回 400 `VALIDATION_FAILED`。同一逻辑操作失败重试复用 key，返回首次 snapshot；同 key 异 actor 403，改目标、reason 或 confirm 为 400，无副作用。新切换或回滚使用新 key，回滚同样校验闸门，≤ 10 分钟（7.3.5）。`GET /admin/drift` 返回滚动 MAE、份额位移与端口健康，触发条件写在 7.3.6。
+`POST /admin/models/{model_version}/activate` 带 `{"reason": "...", "confirm": true}` 和必填 UUID v7 `Idempotency-Key`，仅运维可切换目标模型所属族的生效指针，不影响其他族。理由拒绝纯空白，并去除首尾空白后入指纹；服务端校验发布闸门，未通过返回 400 `VALIDATION_FAILED`；带 `metrics.baseline=true` 的 persistence 对比版本显式豁免候选闸门。同一逻辑操作失败重试复用 key，返回首次 snapshot；同 key 异 actor 403，改目标、reason 或 confirm 为 400，无副作用。新切换或回滚使用新 key，回滚同样校验闸门，≤ 10 分钟（7.3.5）。`GET /admin/drift` 返回滚动 MAE、份额位移与端口健康，触发条件写在 7.3.6。
 
 `GET /admin/flags` 与 `PATCH /admin/flags` 管三元开关：
 
 ```json
 {
   "policy_version": 12,
-  "model_version": "d2-2026w50",
+  "model_version": "d2-2026w51",
   "feature_flag": { "prediction": true, "waitlist": true, "oversell": false, "llm": false }
 }
 ```
 
 `PATCH` 只带要改的键，需要 `reason`，改完 1 分钟内生效（7.5.2）。`llm` 默认 `false`，本轮不实现 L1，开关留在契约里占位。G4 闸门没通过时 `oversell` 保持 `false`，配额按 1.0 走，这是 6.4 的硬约束在开关上的体现。
 
-训练本身由 `ml` 侧命令行执行，不走 HTTP：训练、回测、导出 ONNX 都在离线侧完成后，再由 `activate` 把工件挂上。这样契约里只有一个生效入口。
+训练本身由 `ml` 侧命令行执行，不走 HTTP：训练、回测、导出 ONNX 都在离线侧完成后，再由 `activate` 把工件挂上。这样契约里只有一个生效入口。ONNX 输入输出头与版本切换边界见 [ONNX_CONTRACT.md](ONNX_CONTRACT.md)。
 
 `GET /health` 公开，返回 `{"status": "UP", "degraded": [], "flags": {...}}`，`degraded` 列出当前降级项与原因，供演练与监控取。
 

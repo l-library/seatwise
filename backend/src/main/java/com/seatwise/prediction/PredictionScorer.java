@@ -27,36 +27,30 @@ public class PredictionScorer {
     private final List<Path> directories;
     private final Map<String, OnnxRuntimeScorer> artifacts = new ConcurrentHashMap<>();
     private final List<String> zoneCategories;
-    private final List<String> featureNames;
 
     public PredictionScorer(PredictionProperties properties, ObjectMapper mapper) {
         directories = candidateDirs(properties.getModelDir());
         List<String> loadedZones = List.of();
-        List<String> loadedFeatures = List.of();
         for (Path directory : directories) {
             try {
                 JsonNode contract = mapper.readTree(
                         directory.resolve("feature_contract.json").toFile());
-                JsonNode d1d2 = contract.path("D1_D2");
+                JsonNode d1 = contract.path("D1");
                 List<String> zones = new ArrayList<>();
-                for (JsonNode node : d1d2.path("zone_categories")) {
+                for (JsonNode node : d1.path("zone_categories")) {
                     zones.add(node.asString());
                 }
-                List<String> names = new ArrayList<>();
-                for (JsonNode node : d1d2.path("feature_names")) {
-                    names.add(node.asString());
+                if (!zones.isEmpty()) {
+                    loadedZones = List.copyOf(zones);
+                    log.info("prediction feature contract loaded from {}", directory);
+                    break;
                 }
-                loadedZones = List.copyOf(zones);
-                loadedFeatures = List.copyOf(names);
-                log.info("prediction feature contract loaded from {}", directory);
-                break;
             } catch (Exception exception) {
                 log.warn("feature contract unavailable under {}: {}", directory,
                         exception.getMessage());
             }
         }
         zoneCategories = loadedZones;
-        featureNames = loadedFeatures;
     }
 
     private static List<Path> candidateDirs(String configured) {
@@ -68,7 +62,7 @@ public class PredictionScorer {
     }
 
     public boolean available(String artifactFile) {
-        if (featureNames.size() != 20 || artifactFile == null || artifactFile.isBlank()) {
+        if (artifactFile == null || artifactFile.isBlank()) {
             return false;
         }
         try {
@@ -81,12 +75,14 @@ public class PredictionScorer {
         }
     }
 
-    public float occupancy(String artifactFile, float[] features) throws OrtException {
-        return artifact(artifactFile).score(features);
+    public float[] quantiles(String artifactFile, Map<String, float[]> inputs)
+            throws OrtException {
+        return artifact(artifactFile).run("quantiles", inputs);
     }
 
-    public float findSeatProbability(String artifactFile, float[] features) throws OrtException {
-        return artifact(artifactFile).probability(features, 1);
+    public float findSeatProbability(String artifactFile, Map<String, float[]> inputs)
+            throws OrtException {
+        return artifact(artifactFile).probability(inputs, 1);
     }
 
     private OnnxRuntimeScorer artifact(String artifactFile) {
@@ -117,10 +113,6 @@ public class PredictionScorer {
 
     public List<String> zoneCategories() {
         return zoneCategories;
-    }
-
-    public List<String> featureNames() {
-        return featureNames;
     }
 
     public static ZoneId shanghai() {

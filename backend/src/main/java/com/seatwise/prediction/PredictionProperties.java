@@ -13,7 +13,7 @@ public class PredictionProperties {
     private boolean enabled = true;
     private long intervalMs = 900_000;
     private long initialDelayMs = 20_000;
-    private int lookaheadSlots = 48;
+    private int lookaheadSlots = 4;
     private int maxAgeMinutes = 120;
     private String modelDir = "../ml/artifacts";
     private String calendarDir = "../ml/data/external";

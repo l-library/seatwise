@@ -114,6 +114,9 @@ public class ModelService {
 
     private void requireGates(ModelRepository.Row row) {
         Map<String, Object> gates = parse(row.gates());
+        if (Boolean.TRUE.equals(parse(row.metrics()).get("baseline"))) {
+            return;
+        }
         List<String> required = "DAILY_DEMAND".equals(row.family())
                 ? List.of("g1") : List.of("g2", "g3");
         boolean passed = required.stream().allMatch(key -> "PASS".equals(gates.get(key)))

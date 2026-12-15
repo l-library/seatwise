@@ -25,11 +25,12 @@ public class PredictionBatchService {
 
     private static final Logger log = LoggerFactory.getLogger(PredictionBatchService.class);
     private static final int SLOT_MINUTES = 30;
+    private static final int LOOKBACK_SLOTS = 24;
+    private static final int HORIZON_SLOTS = 4;
 
     private final PredictionScorer scorer;
     private final PredictionCalendar calendar;
     private final ModelRepository modelRepository;
-    private final PredictionProperties properties;
     private final JdbcTemplate readOnly;
     private final TransactionTemplate transactions;
     private final boolean enabled;
@@ -39,7 +40,6 @@ public class PredictionBatchService {
         this.scorer = scorer;
         this.calendar = calendar;
         this.modelRepository = modelRepository;
-        this.properties = properties;
         this.enabled = properties.isEnabled() && !properties.getReadonlyPassword().isBlank();
         if (!enabled) {
             readOnly = null;
@@ -92,9 +92,8 @@ public class PredictionBatchService {
         LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC).withSecond(0).withNano(0);
         LocalDateTime firstSlot = now.withMinute((now.getMinute() / SLOT_MINUTES) * SLOT_MINUTES)
                 .plusMinutes(SLOT_MINUTES);
-        int slots = Math.max(1, properties.getLookaheadSlots());
-        LocalDateTime lastSlot = firstSlot.plusMinutes((long) SLOT_MINUTES * slots);
-        LocalDateTime activityFrom = firstSlot.minusMinutes((long) SLOT_MINUTES * 20);
+        LocalDateTime lastSlot = firstSlot.plusMinutes((long) SLOT_MINUTES * HORIZON_SLOTS);
+        LocalDateTime activityFrom = firstSlot.minusMinutes((long) SLOT_MINUTES * LOOKBACK_SLOTS);
         Map<String, Double> activity = new HashMap<>();
         for (Map<String, Object> row : readOnly.queryForList("""
                 SELECT zone_id, slot_start, booking_count, cancelled_count, no_show_count
@@ -109,29 +108,41 @@ public class PredictionBatchService {
         }
         PredictionFeatures features = new PredictionFeatures(calendar, scorer.zoneCategories());
         List<Object[]> rows = new ArrayList<>();
-        double nowCoverage = 0.0;
+        double nowCoverage = 1.0;
         for (Map<String, Object> zone : zones) {
             String zoneId = String.valueOf(zone.get("zone_id"));
             double capacity = Math.max(1.0, ((Number) zone.get("active_seat_count")).doubleValue());
-            for (int index = 0; index < slots; index++) {
-                LocalDateTime slot = firstSlot.plusMinutes((long) SLOT_MINUTES * index);
-                double current = utilization(activity, zoneId, slot, capacity);
-                double trailing = trailingMean(activity, zoneId, slot, capacity);
-                float[] vector = features.vector(current, trailing, slot, zoneId);
-                double coverage = features.availability(slot);
-                nowCoverage = coverage;
-                try {
-                    double probability = clamp(scorer.findSeatProbability(
-                            d2.artifactFile(), vector));
-                    double occupancy = clamp(scorer.occupancy(d1.artifactFile(), vector));
-                    rows.add(row(zoneId, slot, d2.modelVersion(), band(probability),
-                            probability, coverage, now));
-                    rows.add(row(zoneId, slot, d1.modelVersion(), occupancyBand(occupancy),
-                            occupancy, coverage, now));
-                } catch (Exception exception) {
-                    log.warn("prediction scoring failed for {} at {}: {}", zoneId, slot,
-                            exception.getMessage());
+            List<Double> history = new ArrayList<>(LOOKBACK_SLOTS);
+            for (int back = LOOKBACK_SLOTS; back >= 1; back--) {
+                LocalDateTime slot = firstSlot.minusMinutes((long) SLOT_MINUTES * back);
+                history.add(utilization(activity, zoneId, slot, capacity));
+            }
+            try {
+                Map<String, float[]> d1Inputs = features.d1Inputs(
+                        history, firstSlot, zoneId, capacity);
+                float[] d1Path = scorer.quantiles(d1.artifactFile(), d1Inputs);
+                if (d1Path.length != HORIZON_SLOTS * 2) {
+                    log.warn("D1 output shape mismatch for {}: {}", zoneId, d1Path.length);
+                    continue;
                 }
+                for (int index = 0; index < HORIZON_SLOTS; index++) {
+                    LocalDateTime slot = firstSlot.plusMinutes((long) SLOT_MINUTES * index);
+                    double coverage = features.availability(slot);
+                    nowCoverage = Math.min(nowCoverage, coverage);
+                    double p50 = clamp(d1Path[index * 2]);
+                    double p90 = Math.max(p50, clamp(d1Path[index * 2 + 1]));
+                    rows.add(d1Row(zoneId, slot, d1.modelVersion(), occupancyBand(p50),
+                            p50, p90, coverage, now));
+                    Map<String, float[]> d2Inputs = features.d2Inputs(
+                            p50, p90, capacity, slot, zoneId, d1Path);
+                    double probability = clamp(scorer.findSeatProbability(
+                            d2.artifactFile(), d2Inputs));
+                    rows.add(d2Row(zoneId, slot, d2.modelVersion(), band(probability),
+                            probability, coverage, now));
+                }
+            } catch (Exception exception) {
+                log.warn("prediction scoring failed for {} at {}: {}", zoneId, firstSlot,
+                        exception.getMessage());
             }
         }
         if (rows.isEmpty()) {
@@ -147,10 +158,11 @@ public class PredictionBatchService {
             readOnly.batchUpdate("""
                     INSERT INTO occupancy_prediction
                         (zone_id, slot_start, duration_minutes, model_version, feature_as_of,
-                         band, probability, coverage, proxy_metric)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)
+                         band, probability, p50, p90, coverage, proxy_metric)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
                     ON DUPLICATE KEY UPDATE
                         band = VALUES(band), probability = VALUES(probability),
+                        p50 = VALUES(p50), p90 = VALUES(p90),
                         coverage = VALUES(coverage), feature_as_of = VALUES(feature_as_of),
                         proxy_metric = 1
                     """, rows);
@@ -162,27 +174,21 @@ public class PredictionBatchService {
         return written == null ? 0 : written;
     }
 
-    private static Object[] row(String zoneId, LocalDateTime slot, String modelVersion, String band,
-            double probability, double coverage, LocalDateTime featureAsOf) {
+    private static Object[] d1Row(String zoneId, LocalDateTime slot, String modelVersion,
+            String band, double p50, double p90, double coverage, LocalDateTime featureAsOf) {
         return new Object[]{zoneId, Timestamp.valueOf(slot), SLOT_MINUTES, modelVersion,
-                Timestamp.valueOf(featureAsOf), band, probability, coverage};
+                Timestamp.valueOf(featureAsOf), band, null, p50, p90, coverage};
+    }
+
+    private static Object[] d2Row(String zoneId, LocalDateTime slot, String modelVersion,
+            String band, double probability, double coverage, LocalDateTime featureAsOf) {
+        return new Object[]{zoneId, Timestamp.valueOf(slot), SLOT_MINUTES, modelVersion,
+                Timestamp.valueOf(featureAsOf), band, probability, null, null, coverage};
     }
 
     private static double utilization(Map<String, Double> activity, String zoneId,
             LocalDateTime slot, double capacity) {
         return clamp(activity.getOrDefault(zoneId + "|" + slot, 0.0) / capacity);
-    }
-
-    private static double trailingMean(Map<String, Double> activity, String zoneId,
-            LocalDateTime slot, double capacity) {
-        double total = 0.0;
-        int count = 0;
-        for (int back = 19; back >= 0; back--) {
-            LocalDateTime at = slot.minusMinutes((long) SLOT_MINUTES * back);
-            total += utilization(activity, zoneId, at, capacity);
-            count++;
-        }
-        return count == 0 ? 0.0 : total / count;
     }
 
     private static String band(double probability) {

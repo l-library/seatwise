@@ -25,6 +25,7 @@ async function loadModels(signal: AbortSignal): Promise<Model[]> {
   return models
 }
 function eligible(model: Model): boolean {
+  if (model.metrics.baseline === true) return true
   const required = model.family === 'DAILY_DEMAND' ? ['g1'] : ['g2', 'g3']
   return required.every((key) => model.gates[key] === 'PASS') && Object.values(model.gates).every((value) => value === 'PASS')
 }

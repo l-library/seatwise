@@ -159,6 +159,8 @@ CREATE TABLE occupancy_prediction (
     feature_as_of TIMESTAMP NOT NULL,
     band VARCHAR(16) NOT NULL,
     probability DOUBLE,
+    p50 DOUBLE,
+    p90 DOUBLE,
     coverage DOUBLE NOT NULL,
     proxy_metric BOOLEAN NOT NULL DEFAULT TRUE,
     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -182,24 +184,24 @@ CREATE TABLE model_version (
 
 INSERT INTO model_version (model_version, family, status, trained_from, trained_to, metrics, gates, artifact_file)
 VALUES
-    ('b3-2026w50', 'DAILY_DEMAND', 'ROLLED_BACK', DATE '2014-02-01', DATE '2019-06-30',
-     '{"mae":617.9722,"persistence_mae":834.9571,"relative_gain":0.259875,"coverage":0.9648}',
-     '{"g1":"PASS"}', 'b3-demand.onnx'),
-    ('d1-2026w50', 'OCCUPANCY', 'ROLLED_BACK', DATE '2024-12-09', DATE '2025-05-18',
-     '{"mae":0.032637,"persistence_mae":0.032637,"coverage":1.0}',
-     '{"g2":"PASS","g3":"PASS"}', 'd1-occupancy.onnx'),
-    ('d2-2026w50', 'FIND_SEAT', 'ROLLED_BACK', DATE '2024-12-09', DATE '2025-05-18',
-     '{"brier":0.002032,"calibration_gap_pp":0.1702,"coverage":1.0}',
-     '{"g2":"PASS","g3":"PASS"}', 'd2-find-seat.onnx'),
-    ('b3-2026w50-test', 'DAILY_DEMAND', 'ACTIVE', DATE '2014-02-01', DATE '2019-06-30',
-     '{"mae":617.9722,"persistence_mae":834.9571,"relative_gain":0.259875,"coverage":0.9648}',
-     '{"g1":"PASS"}', 'b3-demand.onnx'),
-    ('d1-2026w50-test', 'OCCUPANCY', 'ACTIVE', DATE '2024-12-09', DATE '2025-05-18',
-     '{"mae":0.032637,"persistence_mae":0.032637,"coverage":1.0}',
-     '{"g2":"PASS","g3":"PASS"}', 'd1-occupancy.onnx'),
-    ('d2-2026w50-test', 'FIND_SEAT', 'ACTIVE', DATE '2024-12-09', DATE '2025-05-18',
-     '{"brier":0.002032,"calibration_gap_pp":0.1702,"coverage":1.0}',
-     '{"g2":"PASS","g3":"PASS"}', 'd2-find-seat-test.onnx');
+    ('b3-2026w51', 'DAILY_DEMAND', 'ACTIVE', DATE '2014-02-01', DATE '2018-08-31',
+     '{"p50_mae":336.7433,"persistence_mae":834.9571,"relative_gain":0.596694,"coverage":0.9648}',
+     '{"g1":"PASS"}', 'b3-demand-2026w51.onnx'),
+    ('b3-2026w51-persistence', 'DAILY_DEMAND', 'CANDIDATE', DATE '2014-02-01', DATE '2018-08-31',
+     '{"p50_mae":834.9571,"persistence_mae":834.9571,"relative_gain":0.0,"baseline":true}',
+     '{"g1":"FAIL"}', 'b3-demand-persistence.onnx'),
+    ('d1-2026w51', 'OCCUPANCY', 'ACTIVE', DATE '2024-12-09', DATE '2025-05-18',
+     '{"mae":0.020385,"persistence_mae":0.029924,"relative_gain":0.318788,"coverage":0.9648}',
+     '{"g2":"PASS","g3":"PASS"}', 'd1-occupancy-2026w51.onnx'),
+    ('d1-2026w51-persistence', 'OCCUPANCY', 'CANDIDATE', DATE '2024-12-09', DATE '2025-05-18',
+     '{"mae":0.029924,"persistence_mae":0.029924,"relative_gain":0.0,"baseline":true}',
+     '{"g2":"PASS","g3":"PASS"}', 'd1-occupancy-persistence.onnx'),
+    ('d2-2026w51', 'FIND_SEAT', 'ACTIVE', DATE '2024-12-09', DATE '2025-05-18',
+     '{"brier":0.015036,"brier_constant":0.040617,"calibration_gap_pp":0.8515,"coverage":0.9648}',
+     '{"g2":"PASS","g3":"PASS"}', 'd2-find-seat-2026w51.onnx'),
+    ('d2-2026w51-persistence', 'FIND_SEAT', 'CANDIDATE', DATE '2024-12-09', DATE '2025-05-18',
+     '{"brier":0.040622,"brier_constant":0.040617,"baseline":true}',
+     '{"g2":"FAIL","g3":"PASS"}', 'd2-find-seat-persistence.onnx');
 
 INSERT INTO policy_version (version, params, status, operator, reason)
 VALUES (

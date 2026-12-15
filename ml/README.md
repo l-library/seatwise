@@ -48,21 +48,48 @@ sampling completeness. Current measured coverage is ~96.5%.
 
 ## Artifacts
 
-Tracked files in `ml/artifacts/`: `b3-demand.onnx`, `d1-occupancy.onnx`,
-`d2-find-seat.onnx`, `d2-find-seat-test.onnx`, `feature_contract.json`, `quality.json`,
-`backtest.json`, `b1_b2_assumptions.json`. Raw data is ignored; artifacts are small and
-are used by the Java `PredictionParityTest`.
+Tracked files in `ml/artifacts/`: the 2026w51 candidate and persistence ONNX files,
+`feature_contract.json`, `quality.json`, `backtest.json`, `b1_b2_assumptions.json`.
+Raw data is ignored; artifacts are small and are used by the Java `PredictionParityTest`.
 
-The current active versions are **link-through test versions**:
+The current active versions are the tuned candidates:
 
 ```text
-b3-2026w50-test
-d1-2026w50-test
-d2-2026w50-test
+b3-2026w51
+d1-2026w51
+d2-2026w51
 ```
 
-They are not final tuned models. Future tuning adds a new ONNX file and a new
-`model_version` row; the runtime contract does not change.
+The matching persistence comparison versions are:
+
+```text
+b3-2026w51-persistence
+d1-2026w51-persistence
+d2-2026w51-persistence
+```
+
+They have the same input heads and output shapes as the candidates. Persistence rows
+carry `metrics.baseline=true` and are intended for version-switch acceptance, not for
+release-gate comparison.
 
 B1/B2 have no observed booking/check-in labels; their artifact is
 `ASSUMPTION_ONLY`, not a trained model. Do not present it as measured behaviour.
+
+## Final 2026w51 model export
+
+The official `main.py` tasks now use the 2026w51 pipeline:
+
+- `quality` runs the six data-quality gates;
+- `backtest` trains in a temporary directory, evaluates the latest models, and writes
+  `backtest.json` without overwriting production artifacts;
+- `train` trains the 2026w51 models and exports the six candidate/persistence ONNX files
+  plus `feature_contract.json`.
+
+Training uses PyTorch 2.10 (CPU wheels are sufficient). The project `.venv` is the
+official offline environment; the backend runtime does not import PyTorch and only
+loads the exported ONNX artifacts. The frozen input/output contract and the
+“replace ONNX without backend code” boundary are documented in
+[docs/ONNX_CONTRACT.md](../docs/ONNX_CONTRACT.md).
+
+D1 does not use B1 or B3 in this release. D2 consumes D1 P50/P90 and a 0.80
+utilization proxy label; this is a proxy target, not measured find-seat success.

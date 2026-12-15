@@ -37,7 +37,7 @@ class PredictionReadOnlyTest {
         assertDenied(url, password, "INSERT INTO policy_version (version, params, status, operator, reason)"
                 + " VALUES (999999, '{}', 'DRAFT', 'ro_probe', 'ro_probe')");
         assertDenied(url, password, "UPDATE model_version SET status = 'ACTIVE'"
-                + " WHERE model_version = 'd2-2026w50-test'");
+                + " WHERE model_version = 'd2-2026w51'");
     }
 
     private static void assertDenied(String url, String password, String sql) {

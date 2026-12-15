@@ -50,22 +50,39 @@ class ModelAdminHttpTest {
                 VALUES (?, ?, 'CANDIDATE', ?, ?, ?, ?, ?)
                 """, "d2-2026w49", "FIND_SEAT", LocalDate.parse("2024-12-09"),
                 LocalDate.parse("2025-05-18"), "{\"coverage\":1.0}",
-                "{\"g2\":\"PASS\",\"g3\":\"PASS\"}", "d2-find-seat.onnx");
+                "{\"g2\":\"PASS\",\"g3\":\"PASS\"}", "d2-find-seat-2026w51.onnx");
         jdbc.update("""
                 INSERT INTO model_version
                     (model_version, family, status, trained_from, trained_to, metrics, gates, artifact_file)
                 VALUES (?, ?, 'CANDIDATE', ?, ?, ?, ?, ?)
                 """, "d2-2026w48", "FIND_SEAT", LocalDate.parse("2024-12-09"),
                 LocalDate.parse("2025-05-18"), "{\"coverage\":1.0}",
-                "{\"g2\":\"FAIL\",\"g3\":\"PASS\"}", "d2-find-seat.onnx");
+                "{\"g2\":\"FAIL\",\"g3\":\"PASS\"}", "d2-find-seat-2026w51.onnx");
     }
 
     @AfterEach
-    void resetActiveFindSeat() {
+    void resetActiveModelPointers() {
         jdbc.update("UPDATE model_version SET status = 'ROLLED_BACK'"
-                + " WHERE family = 'FIND_SEAT' AND status = 'ACTIVE'");
+                + " WHERE status = 'ACTIVE'");
         jdbc.update("UPDATE model_version SET status = 'ACTIVE'"
-                + " WHERE model_version = 'd2-2026w50-test'");
+                + " WHERE model_version IN ('b3-2026w51', 'd1-2026w51', 'd2-2026w51')");
+    }
+
+    @Test
+    void allCandidateAndPersistenceVersionsCanBeSwitchedThroughTheAdminApi() throws Exception {
+        for (String modelVersion : java.util.List.of(
+                "b3-2026w51", "b3-2026w51-persistence",
+                "d1-2026w51", "d1-2026w51-persistence",
+                "d2-2026w51", "d2-2026w51-persistence")) {
+            mockMvc.perform(post("/api/v1/admin/models/" + modelVersion + "/activate")
+                            .header("Authorization", OPERATOR)
+                            .header("Idempotency-Key", UUID.randomUUID().toString())
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"reason\":\"version switch acceptance\",\"confirm\":true}"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.model_version").value(modelVersion))
+                    .andExpect(jsonPath("$.status").value("ACTIVE"));
+        }
     }
 
     @Test
@@ -73,22 +90,22 @@ class ModelAdminHttpTest {
         String active = jdbc.queryForObject(
                 "SELECT model_version FROM model_version WHERE family = 'FIND_SEAT'"
                         + " AND status = 'ACTIVE'", String.class);
-        assertTrue("d2-2026w50-test".equals(active));
-        assertTrue(scorer.available("d2-find-seat-test.onnx"));
+        assertTrue("d2-2026w51".equals(active));
+        assertTrue(scorer.available("d2-find-seat-2026w51.onnx"));
     }
 
     @Test
-    void inactiveBaseVersionCanBeActivatedAndItsArtifactIsLoaded() throws Exception {
-        assertTrue(scorer.available("d2-find-seat.onnx"));
-        mockMvc.perform(post("/api/v1/admin/models/d2-2026w50/activate")
+    void persistenceBaselineCanBeActivatedAndItsArtifactIsLoaded() throws Exception {
+        assertTrue(scorer.available("d2-find-seat-persistence.onnx"));
+        mockMvc.perform(post("/api/v1/admin/models/d2-2026w51-persistence/activate")
                         .header("Authorization", OPERATOR)
                         .header("Idempotency-Key", UUID.randomUUID().toString())
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"reason\":\"base comparison version\",\"confirm\":true}"))
+                        .content("{\"reason\":\"persistence baseline acceptance\",\"confirm\":true}"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.model_version").value("d2-2026w50"))
+                .andExpect(jsonPath("$.model_version").value("d2-2026w51-persistence"))
                 .andExpect(jsonPath("$.status").value("ACTIVE"));
-        assertTrue(scorer.available("d2-find-seat.onnx"));
+        assertTrue(scorer.available("d2-find-seat-persistence.onnx"));
     }
 
     @Test

@@ -458,7 +458,7 @@ function predictionRead(zoneId: string, action: string, search: URLSearchParams)
     return json<Schema['OccupancyTimeline']>({ zone: { id: zoneId, name: facility.zone.name }, feature_as_of: now(), model_version: model.model_version,
       available: true, coverage: 0.94, proxy_metric: true, context: predictionContext,
       series: Array.from({ length: (Date.parse(to) - Date.parse(from)) / 1_800_000 }, (_, index) => ({
-        slot_start: new Date(Date.parse(from) + index * 1_800_000).toISOString(), band: index % 2 ? 'MEDIUM' : 'HIGH', probability: null, coverage: 0.94,
+        slot_start: new Date(Date.parse(from) + index * 1_800_000).toISOString(), p50: 0.42, p90: 0.61, band: index % 2 ? 'MEDIUM' : 'HIGH', probability: null, coverage: 0.94,
       })) })
   }
   const slot = slotFrom(search.get('slot_start'), Number(search.get('duration_minutes')))

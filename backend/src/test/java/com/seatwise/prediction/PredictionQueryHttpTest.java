@@ -27,8 +27,8 @@ import org.springframework.test.web.servlet.MockMvc;
 class PredictionQueryHttpTest {
 
     private static final String TOKEN = "Bearer STUDENT:prediction-user";
-    private static final String D1 = "d1-2026w50-test";
-    private static final String D2 = "d2-2026w50-test";
+    private static final String D1 = "d1-2026w51";
+    private static final String D2 = "d2-2026w51";
     private static final ZoneId SHANGHAI = ZoneId.of("Asia/Shanghai");
 
     @Autowired
@@ -77,7 +77,7 @@ class PredictionQueryHttpTest {
     }
 
     @Test
-    void longerWindowMultipliesHalfHourTestProbabilities() throws Exception {
+    void longerWindowUsesArrivalTimeProbability() throws Exception {
         insert("zn_east", start, D2, "HIGH", 0.80, 0.95, now());
         insert("zn_east", start.plusMinutes(30), D2, "MEDIUM", 0.60, 0.94, now());
 
@@ -87,13 +87,13 @@ class PredictionQueryHttpTest {
                         .param("duration_minutes", "60"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.available").value(true))
-                .andExpect(jsonPath("$.probability").value(0.48))
-                .andExpect(jsonPath("$.band").value("MEDIUM"))
-                .andExpect(jsonPath("$.coverage").value(0.94));
+                .andExpect(jsonPath("$.probability").value(0.80))
+                .andExpect(jsonPath("$.band").value("HIGH"))
+                .andExpect(jsonPath("$.coverage").value(0.95));
     }
 
     @Test
-    void twoHourWindowAlsoHasNumericTestProbability() throws Exception {
+    void twoHourWindowAlsoUsesArrivalTimeProbability() throws Exception {
         insert("zn_east", start, D2, "HIGH", 0.80, 0.95, now());
         insert("zn_east", start.plusMinutes(30), D2, "MEDIUM", 0.70, 0.95, now());
         insert("zn_east", start.plusMinutes(60), D2, "MEDIUM", 0.60, 0.95, now());
@@ -105,8 +105,8 @@ class PredictionQueryHttpTest {
                         .param("duration_minutes", "120"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.available").value(true))
-                .andExpect(jsonPath("$.probability").value(0.168))
-                .andExpect(jsonPath("$.band").value("LOW"));
+                .andExpect(jsonPath("$.probability").value(0.80))
+                .andExpect(jsonPath("$.band").value("HIGH"));
     }
 
     @Test
@@ -158,8 +158,8 @@ class PredictionQueryHttpTest {
 
     @Test
     void timelineReadsD1OccupancyRows() throws Exception {
-        insert("zn_east", start, D1, "MEDIUM", 0.55, 0.96, now());
-        insert("zn_east", start.plusMinutes(30), D1, "HIGH", 0.75, 0.96, now());
+        insertD1("zn_east", start, D1, "MEDIUM", 0.55, 0.75, 0.96, now());
+        insertD1("zn_east", start.plusMinutes(30), D1, "HIGH", 0.70, 0.90, 0.96, now());
 
         mockMvc.perform(get("/api/v1/zones/zn_east/occupancy-timeline")
                         .header("Authorization", TOKEN)
@@ -170,7 +170,21 @@ class PredictionQueryHttpTest {
                 .andExpect(jsonPath("$.model_version").value(D1))
                 .andExpect(jsonPath("$.series.length()").value(2))
                 .andExpect(jsonPath("$.series[0].band").value("MEDIUM"))
-                .andExpect(jsonPath("$.series[0].probability").value(0.55));
+                .andExpect(jsonPath("$.series[0].p50").value(0.55))
+                .andExpect(jsonPath("$.series[0].p90").value(0.75))
+                .andExpect(jsonPath("$.series[0].probability").value(
+                        org.hamcrest.Matchers.nullValue()));
+    }
+
+    private void insertD1(String zone, LocalDateTime slot, String model, String band,
+            Double p50, Double p90, Double coverage, LocalDateTime featureAsOf) {
+        jdbc.update("""
+                INSERT INTO occupancy_prediction
+                    (zone_id, slot_start, duration_minutes, model_version, feature_as_of,
+                     band, probability, p50, p90, coverage, proxy_metric)
+                VALUES (?, ?, 30, ?, ?, ?, NULL, ?, ?, ?, TRUE)
+                """, zone, Timestamp.valueOf(slot), model, Timestamp.valueOf(featureAsOf),
+                band, p50, p90, coverage);
     }
 
     private void insert(String zone, LocalDateTime slot, String model, String band,

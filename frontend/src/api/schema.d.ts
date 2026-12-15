@@ -116,7 +116,7 @@ export interface paths {
         /**
          * 找座概率
          * @description D2 输出必须带齐 7.1.4 六项：zone / slot / feature_as_of / model_version / band / coverage。
-         *     30 分钟窗口给出数值概率；更长窗口也返回数值，按全部半小时 test 模型概率的乘积 计算，作为本轮链路联调的未校准时窗估计（不是最终时长校准结果）。
+         *     30/60/120 等 duration_minutes 只表示预约/查询长度；find-seat-probability 返回到达时点在场馆找到一个空位的概率，不再把多个半小时 D2 概率相乘。 D2 当前使用 future_utilization < 0.80 的代理标签和类别权重，属于代理口径。
          *     数据不足或模型不可用时 available=false、probability=null，页面不显示数字（API.md 1.8）。
          *     proxy_metric=true 表示特征含 WiFi/门禁推断值，界面须标「估算」（R12）。
          */
@@ -1191,7 +1191,7 @@ export interface components {
              * @example 2026-11-23T09:45:00+08:00
              */
             feature_as_of: string;
-            /** @example d2-2026w50 */
+            /** @example d2-2026w51 */
             model_version: string;
             band: components["schemas"]["Band"];
             /** @example 0.94 */
@@ -1228,11 +1228,19 @@ export interface components {
         TimelinePoint: {
             /** Format: date-time */
             slot_start: string;
+            /** @description D1 占用 P50。 */
+            p50: number;
+            /** @description D1 占用 P90。 */
+            p90: number;
             band: components["schemas"]["Band"];
-            probability: number | null;
+            /**
+             * @deprecated
+             * @description 旧兼容字段，D1 返回 null；找座概率请使用 find-seat-probability。
+             */
+            probability?: number | null;
             coverage: number;
         };
-        /** @description D1 区域占用趋势；band 为占用分档，不是 D2 找座成功率。前端不使用 series.probability 绘制找座概率，不推断单座状态。 */
+        /** @description D1 区域占用趋势；band 为占用分档，p50/p90 为占用分位，不是 D2 找座成功率。前端不推断单座状态。 */
         OccupancyTimeline: {
             proxy_metric: boolean;
             context: components["schemas"]["PredictionContext"];
@@ -1770,6 +1778,8 @@ export interface components {
         ModelFamily: "DAILY_DEMAND" | "OCCUPANCY" | "FIND_SEAT";
         /** @description 缺失指标不填零。日需求 MAE 单位为人次，占用 MAE 为比例，找座 MAE 为概率误差；不同族不可混比。 */
         ModelMetrics: {
+            /** @description true 表示可切换的 persistence 对比版本，不是发布候选；候选版本必须按 gates 判定。 */
+            baseline?: boolean;
             mae?: number;
             persistence_mae?: number;
             /** @description 比例，0.20 表示相对 persistence 改善 20%。 */
@@ -1787,7 +1797,7 @@ export interface components {
         ModelStatus: "CANDIDATE" | "ACTIVE" | "ROLLED_BACK";
         ModelInfo: {
             family: components["schemas"]["ModelFamily"];
-            /** @example d2-2026w50 */
+            /** @example d2-2026w51 */
             model_version: string;
             trained_on?: {
                 /** Format: date */
@@ -1797,7 +1807,7 @@ export interface components {
             };
             status: components["schemas"]["ModelStatus"];
             metrics: components["schemas"]["ModelMetrics"];
-            /** @description 服务端发布判定。DAILY_DEMAND 必须含 g1；OCCUPANCY 和 FIND_SEAT 必须含 g2、g3。缺失或任一 FAIL 均不可切换。 */
+            /** @description 服务端发布判定。DAILY_DEMAND 必须含 g1；OCCUPANCY 和 FIND_SEAT 必须含 g2、g3。缺失或任一 FAIL 均不可切换；metrics.baseline=true 的 persistence 对比版本由服务端按基线验收策略允许切换。 */
             gates: {
                 [key: string]: "PASS" | "FAIL";
             };
@@ -1837,7 +1847,7 @@ export interface components {
         Flags: {
             /** @example 12 */
             policy_version: number;
-            /** @example d2-2026w50 */
+            /** @example d2-2026w51 */
             model_version: string | null;
             feature_flag: components["schemas"]["FeatureFlags"];
         };

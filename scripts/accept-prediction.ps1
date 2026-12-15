@@ -47,7 +47,10 @@ if (-not $slot -or -not $zone) { Write-Output 'no prediction rows; start backend
 
 Check 'mysql healthy' { (& $docker inspect --format '{{.State.Health.Status}}' seatwise-mysql-1) } 'healthy'
 Check 'model artifacts present' {
-    if ((Test-Path 'ml\artifacts\d1-occupancy.onnx') -and (Test-Path 'ml\artifacts\d2-find-seat-test.onnx') -and
+    if ((Test-Path 'ml\artifacts\d1-occupancy-2026w51.onnx') -and
+        (Test-Path 'ml\artifacts\d1-occupancy-persistence.onnx') -and
+        (Test-Path 'ml\artifacts\d2-find-seat-2026w51.onnx') -and
+        (Test-Path 'ml\artifacts\d2-find-seat-persistence.onnx') -and
         (Test-Path 'ml\artifacts\feature_contract.json')) { 'ok' } else { 'missing' }
 } 'ok'
 Check 'find-seat 30m returns six fields' {
@@ -57,10 +60,13 @@ Check 'find-seat 30m returns six fields' {
         $doc.model_version -and $doc.band -and $null -ne $doc.coverage -and $doc.context.data_sources -and
         $doc.available -eq $true -and $null -ne $doc.probability) { 'ok' } else { "HTTP $($r.Code)" }
 } 'ok'
-Check 'find-seat 60m multiplies half-hour test probabilities' {
-    $r = Http "/zones/$zone/find-seat-probability?slot_start=$slot&duration_minutes=60" 'STUDENT:u2023011'
-    $doc = $r.Body | ConvertFrom-Json
-    if ($r.Code -eq 200 -and $doc.available -eq $true -and $null -ne $doc.probability -and $doc.band) { 'ok' } else { "HTTP $($r.Code) available=$($doc.available)" }
+Check 'find-seat 60m uses arrival-time probability' {
+    $r30 = Http "/zones/$zone/find-seat-probability?slot_start=$slot&duration_minutes=30" 'STUDENT:u2023011'
+    $r60 = Http "/zones/$zone/find-seat-probability?slot_start=$slot&duration_minutes=60" 'STUDENT:u2023011'
+    $doc30 = $r30.Body | ConvertFrom-Json
+    $doc60 = $r60.Body | ConvertFrom-Json
+    if ($r30.Code -eq 200 -and $r60.Code -eq 200 -and $doc60.available -eq $true -and
+        $null -ne $doc60.probability -and $doc30.probability -eq $doc60.probability) { 'ok' } else { "HTTP $($r60.Code) available=$($doc60.available)" }
 } 'ok'
 Check 'unknown zone -> 404' {
     (Http "/zones/zn_missing/find-seat-probability?slot_start=$slot&duration_minutes=30" 'STUDENT:u2023011').Code
@@ -68,12 +74,13 @@ Check 'unknown zone -> 404' {
 Check 'duration 45 -> 400' {
     (Http "/zones/$zone/find-seat-probability?slot_start=$slot&duration_minutes=45" 'STUDENT:u2023011').Code
 } '400'
-Check 'timeline returns D1 points' {
+Check 'timeline returns D1 quantile points' {
     $from = $slot
     $to = ([datetimeoffset]::Parse($slot).AddHours(2)).UtcDateTime.ToString('yyyy-MM-ddTHH:mm:ssZ')
     $r = Http "/zones/$zone/occupancy-timeline?from=$from&to=$to" 'STUDENT:u2023011'
     $doc = $r.Body | ConvertFrom-Json
-    if ($r.Code -eq 200 -and $doc.available -eq $true -and $doc.series.Count -ge 4) { 'ok' } else { "HTTP $($r.Code) series=$($doc.series.Count)" }
+    if ($r.Code -eq 200 -and $doc.available -eq $true -and $doc.series.Count -ge 4 -and
+        $null -ne $doc.series[0].p50 -and $null -ne $doc.series[0].p90) { 'ok' } else { "HTTP $($r.Code) series=$($doc.series.Count)" }
 } 'ok'
 Check 'operator model list has families' {
     $r = Http '/admin/models' 'OPERATOR:ops-user'
@@ -81,8 +88,11 @@ Check 'operator model list has families' {
     $families = @($doc.items | ForEach-Object { $_.family } | Sort-Object -Unique)
     if ($r.Code -eq 200 -and $families.Count -eq 3) { 'ok' } else { "HTTP $($r.Code) families=$($families.Count)" }
 } 'ok'
-Check 'active model versions are link-through test versions' {
-    (MySql "SELECT COUNT(*) FROM model_version WHERE status='ACTIVE' AND model_version LIKE '%-test'")
+Check 'active model versions exist' {
+    (MySql "SELECT COUNT(*) FROM model_version WHERE status='ACTIVE'")
+} '3'
+Check 'persistence versions exist for switching' {
+    (MySql "SELECT COUNT(*) FROM model_version WHERE model_version LIKE '%-persistence'")
 } '3'
 Check 'batch rows exist' { [int](MySql "SELECT COUNT(*) FROM occupancy_prediction") -gt 0 } 'True'
 

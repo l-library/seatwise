@@ -25,7 +25,7 @@ seatwise:
     enabled: ${SEATWISE_PREDICTION_ENABLED:true}
     interval-ms: 900000
     initial-delay-ms: 20000
-    lookahead-slots: 48
+    lookahead-slots: 4
     max-age-minutes: 120
     model-dir: ${SEATWISE_ML_ARTIFACTS:../ml/artifacts}
     calendar-dir: ${SEATWISE_ML_EXTERNAL:../ml/data/external}

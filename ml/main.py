@@ -5,7 +5,8 @@ from collections.abc import Callable
 from pathlib import Path
 import sys
 
-from pipeline import PipelineInputError, run_backtest, run_quality
+from final_pipeline import run_final_backtest
+from pipeline import PipelineInputError, run_quality
 
 Task = Callable[[Path, Path], int]
 
@@ -17,14 +18,17 @@ def quality(data_dir: Path, output_dir: Path) -> int:
 
 
 def train(data_dir: Path, output_dir: Path) -> int:
-    report = run_backtest(data_dir, output_dir, export=True)
-    print(f"train: {report['candidate_artifacts']} candidate artifacts; report: {output_dir / 'backtest.json'}")
-    return 0 if report["candidate_artifacts"] else 1
+    report = run_final_backtest(data_dir, output_dir, export=True)
+    print(f"train: {report['candidate_artifacts']} candidate artifacts; "
+          f"report: {output_dir / 'backtest.json'}")
+    return 0 if report["evaluated_models"] and (
+        report["passed_models"] == report["evaluated_models"]) else 1
 
 
 def backtest(data_dir: Path, output_dir: Path) -> int:
-    report = run_backtest(data_dir, output_dir, export=False)
-    print(f"backtest: {report['passed_models']}/{report['evaluated_models']} model gates passed; report: {output_dir / 'backtest.json'}")
+    report = run_final_backtest(data_dir, output_dir, export=False)
+    print(f"backtest: {report['passed_models']}/{report['evaluated_models']} model gates passed; "
+          f"report: {output_dir / 'backtest.json'}")
     return 0 if report["passed_models"] == report["evaluated_models"] and report["evaluated_models"] else 1
 
 

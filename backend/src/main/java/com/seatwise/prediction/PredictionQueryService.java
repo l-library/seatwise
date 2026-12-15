@@ -51,7 +51,7 @@ public class PredictionQueryService {
             return unavailable(zoneId, zoneName, start, durationMinutes, modelVersion("FIND_SEAT"),
                     "LOW", 0.0, now(), "MODEL_UNAVAILABLE");
         }
-        Map<String, Object> row = windowRow(zoneId, start, durationMinutes, active);
+        Map<String, Object> row = arrivalRow(zoneId, start, active);
         if (row == null) {
             return unavailable(zoneId, zoneName, start, durationMinutes, active.modelVersion(),
                     "LOW", 0.0, now(), "NOT_READY");
@@ -83,7 +83,7 @@ public class PredictionQueryService {
         ModelRepository.Row active = modelRepository.active("FIND_SEAT").orElse(null);
         List<Map<String, Object>> items = new ArrayList<>();
         if (properties.isEnabled() && active != null && scorer.available(active.artifactFile())) {
-            Map<String, Object> current = windowRow(zoneId, start, durationMinutes, active);
+            Map<String, Object> current = arrivalRow(zoneId, start, active);
             List<String> candidates = jdbc.queryForList("""
                     SELECT DISTINCT zone_id FROM occupancy_prediction
                     WHERE slot_start = ? AND duration_minutes = 30 AND model_version = ?
@@ -100,7 +100,7 @@ public class PredictionQueryService {
                 } catch (ProblemException exception) {
                     continue;
                 }
-                Map<String, Object> row = windowRow(candidate, start, durationMinutes, active);
+                Map<String, Object> row = arrivalRow(candidate, start, active);
                 if (row == null || !fresh((LocalDateTime) row.get("feature_as_of"))
                         || ((Number) row.get("coverage")).doubleValue() < 0.90
                         || !betterThanCandidate(row, current)) {
@@ -172,9 +172,12 @@ public class PredictionQueryService {
             }
             Map<String, Object> point = new LinkedHashMap<>();
             point.put("slot_start", format(slot));
+            point.put("p50", row.get("p50") == null
+                    ? null : ((Number) row.get("p50")).doubleValue());
+            point.put("p90", row.get("p90") == null
+                    ? null : ((Number) row.get("p90")).doubleValue());
             point.put("band", row.get("band"));
-            point.put("probability", row.get("probability") == null
-                    ? null : ((Number) row.get("probability")).doubleValue());
+            point.put("probability", null);
             point.put("coverage", rowCoverage);
             series.add(point);
         }
@@ -193,56 +196,32 @@ public class PredictionQueryService {
         return body;
     }
 
-    private Map<String, Object> windowRow(String zoneId, LocalDateTime start, int durationMinutes,
+    private Map<String, Object> arrivalRow(String zoneId, LocalDateTime start,
             ModelRepository.Row active) {
         List<Map<String, Object>> rows = jdbc.queryForList("""
-                SELECT slot_start, probability, band, coverage, feature_as_of
+                SELECT probability, band, coverage, feature_as_of
                 FROM occupancy_prediction
-                WHERE zone_id = ? AND duration_minutes = ? AND model_version = ?
-                  AND slot_start >= ? AND slot_start < ?
-                ORDER BY slot_start
-                """, zoneId, SLOT_MINUTES, active.modelVersion(), Timestamp.valueOf(start),
-                Timestamp.valueOf(start.plusMinutes(durationMinutes)));
-        int periods = durationMinutes / SLOT_MINUTES;
-        if (rows.size() != periods) {
+                WHERE zone_id = ? AND slot_start = ? AND duration_minutes = ?
+                  AND model_version = ?
+                LIMIT 1
+                """, zoneId, Timestamp.valueOf(start), SLOT_MINUTES, active.modelVersion());
+        if (rows.isEmpty()) {
             return null;
         }
-        double coverage = 1.0;
-        double probability = 1.0;
-        boolean probabilityAvailable = true;
-        LocalDateTime featureAsOf = null;
-        String fallbackBand = "HIGH";
-        for (int index = 0; index < periods; index++) {
-            Map<String, Object> row = rows.get(index);
-            if (!toLocal(row.get("slot_start")).equals(start.plusMinutes((long) SLOT_MINUTES * index))) {
-                return null;
-            }
-            coverage = Math.min(coverage, ((Number) row.get("coverage")).doubleValue());
-            LocalDateTime rowAsOf = toLocal(row.get("feature_as_of"));
-            if (featureAsOf == null || rowAsOf.isAfter(featureAsOf)) {
-                featureAsOf = rowAsOf;
-            }
-            fallbackBand = lowerBand(fallbackBand, String.valueOf(row.get("band")));
-            Object stored = row.get("probability");
-            if (stored == null) {
-                probabilityAvailable = false;
-            } else {
-                probability *= ((Number) stored).doubleValue();
-            }
-        }
-        Double windowProbability = probabilityAvailable ? round(probability) : null;
-        Map<String, Object> combined = new LinkedHashMap<>();
-        combined.put("probability", windowProbability);
-        combined.put("band", windowProbability == null ? fallbackBand : bandOf(windowProbability));
-        combined.put("coverage", coverage);
-        combined.put("feature_as_of", featureAsOf);
-        return combined;
+        Map<String, Object> row = rows.get(0);
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("probability", row.get("probability") == null
+                ? null : round(((Number) row.get("probability")).doubleValue()));
+        result.put("band", row.get("band"));
+        result.put("coverage", ((Number) row.get("coverage")).doubleValue());
+        result.put("feature_as_of", toLocal(row.get("feature_as_of")));
+        return result;
     }
 
     private List<Map<String, Object>> timelineRows(String zoneId, LocalDateTime start,
             LocalDateTime end, ModelRepository.Row active) {
         return jdbc.queryForList("""
-                SELECT slot_start, probability, band, coverage, feature_as_of
+                SELECT slot_start, p50, p90, band, coverage, feature_as_of
                 FROM occupancy_prediction
                 WHERE zone_id = ? AND duration_minutes = ? AND model_version = ?
                   AND slot_start >= ? AND slot_start < ?
@@ -311,11 +290,11 @@ public class PredictionQueryService {
         List<String> missing = calendar.missing();
         String assumptions = "Model transfer from KTH is a course-level proxy; campus zones use "
                 + "a zero zone prior because the training zone categories are KTH areas; "
-                + "30-minute probabilities come from the active test model and longer windows "
-                + "multiply the half-hour probabilities (an intentionally uncalibrated test-only "
-                + "window estimate; future tuned ONNX can replace the model without changing the "
-                + "API); walking minutes come from configured approximations; B1/B2 are "
-                + "assumptions, not measured labels"
+                + "D1 returns P50/P90 occupancy from autoregressive history and no B1/B3 inputs; "
+                + "D2 consumes D1 P50/P90, capacity/available-seat proxies and a 0.80 utilization "
+                + "proxy label with class weights; find-seat returns the arrival-slot probability "
+                + "and duration remains a booking/query attribute; walking minutes come from "
+                + "configured approximations; B1/B2 are assumptions, not measured labels"
                 + (missing.isEmpty() ? "." : "; missing external sources: "
                 + String.join(", ", missing) + ".");
         Map<String, Object> context = new LinkedHashMap<>();
@@ -355,19 +334,8 @@ public class PredictionQueryService {
         return "同模型同时段预测可用性排名靠前";
     }
 
-    private static String bandOf(double probability) {
-        if (probability < 0.4) {
-            return "LOW";
-        }
-        return probability < 0.7 ? "MEDIUM" : "HIGH";
-    }
-
     private static double round(double value) {
         return Math.round(value * 10_000.0) / 10_000.0;
-    }
-
-    private static String lowerBand(String left, String right) {
-        return bandRank(left) <= bandRank(right) ? left : right;
     }
 
     private static int bandRank(String band) {
