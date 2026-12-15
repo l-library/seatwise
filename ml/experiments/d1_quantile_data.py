@@ -48,7 +48,8 @@ def build(data_dir: Path | None = None, output_dir: Path | None = None) -> None:
     closed_dates = _closed_kth_dates(source, zones)
     raw_values = {}
     for zone in zones:
-        values = pd.to_numeric(source[zone], errors="coerce").to_numpy(dtype=float)
+        values = pd.to_numeric(source[zone], errors="coerce").to_numpy(
+            dtype=float, copy=True)
         values[(values >= 100) | ~np.isfinite(values)] = np.nan
         values[np.isin(pd.DatetimeIndex(source["time"]).date, list(closed_dates))] = np.nan
         raw_values[zone] = pd.Series(values, index=pd.DatetimeIndex(source["time"]))
@@ -70,7 +71,7 @@ def build(data_dir: Path | None = None, output_dir: Path | None = None) -> None:
         series[np.isin(pd.DatetimeIndex(series.index).date, list(closed_dates))] = np.nan
         utilization[zone] = (series / capacity[zone]).clip(0, 1)
 
-    weekday = pd.get_dummies(grid.dayofweek, dtype=float).reindex(columns=range(7), fill_value=0).to_numpy()
+    weekday = pd.get_dummies(grid.day_of_week, dtype=float).reindex(columns=range(7), fill_value=0).to_numpy()
     calendar = np.asarray([_calendar(factors, stamp) for stamp in grid], dtype=np.float32)
     hour_sin = np.sin(2 * np.pi * grid.hour / 24).astype(np.float32)
     hour_cos = np.cos(2 * np.pi * grid.hour / 24).astype(np.float32)
@@ -81,6 +82,7 @@ def build(data_dir: Path | None = None, output_dir: Path | None = None) -> None:
     zone_features = []
     targets = []
     dates = []
+    label_end = []
     for zone_index, zone in enumerate(zones):
         values = utilization[zone].to_numpy(dtype=np.float32)
         zone_onehot = np.zeros(len(zones), dtype=np.float32)
@@ -100,8 +102,10 @@ def build(data_dir: Path | None = None, output_dir: Path | None = None) -> None:
             zone_features.append(zone_vector)
             targets.append(future_values)
             dates.append(grid[target_index])
+            label_end.append(grid[target_index + HORIZON - 1])
 
-    dates = np.asarray(dates, dtype="datetime64[D]")
+    dates = np.asarray(dates, dtype="datetime64[ns]")
+    label_end = np.asarray(label_end, dtype="datetime64[ns]")
     np.savez_compressed(
         output_dir / "data.npz",
         sequence=np.asarray(sequences, dtype=np.float32),
@@ -109,6 +113,7 @@ def build(data_dir: Path | None = None, output_dir: Path | None = None) -> None:
         zone_features=np.asarray(zone_features, dtype=np.float32),
         target=np.asarray(targets, dtype=np.float32),
         dates=dates,
+        label_end=label_end,
         persistence=np.asarray([item[-1, 0] for item in sequences], dtype=np.float32),
     )
     (output_dir / "features.json").write_text(json.dumps({
@@ -129,12 +134,24 @@ def build(data_dir: Path | None = None, output_dir: Path | None = None) -> None:
             "in_term", "exam", "week_norm",
         ],
         "rows": int(len(dates)),
-        "train": int((dates < np.datetime64(validation_start.normalize())).sum()),
-        "validation": int(((dates >= np.datetime64(validation_start.normalize()))
-                           & (dates < np.datetime64(test_start.normalize()))).sum()),
-        "test": int((dates >= np.datetime64(test_start.normalize())).sum()),
+        "train": int((label_end < np.datetime64(validation_start)).sum()),
+        "validation": int(((dates >= np.datetime64(validation_start))
+                           & (label_end < np.datetime64(test_start))).sum()),
+        "test": int((dates >= np.datetime64(test_start)).sum()),
     }, indent=2) + "\n", encoding="utf-8")
     print(json.loads((output_dir / "features.json").read_text(encoding="utf-8")))
+
+
+def split_masks(dates: np.ndarray, label_end: np.ndarray, meta: dict) -> dict[str, np.ndarray]:
+    """Split by full timestamps and keep a 4-step label window inside one partition."""
+    validation_start = np.datetime64(meta["validation_start"])
+    test_start = np.datetime64(meta["test_start"])
+    return {
+        "train": label_end < validation_start,
+        "validation": (dates >= validation_start) & (label_end < test_start),
+        "full_train": label_end < test_start,
+        "test": dates >= test_start,
+    }
 
 
 if __name__ == "__main__":

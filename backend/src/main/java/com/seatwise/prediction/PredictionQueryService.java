@@ -28,14 +28,17 @@ public class PredictionQueryService {
     private final PredictionScorer scorer;
     private final PredictionCalendar calendar;
     private final PredictionProperties properties;
+    private final ModelGatePolicy gatePolicy;
 
     public PredictionQueryService(JdbcTemplate jdbc, ModelRepository modelRepository,
-            PredictionScorer scorer, PredictionCalendar calendar, PredictionProperties properties) {
+            PredictionScorer scorer, PredictionCalendar calendar, PredictionProperties properties,
+            ModelGatePolicy gatePolicy) {
         this.jdbc = jdbc;
         this.modelRepository = modelRepository;
         this.scorer = scorer;
         this.calendar = calendar;
         this.properties = properties;
+        this.gatePolicy = gatePolicy;
     }
 
     public Map<String, Object> findSeat(String zoneId, String slotStart, int durationMinutes) {
@@ -47,7 +50,8 @@ public class PredictionQueryService {
                     "LOW", 0.0, now(), "PREDICTION_DISABLED");
         }
         ModelRepository.Row active = modelRepository.active("FIND_SEAT").orElse(null);
-        if (active == null || !scorer.available(active.artifactFile())) {
+        if (active == null || !scorer.available(active.artifactFile())
+                || !gatePolicy.publishable(active)) {
             return unavailable(zoneId, zoneName, start, durationMinutes, modelVersion("FIND_SEAT"),
                     "LOW", 0.0, now(), "MODEL_UNAVAILABLE");
         }
@@ -82,7 +86,8 @@ public class PredictionQueryService {
         int safeLimit = Math.max(1, Math.min(limit, 3));
         ModelRepository.Row active = modelRepository.active("FIND_SEAT").orElse(null);
         List<Map<String, Object>> items = new ArrayList<>();
-        if (properties.isEnabled() && active != null && scorer.available(active.artifactFile())) {
+        if (properties.isEnabled() && active != null && scorer.available(active.artifactFile())
+                && gatePolicy.publishable(active)) {
             Map<String, Object> current = arrivalRow(zoneId, start, active);
             List<String> candidates = jdbc.queryForList("""
                     SELECT DISTINCT zone_id FROM occupancy_prediction
@@ -149,7 +154,8 @@ public class PredictionQueryService {
             return body;
         }
         ModelRepository.Row active = modelRepository.active("OCCUPANCY").orElse(null);
-        if (active == null || !scorer.available(active.artifactFile())) {
+        if (active == null || !scorer.available(active.artifactFile())
+                || !gatePolicy.publishable(active)) {
             body.put("insufficient_reason", "MODEL_UNAVAILABLE");
             return body;
         }
@@ -158,6 +164,12 @@ public class PredictionQueryService {
         if (rows.isEmpty()) {
             body.put("insufficient_reason", "NOT_READY");
             return body;
+        }
+        for (Map<String, Object> row : rows) {
+            if (!fresh(toLocal(row.get("feature_as_of")))) {
+                body.put("insufficient_reason", "NOT_READY");
+                return body;
+            }
         }
         double coverage = 1.0;
         LocalDateTime featureAsOf = null;
@@ -180,10 +192,6 @@ public class PredictionQueryService {
             point.put("probability", null);
             point.put("coverage", rowCoverage);
             series.add(point);
-        }
-        if (!fresh(featureAsOf)) {
-            body.put("insufficient_reason", "NOT_READY");
-            return body;
         }
         if (coverage < 0.90) {
             body.put("insufficient_reason", "COVERAGE_INSUFFICIENT");

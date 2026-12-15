@@ -146,7 +146,7 @@
 | 候补关闭 | `POST /waitlist` | 409 `RULE_VIOLATION`，`violations[0].code = FEATURE_DISABLED` |
 | 超额准入关闭 | `GET /zones/{id}/seats` 的 `quota` 字段、`POST /bookings` | `quota` 为 1.0；区域达到座位容量后返回 `QUOTA_FULL` |
 
-`available: false` 时六个口径字段照常返回，`probability` 为 `null`。`coverage < 0.90` 同样不得展示预测数字；G2 未通过但 G3 通过时可保持 `available: true`、`probability: null`，只显示分档。
+`available: false` 时六个口径字段照常返回，`probability` 为 `null`。`coverage < 0.90` 同样不得展示预测数字；如果 D1 的 24 个历史半小时不完整（包括因 5 人隐私门槛被过滤），批处理不刷新 `feature_as_of`，查询返回 `NOT_READY`，不得把缺失历史当作 0 占用。当前 active 版本的发布闸门未通过时也返回 `MODEL_UNAVAILABLE`，不展示数字。
 
 第三周实现口径：D2 返回到场时点的找座成功概率；30/60/120 等 `duration_minutes` 是预约/查询长度，不再将多个半小时 D2 概率相乘。步行距离来自部署配置的近似值，未配置距离的区域不进入候选。模型版本列表与切换接口按模型族维护生效指针；训练仍由离线 `ml` 流程执行。当前生效候选为 `*-2026w51`，每个族另有 `*-2026w51-persistence` 对比版本用于版本切换验收。
 
@@ -519,9 +519,9 @@
 
 日粒度看 `relative_gain ≥ 0.20`，30 分钟前瞻看相对 persistence 不劣 10% 与校准偏差，两条闸门不共用口径（R8）。
 
-模型按 `family`（`DAILY_DEMAND` / `OCCUPANCY` / `FIND_SEAT`）各有一个生效指针。`metrics` 字段单位：`relative_gain`、`coverage` 为比例；`calibration_gap_pp` 为百分点（`3.1` = 3.1 pp，G2 上限 5 pp）；日需求 MAE 为人次，占用 MAE 为比例，找座 MAE 为概率误差。缺失指标显示未提供，不填零。发布资格由服务端 `gates` 决定，日粒度需 g1，另外两族需 g2、g3，缺失或任一 FAIL 均不可切换。`metrics.baseline=true` 标识 persistence 对比版本，可由服务端按基线验收策略切换，不视为发布候选。
+模型按 `family`（`DAILY_DEMAND` / `OCCUPANCY` / `FIND_SEAT`）各有一个生效指针。`metrics` 字段单位：`relative_gain`、`coverage` 为比例；`calibration_gap_pp` 为百分点（`3.1` = 3.1 pp，G2 上限 5 pp）；日需求 MAE 为人次，占用 MAE 为比例，找座 MAE 为概率误差。缺失指标显示未提供，不填零。发布资格由服务端 `gates` 决定，日粒度需 g1，另外两族需 g2、g3，缺失或任一 FAIL 均不可发布；`metrics.baseline=true` 标识 persistence 对比版本，可由服务端按基线验收策略切换，但只作对照，批处理与查询仍按 `ModelGatePolicy` 校验，gates 未通过时不生成数字/返回 `MODEL_UNAVAILABLE`。模型列表同时返回服务端计算的 `release_eligible` 字段。
 
-`POST /admin/models/{model_version}/activate` 带 `{"reason": "...", "confirm": true}` 和必填 UUID v7 `Idempotency-Key`，仅运维可切换目标模型所属族的生效指针，不影响其他族。理由拒绝纯空白，并去除首尾空白后入指纹；服务端校验发布闸门，未通过返回 400 `VALIDATION_FAILED`；带 `metrics.baseline=true` 的 persistence 对比版本显式豁免候选闸门。同一逻辑操作失败重试复用 key，返回首次 snapshot；同 key 异 actor 403，改目标、reason 或 confirm 为 400，无副作用。新切换或回滚使用新 key，回滚同样校验闸门，≤ 10 分钟（7.3.5）。`GET /admin/drift` 返回滚动 MAE、份额位移与端口健康，触发条件写在 7.3.6。
+`POST /admin/models/{model_version}/activate` 带 `{"reason": "...", "confirm": true}` 和必填 UUID v7 `Idempotency-Key`，仅运维可切换目标模型所属族的生效指针，不影响其他族。理由拒绝纯空白，并去除首尾空白后入指纹；服务端校验发布闸门，未通过返回 400 `VALIDATION_FAILED`；带 `metrics.baseline=true` 的 persistence 对比版本可按基线验收策略切换，但仅用于对照，批处理与查询仍按 gates 降级。同一逻辑操作失败重试复用 key，返回首次 snapshot；同 key 异 actor 403，改目标、reason 或 confirm 为 400，无副作用。新切换或回滚使用新 key，回滚同样校验闸门，≤ 10 分钟（7.3.5）。`GET /admin/drift` 返回滚动 MAE、份额位移与端口健康，触发条件写在 7.3.6。
 
 `GET /admin/flags` 与 `PATCH /admin/flags` 管三元开关：
 

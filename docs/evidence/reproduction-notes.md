@@ -56,18 +56,20 @@ uv run pytest -q
 
 `main.py` 的默认 `--data-dir` 是 `ml/data`，默认 `--output-dir` 是 `ml/artifacts`。质量或回测命令在输入文件缺失时会明确失败，不会以空数据生成报告。
 
-2026w51 的 B3/D1/D2 离线训练与六版 ONNX 导出已经接入 `main.py --task train`；`backtest` 使用临时目录评估、不覆盖生产 artifacts。后端运行时只加载已导出的 ONNX，不执行训练。
+2026w51 的 B3/D1/D2 离线训练与六版 ONNX 导出已经接入 `main.py --task train`；`train` 在临时目录训练并计算 gates，全部通过后才原子发布 artifacts，失败时保留旧工件；`backtest` 使用临时目录评估、不覆盖生产 artifacts。后端运行时只加载已导出的 ONNX，不执行训练。
 
 ## 第三周口径
 
 - **外部因素**：HKUST 校历（in_term / exam / break + week-of-term）与近似 KTH 学期；公共假期、课表、天气、校园活动尚未接入，已在 `manifest.json` 与报告 `external.missing` 中声明。
 - **G3 coverage**：按“有外部因素 + `valid_until` 时效”的区域×时段占比计算，目标 ≥90%；KTH 采样完整率只作诊断，不再冒充 G3。当前实测约 96.48%（HKUST 日覆盖）× 100%（KTH 槽位）。
 - **B1/B2**：没有真实预约/签到标签，`b1_b2_assumptions.json` 只提供假设区间，导出 `ASSUMPTION_ONLY` 参数，不能当作训练结果。
-- **B3/D1/D2**：B3 candidate 使用 28 日序列 + 41 维上下文，验证集校准后 P50 MAE 336.74（相对 persistence +59.67%）；D1 按已确认的设计只使用占用历史（不使用 B1/B3），自回归 Transformer 在 30 分钟 ahead 的 P50 MAE 0.02038（相对 persistence +31.88%），P90 coverage 95.42%；D2 使用 D1 的 P50/P90 + 容量/可用座位，标签为 `future_utilization < 0.80`，类别权重 `{0:1.5,1:1}`，校准后测试 Brier 0.01504、校准偏差 0.85pp、AUC 0.9901。
+- **B3/D1/D2**：B3 candidate 使用 28 日序列 + 41 维上下文，验证集校准后 P50 MAE 336.74（相对 persistence +59.67%）；D1 按已确认的设计只使用占用历史（不使用 B1/B3），自回归 Transformer 在 30 分钟 ahead 的 P50 MAE 0.01971（相对 persistence +34.13%），P90 coverage 91.36%；D2 使用 D1 的 P50/P90 + 容量/可用座位，标签为 `future_utilization < 0.80`，类别权重 `{0:1.5,1:1}`，按区域选择 Platt/isotonic 校准后测试 Brier 0.01484、总体校准偏差 1.36pp、最差区域校准偏差 3.65pp、AUC 0.9874。
 - **版本切换**：每个族同时提供 candidate 与 `metrics.baseline=true` 的 persistence ONNX；persistence 用于切换验收，不冒充发布候选。
 - **工件**：`ml/artifacts/` 下的 ONNX 与 `feature_contract.json` 用于 Java `OnnxRuntimeScorer` 的 parity 测试；Java/Python 误差要求 <1e-3。
 
-KTH 容量代理在旧版回测中按原始时间轴上固定的 70% 边界；2026w51 最终 D1/D2 candidate 采用 55%/15%/30% 的时间切分，并在最终测试前用全部 pre-test 数据重训。HKUST 缺失、非数值、非有限或负计数触发质量失败，日聚合保留缺失，不把它当作真实的零需求。
+KTH 容量代理在旧版回测中按原始时间轴上固定的 70% 边界；2026w51 最终 D1/D2 candidate 按完整时间戳做 55%/15%/30% 切分，容量只在训练时间段估计，四步标签跨切分边界的窗口直接丢弃，并在最终测试前用全部 pre-test 数据重训。HKUST 缺失、非数值、非有限或负计数触发质量失败，日聚合保留缺失，不把它当作真实的零需求。
+
+2026w51 全量重训证据（2026-12-15）：系统 Python 3.13 + `torch 2.10.0+cu126`（RTX 4060）完整训练与导出耗时 150.8 秒，三个模型 gates 3/3 通过；D2 区域级最大校准偏差为 3.65pp。当前 artifacts 来自该次 GPU 重训；`uv` 官方环境使用同版本 CPU wheel，逐位浮点结果可能不同，但训练、gate 与原子发布链路相同。
 
 ## 已知限制
 

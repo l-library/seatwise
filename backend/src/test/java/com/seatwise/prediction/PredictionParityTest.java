@@ -49,10 +49,7 @@ class PredictionParityTest {
         }
         try (OnnxRuntimeScorer scorer = new OnnxRuntimeScorer(
                 artifacts.resolve("d1-occupancy-2026w51.onnx"))) {
-            assertArrayEquals(new float[]{
-                    0.0f, 0.0316474f, 0.0f, 0.0316474f,
-                    0.0f, 0.0316474f, 0.0f, 0.0316474f},
-                    scorer.run("quantiles", d1), 1e-3f);
+            assertArrayEquals(new float[8], scorer.run("quantiles", d1), 1e-3f);
         }
         try (OnnxRuntimeScorer scorer = new OnnxRuntimeScorer(
                 artifacts.resolve("d1-occupancy-persistence.onnx"))) {
@@ -60,12 +57,12 @@ class PredictionParityTest {
         }
         try (OnnxRuntimeScorer scorer = new OnnxRuntimeScorer(
                 artifacts.resolve("d2-find-seat-2026w51.onnx"))) {
-            assertArrayEquals(new float[]{0.0913631f, 0.9086369f},
+            assertArrayEquals(new float[]{0.0356271f, 0.9643729f},
                     scorer.run("probabilities", d2), 1e-3f);
         }
         try (OnnxRuntimeScorer scorer = new OnnxRuntimeScorer(
                 artifacts.resolve("d2-find-seat-persistence.onnx"))) {
-            assertArrayEquals(new float[]{0.0402558f, 0.9597442f},
+            assertArrayEquals(new float[]{0.0404751f, 0.9595249f},
                     scorer.run("probabilities", d2), 1e-3f);
         }
 
@@ -81,16 +78,13 @@ class PredictionParityTest {
         d1Reserved.put("external_context", new float[]{1, 1, 1});
         try (OnnxRuntimeScorer scorer = new OnnxRuntimeScorer(
                 artifacts.resolve("d1-occupancy-2026w51.onnx"))) {
-            assertArrayEquals(new float[]{
-                    0.0f, 0.0316474f, 0.0f, 0.0316474f,
-                    0.0f, 0.0316474f, 0.0f, 0.0316474f},
-                    scorer.run("quantiles", d1Reserved), 1e-3f);
+            assertArrayEquals(new float[8], scorer.run("quantiles", d1Reserved), 1e-3f);
         }
         Map<String, float[]> d2Reserved = new HashMap<>(d2);
         d2Reserved.put("d1_path", new float[]{1, 1, 1, 1, 1, 1, 1, 1});
         try (OnnxRuntimeScorer scorer = new OnnxRuntimeScorer(
                 artifacts.resolve("d2-find-seat-2026w51.onnx"))) {
-            assertArrayEquals(new float[]{0.0913631f, 0.9086369f},
+            assertArrayEquals(new float[]{0.0356271f, 0.9643729f},
                     scorer.run("probabilities", d2Reserved), 1e-3f);
         }
     }

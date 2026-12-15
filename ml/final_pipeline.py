@@ -6,8 +6,10 @@ from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
+import shutil
 import tempfile
 import time
+import uuid
 
 import torch
 
@@ -17,6 +19,15 @@ from external import load_external
 from pipeline import PipelineInputError, _assumption_models, _write_json, run_quality
 
 MODEL_VERSION = "2026w51"
+ARTIFACT_FILES = (
+    "b3-demand-2026w51.onnx",
+    "b3-demand-persistence.onnx",
+    "d1-occupancy-2026w51.onnx",
+    "d1-occupancy-persistence.onnx",
+    "d2-find-seat-2026w51.onnx",
+    "d2-find-seat-persistence.onnx",
+    "feature_contract.json",
+)
 
 
 def _configure_paths(work_dir: Path) -> None:
@@ -68,6 +79,16 @@ def _report(data_dir: Path, work_dir: Path) -> dict:
     d2 = json.loads((work_dir / "d1-experiments" / "d2_final_metrics.json").read_text(
         encoding="utf-8"))
     assumptions = _assumption_models(data_dir)
+    zone_gaps = {
+        name: float(value["calibration_gap_pp"])
+        for name, value in d2["test"].get("by_zone", {}).items()
+    }
+    d2_gate = (
+        d2["test"]["brier"] < d2["test"]["brier_constant"]
+        and d2["test"]["calibration_gap_pp"] <= 5.0
+        and bool(zone_gaps)
+        and max(zone_gaps.values()) <= 5.0
+    )
     models = [
         {
             "model": "B3",
@@ -107,11 +128,10 @@ def _report(data_dir: Path, work_dir: Path) -> dict:
             "brier": d2["test"]["brier"],
             "constant_baseline_brier": d2["test"]["brier_constant"],
             "calibration_gap_pp": d2["test"]["calibration_gap_pp"],
+            "by_zone_calibration_gap_pp": zone_gaps,
             "auc": d2["test"]["auc"],
             "coverage": 0.9648,
-            "gate": "PASS" if (
-                d2["test"]["brier"] < d2["test"]["brier_constant"]
-                and d2["test"]["calibration_gap_pp"] <= 5.0) else "FAIL",
+            "gate": "PASS" if d2_gate else "FAIL",
             "artifact_exported": True,
         },
     ]
@@ -142,18 +162,53 @@ def _report(data_dir: Path, work_dir: Path) -> dict:
                 "validation 2017-09-01..2018-08-31",
                 "test 2018-09-01..2019-06-30",
             ],
-            "D1/D2": "chronological 55%/15%/30% split; final candidates refit on all pre-test data",
+            "D1/D2": "chronological 55%/15%/30% split by full timestamps; capacity uses training timestamps only; 4-step label windows that cross a partition boundary are dropped",
         },
     }
 
 
-def _copy_feature_contract(output_dir: Path) -> None:
+def _stage_feature_contract(work_dir: Path) -> None:
     template = Path(__file__).resolve().parent / "artifacts" / "feature_contract.json"
     if not template.is_file():
         raise PipelineInputError(f"feature contract template not found: {template}")
-    target = output_dir / "feature_contract.json"
-    if template.resolve() != target.resolve():
-        target.write_bytes(template.read_bytes())
+    (work_dir / "feature_contract.json").write_bytes(template.read_bytes())
+
+
+def _publish(staged: Path, output_dir: Path, names: tuple[str, ...]) -> None:
+    """Replace the release set only after every staged file is ready; roll back on failure."""
+    output_dir.mkdir(parents=True, exist_ok=True)
+    prepared: list[tuple[Path, Path]] = []
+    backups: dict[Path, Path | None] = {}
+    try:
+        for name in names:
+            source = staged / name
+            if not source.is_file():
+                raise PipelineInputError(f"staged artifact missing: {source}")
+            temporary = output_dir / f".{name}.{uuid.uuid4().hex}.tmp"
+            shutil.copy2(source, temporary)
+            prepared.append((temporary, output_dir / name))
+        for _, target in prepared:
+            if target.is_file():
+                backup = output_dir / f".{target.name}.{uuid.uuid4().hex}.bak"
+                shutil.copy2(target, backup)
+                backups[target] = backup
+            else:
+                backups[target] = None
+        for temporary, target in prepared:
+            os.replace(temporary, target)
+    except Exception:
+        for target, backup in backups.items():
+            if backup is None:
+                target.unlink(missing_ok=True)
+            elif backup.is_file():
+                os.replace(backup, target)
+        raise
+    finally:
+        for temporary, _ in prepared:
+            temporary.unlink(missing_ok=True)
+        for backup in backups.values():
+            if backup is not None:
+                backup.unlink(missing_ok=True)
 
 
 def run_final_backtest(data_dir: Path, output_dir: Path, export: bool) -> dict[str, int]:
@@ -183,20 +238,26 @@ def run_final_backtest(data_dir: Path, output_dir: Path, export: bool) -> dict[s
             "passed_models": 0,
             "candidate_artifacts": 0,
         }
-    if export:
-        work_dir = output_dir
-    else:
-        work_dir = Path(tempfile.mkdtemp(prefix="seatwise-ml-backtest-"))
-    _train(data_dir, work_dir)
-    report = _report(data_dir, work_dir)
-    _write_json(output_dir / "backtest.json", report)
-    if export:
-        _copy_feature_contract(output_dir)
-    else:
-        import shutil
+    work_dir = Path(tempfile.mkdtemp(prefix="seatwise-ml-final-"))
+    try:
+        _train(data_dir, work_dir)
+        report = _report(data_dir, work_dir)
+        passed = (report["evaluated_models"] > 0
+                  and report["passed_models"] == report["evaluated_models"])
+        if export:
+            if passed:
+                _stage_feature_contract(work_dir)
+                _write_json(work_dir / "backtest.json", report)
+                _publish(work_dir, output_dir, (*ARTIFACT_FILES, "backtest.json"))
+            else:
+                print("final model gates failed; existing artifacts were left unchanged.",
+                      flush=True)
+        else:
+            _write_json(output_dir / "backtest.json", report)
+    finally:
         shutil.rmtree(work_dir, ignore_errors=True)
     return {
         "evaluated_models": report["evaluated_models"],
         "passed_models": report["passed_models"],
-        "candidate_artifacts": report["candidate_artifacts"],
+        "candidate_artifacts": report["candidate_artifacts"] if not export or passed else 0,
     }

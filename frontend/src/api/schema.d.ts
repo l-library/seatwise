@@ -1778,7 +1778,7 @@ export interface components {
         ModelFamily: "DAILY_DEMAND" | "OCCUPANCY" | "FIND_SEAT";
         /** @description 缺失指标不填零。日需求 MAE 单位为人次，占用 MAE 为比例，找座 MAE 为概率误差；不同族不可混比。 */
         ModelMetrics: {
-            /** @description true 表示可切换的 persistence 对比版本，不是发布候选；候选版本必须按 gates 判定。 */
+            /** @description true 表示可切换的 persistence 对比版本，不是发布候选；即使切换，查询和批处理仍按 gates 降级。 */
             baseline?: boolean;
             mae?: number;
             persistence_mae?: number;
@@ -1807,10 +1807,12 @@ export interface components {
             };
             status: components["schemas"]["ModelStatus"];
             metrics: components["schemas"]["ModelMetrics"];
-            /** @description 服务端发布判定。DAILY_DEMAND 必须含 g1；OCCUPANCY 和 FIND_SEAT 必须含 g2、g3。缺失或任一 FAIL 均不可切换；metrics.baseline=true 的 persistence 对比版本由服务端按基线验收策略允许切换。 */
+            /** @description 服务端发布判定。DAILY_DEMAND 必须含 g1；OCCUPANCY 和 FIND_SEAT 必须含 g2、g3。缺失或任一 FAIL 均不可发布；metrics.baseline=true 的 persistence 对比版本可按基线验收策略切换，但只用于对照，查询/批处理仍按 gates 降级。 */
             gates: {
                 [key: string]: "PASS" | "FAIL";
             };
+            /** @description 由服务端按 gates 计算；persistence 对比版本即使可切换，gates 失败时仍为 false，查询不返回数字。 */
+            release_eligible?: boolean;
         };
         ModelList: {
             items: components["schemas"]["ModelInfo"][];

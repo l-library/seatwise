@@ -42,6 +42,9 @@ class PredictionQueryHttpTest {
     @BeforeEach
     void setUp() {
         jdbc.update("DELETE FROM occupancy_prediction");
+        jdbc.update("UPDATE model_version SET status = 'ROLLED_BACK' WHERE model_version = ?",
+                D2 + "-persistence");
+        jdbc.update("UPDATE model_version SET status = 'ACTIVE' WHERE model_version = ?", D2);
         jdbc.update("DELETE FROM zone");
         jdbc.update("INSERT INTO zone (id, name, open_from, open_to) VALUES (?, ?, ?, ?)",
                 "zn_east", "东区", java.sql.Time.valueOf("08:00:00"), java.sql.Time.valueOf("22:00:00"));
@@ -174,6 +177,39 @@ class PredictionQueryHttpTest {
                 .andExpect(jsonPath("$.series[0].p90").value(0.75))
                 .andExpect(jsonPath("$.series[0].probability").value(
                         org.hamcrest.Matchers.nullValue()));
+    }
+
+    @Test
+    void staleTimelinePointIsNotReturned() throws Exception {
+        insertD1("zn_east", start, D1, "MEDIUM", 0.55, 0.75, 0.96, now());
+        insertD1("zn_east", start.plusMinutes(30), D1, "HIGH", 0.70, 0.90, 0.96,
+                now().minusDays(10));
+
+        mockMvc.perform(get("/api/v1/zones/zn_east/occupancy-timeline")
+                        .header("Authorization", TOKEN)
+                        .param("from", local(start))
+                        .param("to", local(start.plusMinutes(60))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.available").value(false))
+                .andExpect(jsonPath("$.insufficient_reason").value("NOT_READY"))
+                .andExpect(jsonPath("$.series.length()").value(0));
+    }
+
+    @Test
+    void failedGateActiveD2DoesNotReturnProbability() throws Exception {
+        jdbc.update("UPDATE model_version SET status = 'ROLLED_BACK' WHERE model_version = ?", D2);
+        jdbc.update("UPDATE model_version SET status = 'ACTIVE' WHERE model_version = ?",
+                D2 + "-persistence");
+
+        mockMvc.perform(get("/api/v1/zones/zn_east/find-seat-probability")
+                        .header("Authorization", TOKEN)
+                        .param("slot_start", local(start))
+                        .param("duration_minutes", "30"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.available").value(false))
+                .andExpect(jsonPath("$.probability").value(
+                        org.hamcrest.Matchers.nullValue()))
+                .andExpect(jsonPath("$.insufficient_reason").value("MODEL_UNAVAILABLE"));
     }
 
     private void insertD1(String zone, LocalDateTime slot, String model, String band,

@@ -17,6 +17,7 @@ if str(ROOT) not in sys.path:
 if str(ROOT / "experiments") not in sys.path:
     sys.path.insert(0, str(ROOT / "experiments"))
 
+from d1_quantile_data import split_masks
 from d1_quantile_torch import D1Transformer, evaluate, loss, rollout
 
 OUTPUT = ROOT / "artifacts"
@@ -36,9 +37,9 @@ def training_data():
     target = data["target"].astype(np.float32)
     persistence = data["persistence"].astype(np.float32)
     dates = data["dates"]
+    label_end = data["label_end"]
     meta = json.loads((EXPERIMENT / "features.json").read_text(encoding="utf-8"))
-    validation_start = np.datetime64(meta["validation_start"][:10])
-    test_start = np.datetime64(meta["test_start"][:10])
+    masks = split_masks(dates, label_end, meta)
     return {
         "sequence": sequence,
         "target_features": target_features,
@@ -46,10 +47,11 @@ def training_data():
         "target": target,
         "persistence": persistence,
         "dates": dates,
-        "train": dates < validation_start,
-        "validation": (dates >= validation_start) & (dates < test_start),
-        "full_train": dates < test_start,
-        "test": dates >= test_start,
+        "label_end": label_end,
+        "train": masks["train"],
+        "validation": masks["validation"],
+        "full_train": masks["full_train"],
+        "test": masks["test"],
     }
 
 

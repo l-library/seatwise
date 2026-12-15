@@ -24,8 +24,10 @@ class D2Candidate(nn.Module):
         self.register_buffer("scale", torch.tensor(coefficients["scale"], dtype=torch.float32))
         self.register_buffer("coef", torch.tensor(coefficients["coef"], dtype=torch.float32))
         self.intercept = float(coefficients["intercept"])
-        self.slope = float(coefficients["calibration_slope"])
-        self.calibration_intercept = float(coefficients["calibration_intercept"])
+        self.register_buffer("grid", torch.tensor(
+            coefficients["calibration_grid"], dtype=torch.float32))
+        self.register_buffer("table", torch.tensor(
+            coefficients["calibration_probability_table"], dtype=torch.float32))
 
     def forward(self, d1_quantiles, seat_context, target_features, zone_features, d1_path):
         features = torch.cat([
@@ -33,7 +35,18 @@ class D2Candidate(nn.Module):
         ], dim=1)
         features = (features - self.mean) / self.scale
         score = features @ self.coef + self.intercept
-        probability = torch.sigmoid(self.slope * score + self.calibration_intercept)
+        zone_index = torch.argmax(zone_features, dim=1)
+        fallback = torch.full_like(zone_index, self.table.shape[0] - 1)
+        zone_index = torch.where(zone_features.sum(dim=1) > 0, zone_index, fallback)
+        row = self.table[zone_index]
+        position = (score - self.grid[0]) / (self.grid[1] - self.grid[0])
+        position = torch.clamp(position, 0.0, float(self.grid.shape[0] - 1))
+        lower = torch.floor(position).long()
+        upper = torch.clamp(lower + 1, max=self.grid.shape[0] - 1)
+        weight = position - lower.to(position.dtype)
+        y0 = torch.gather(row, 1, lower.unsqueeze(1)).squeeze(1)
+        y1 = torch.gather(row, 1, upper.unsqueeze(1)).squeeze(1)
+        probability = y0 * (1.0 - weight) + y1 * weight
         unused = d1_path.sum(dim=(1, 2)) * 0.0
         probability = probability + unused
         return torch.stack([1.0 - probability, probability], dim=1)

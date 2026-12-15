@@ -5,6 +5,7 @@ import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import org.slf4j.Logger;
@@ -31,15 +32,18 @@ public class PredictionBatchService {
     private final PredictionScorer scorer;
     private final PredictionCalendar calendar;
     private final ModelRepository modelRepository;
+    private final ModelGatePolicy gatePolicy;
     private final JdbcTemplate readOnly;
     private final TransactionTemplate transactions;
     private final boolean enabled;
 
     public PredictionBatchService(PredictionScorer scorer, PredictionCalendar calendar,
-            ModelRepository modelRepository, PredictionProperties properties) {
+            ModelRepository modelRepository, ModelGatePolicy gatePolicy,
+            PredictionProperties properties) {
         this.scorer = scorer;
         this.calendar = calendar;
         this.modelRepository = modelRepository;
+        this.gatePolicy = gatePolicy;
         this.enabled = properties.isEnabled() && !properties.getReadonlyPassword().isBlank();
         if (!enabled) {
             readOnly = null;
@@ -81,7 +85,9 @@ public class PredictionBatchService {
         ModelRepository.Row d2 = modelRepository.active("FIND_SEAT").orElse(null);
         if (d1 == null || d2 == null
                 || !scorer.available(d1.artifactFile())
-                || !scorer.available(d2.artifactFile())) {
+                || !scorer.available(d2.artifactFile())
+                || !gatePolicy.publishable(d1)
+                || !gatePolicy.publishable(d2)) {
             return 0;
         }
         List<Map<String, Object>> zones = readOnly.queryForList(
@@ -107,16 +113,30 @@ public class PredictionBatchService {
                     Math.max(0.0, net));
         }
         PredictionFeatures features = new PredictionFeatures(calendar, scorer.zoneCategories());
-        List<Object[]> rows = new ArrayList<>();
+        Map<String, List<Object[]>> rowsByZone = new LinkedHashMap<>();
         double nowCoverage = 1.0;
         for (Map<String, Object> zone : zones) {
             String zoneId = String.valueOf(zone.get("zone_id"));
             double capacity = Math.max(1.0, ((Number) zone.get("active_seat_count")).doubleValue());
             List<Double> history = new ArrayList<>(LOOKBACK_SLOTS);
+            int observedHistory = 0;
             for (int back = LOOKBACK_SLOTS; back >= 1; back--) {
                 LocalDateTime slot = firstSlot.minusMinutes((long) SLOT_MINUTES * back);
+                String key = zoneId + "|" + slot;
+                if (activity.containsKey(key)) {
+                    observedHistory++;
+                }
                 history.add(utilization(activity, zoneId, slot, capacity));
             }
+            if (observedHistory != LOOKBACK_SLOTS) {
+                // A privacy-filtered or missing aggregate is not an observed zero. Without a
+                // complete history the model must not refresh a numeric prediction.
+                log.warn("prediction history incomplete for {} at {}: {}/{} slots",
+                        zoneId, firstSlot, observedHistory, LOOKBACK_SLOTS);
+                continue;
+            }
+            double historyCoverage = observedHistory / (double) LOOKBACK_SLOTS;
+            List<Object[]> zoneRows = new ArrayList<>();
             try {
                 Map<String, float[]> d1Inputs = features.d1Inputs(
                         history, firstSlot, zoneId, capacity);
@@ -127,46 +147,53 @@ public class PredictionBatchService {
                 }
                 for (int index = 0; index < HORIZON_SLOTS; index++) {
                     LocalDateTime slot = firstSlot.plusMinutes((long) SLOT_MINUTES * index);
-                    double coverage = features.availability(slot);
+                    double coverage = Math.min(features.availability(slot), historyCoverage);
                     nowCoverage = Math.min(nowCoverage, coverage);
                     double p50 = clamp(d1Path[index * 2]);
                     double p90 = Math.max(p50, clamp(d1Path[index * 2 + 1]));
-                    rows.add(d1Row(zoneId, slot, d1.modelVersion(), occupancyBand(p50),
+                    zoneRows.add(d1Row(zoneId, slot, d1.modelVersion(), occupancyBand(p50),
                             p50, p90, coverage, now));
                     Map<String, float[]> d2Inputs = features.d2Inputs(
                             p50, p90, capacity, slot, zoneId, d1Path);
                     double probability = clamp(scorer.findSeatProbability(
                             d2.artifactFile(), d2Inputs));
-                    rows.add(d2Row(zoneId, slot, d2.modelVersion(), band(probability),
+                    zoneRows.add(d2Row(zoneId, slot, d2.modelVersion(), band(probability),
                             probability, coverage, now));
                 }
+                rowsByZone.put(zoneId, zoneRows);
             } catch (Exception exception) {
+                // Scoring failed for this zone: discard all its rows and keep its previous
+                // stored results. Other zones can still publish atomically below.
                 log.warn("prediction scoring failed for {} at {}: {}", zoneId, firstSlot,
                         exception.getMessage());
             }
         }
-        if (rows.isEmpty()) {
+        if (rowsByZone.isEmpty()) {
             return 0;
         }
         Integer written = transactions.execute(status -> {
-            readOnly.update("""
-                    DELETE FROM occupancy_prediction
-                    WHERE slot_start >= ? AND slot_start < ?
-                      AND model_version IN (?, ?)
-                    """, Timestamp.valueOf(firstSlot), Timestamp.valueOf(lastSlot),
-                    d1.modelVersion(), d2.modelVersion());
-            readOnly.batchUpdate("""
-                    INSERT INTO occupancy_prediction
-                        (zone_id, slot_start, duration_minutes, model_version, feature_as_of,
-                         band, probability, p50, p90, coverage, proxy_metric)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
-                    ON DUPLICATE KEY UPDATE
-                        band = VALUES(band), probability = VALUES(probability),
-                        p50 = VALUES(p50), p90 = VALUES(p90),
-                        coverage = VALUES(coverage), feature_as_of = VALUES(feature_as_of),
-                        proxy_metric = 1
-                    """, rows);
-            return rows.size();
+            int count = 0;
+            for (Map.Entry<String, List<Object[]>> entry : rowsByZone.entrySet()) {
+                readOnly.update("""
+                        DELETE FROM occupancy_prediction
+                        WHERE zone_id = ? AND slot_start >= ? AND slot_start < ?
+                          AND model_version IN (?, ?)
+                        """, entry.getKey(), Timestamp.valueOf(firstSlot),
+                        Timestamp.valueOf(lastSlot), d1.modelVersion(), d2.modelVersion());
+                readOnly.batchUpdate("""
+                        INSERT INTO occupancy_prediction
+                            (zone_id, slot_start, duration_minutes, model_version, feature_as_of,
+                             band, probability, p50, p90, coverage, proxy_metric)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
+                        ON DUPLICATE KEY UPDATE
+                            band = VALUES(band), probability = VALUES(probability),
+                            p50 = VALUES(p50), p90 = VALUES(p90),
+                            coverage = VALUES(coverage), feature_as_of = VALUES(feature_as_of),
+                            proxy_metric = 1
+                        """, entry.getValue());
+                count += entry.getValue().size();
+            }
+            return count;
         });
         if (nowCoverage < 0.90) {
             log.warn("prediction batch coverage is only {}", nowCoverage);

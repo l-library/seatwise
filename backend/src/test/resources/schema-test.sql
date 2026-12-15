@@ -191,16 +191,16 @@ VALUES
      '{"p50_mae":834.9571,"persistence_mae":834.9571,"relative_gain":0.0,"baseline":true}',
      '{"g1":"FAIL"}', 'b3-demand-persistence.onnx'),
     ('d1-2026w51', 'OCCUPANCY', 'ACTIVE', DATE '2024-12-09', DATE '2025-05-18',
-     '{"mae":0.020385,"persistence_mae":0.029924,"relative_gain":0.318788,"coverage":0.9648}',
+     '{"mae":0.019710,"persistence_mae":0.029924,"relative_gain":0.341331,"p50_coverage":0.7786,"p90_coverage":0.9136,"coverage":0.9648}',
      '{"g2":"PASS","g3":"PASS"}', 'd1-occupancy-2026w51.onnx'),
     ('d1-2026w51-persistence', 'OCCUPANCY', 'CANDIDATE', DATE '2024-12-09', DATE '2025-05-18',
-     '{"mae":0.029924,"persistence_mae":0.029924,"relative_gain":0.0,"baseline":true}',
+     '{"mae":0.029924,"persistence_mae":0.029924,"relative_gain":0.0,"p90_coverage":0.7885,"baseline":true}',
      '{"g2":"PASS","g3":"PASS"}', 'd1-occupancy-persistence.onnx'),
     ('d2-2026w51', 'FIND_SEAT', 'ACTIVE', DATE '2024-12-09', DATE '2025-05-18',
-     '{"brier":0.015036,"brier_constant":0.040617,"calibration_gap_pp":0.8515,"coverage":0.9648}',
+     '{"brier":0.014837,"brier_constant":0.040617,"calibration_gap_pp":1.3599,"coverage":0.9648,"auc":0.9874,"by_zone_calibration_gap_pp":{"KTH Library":3.46,"Newton":1.64,"North Gallery":2.02,"South Gallery":0.87,"South-East Gallery":3.65,"Ångdomen":0.90}}',
      '{"g2":"PASS","g3":"PASS"}', 'd2-find-seat-2026w51.onnx'),
     ('d2-2026w51-persistence', 'FIND_SEAT', 'CANDIDATE', DATE '2024-12-09', DATE '2025-05-18',
-     '{"brier":0.040622,"brier_constant":0.040617,"baseline":true}',
+     '{"brier":0.040621,"brier_constant":0.040617,"baseline":true}',
      '{"g2":"FAIL","g3":"PASS"}', 'd2-find-seat-persistence.onnx');
 
 INSERT INTO policy_version (version, params, status, operator, reason)

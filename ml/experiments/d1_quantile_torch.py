@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+import sys
 import time
 from pathlib import Path
 
@@ -12,6 +13,9 @@ import torch
 from torch import nn
 
 ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT / "experiments") not in sys.path:
+    sys.path.insert(0, str(ROOT / "experiments"))
+from d1_quantile_data import split_masks
 OUTPUT = ROOT / "artifacts" / "d1-experiments"
 DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 HORIZON = 4
@@ -116,11 +120,12 @@ def prepare():
         "target": target,
         "persistence": persistence,
         "dates": dates,
+        "label_end": data["label_end"],
     }
 
 
 def train_one(data, config: dict, mode: str, seed: int, train_mask, validation_mask,
-              refit_mask=None, save_prefix: str | None = None) -> dict:
+              refit_mask=None, save_prefix: str | None = None, test_mask=None) -> dict:
     torch.manual_seed(seed)
     np.random.seed(seed)
     horizons = HORIZON if mode == "direct" else 1
@@ -215,7 +220,8 @@ def train_one(data, config: dict, mode: str, seed: int, train_mask, validation_m
                     objective.backward()
                     torch.nn.utils.clip_grad_norm_(train_final.parameters(), 1.0)
                     optimizer.step()
-        test_idx = np.flatnonzero(~train_mask & ~validation_mask)
+        test_idx = np.flatnonzero(
+            test_mask if test_mask is not None else (~train_mask & ~validation_mask))
         test_prediction = predict(test_idx, train_final, HORIZON)
         test_metrics = evaluate(data["target"][test_idx], test_prediction,
                                 data["persistence"][test_idx])
@@ -241,14 +247,12 @@ def train_one(data, config: dict, mode: str, seed: int, train_mask, validation_m
 
 def main() -> None:
     data = prepare()
-    dates = data["dates"]
     with (OUTPUT / "features.json").open(encoding="utf-8") as handle:
         meta = json.load(handle)
-    validation_start = np.datetime64(meta["validation_start"][:10])
-    test_start = np.datetime64(meta["test_start"][:10])
-    train_mask = dates < validation_start
-    validation_mask = (dates >= validation_start) & (dates < test_start)
-    refit_mask = dates < test_start
+    masks = split_masks(data["dates"], data["label_end"], meta)
+    train_mask = masks["train"]
+    validation_mask = masks["validation"]
+    refit_mask = masks["full_train"]
     config = {"d_model": 48, "heads": 4, "layers": 2, "dropout": 0.1,
               "lr": 1e-3, "batch": 256, "epochs": 60, "patience": 8}
     results = {}
@@ -256,7 +260,7 @@ def main() -> None:
         started = time.time()
         result = train_one(data, config, mode, seed=7, train_mask=train_mask,
                            validation_mask=validation_mask, refit_mask=refit_mask,
-                           save_prefix=prefix)
+                           save_prefix=prefix, test_mask=masks["test"])
         results[mode] = result
         print(mode, result, f"{time.time() - started:.1f}s", flush=True)
     (OUTPUT / "metrics.json").write_text(json.dumps(results, indent=2) + "\n", encoding="utf-8")

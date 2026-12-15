@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-14T13:59:27.214186+00:00",
+  "generated_at": "2026-12-15T06:04:33.833571+00:00",
   "model_version": "2026w51",
   "external": {
     "as_of": "2026-12-14",
@@ -47,25 +47,33 @@
         "2025-05-19",
         "2025-06-23"
       ],
-      "mae": 0.02038455754518509,
+      "mae": 0.019709980115294456,
       "persistence_mae": 0.02992396056652069,
-      "relative_improvement": 0.3187881112098694,
-      "p50_coverage": 0.8041131105398458,
-      "p90_coverage": 0.954241645244216,
-      "h4_mae": 0.05058412626385689,
-      "h4_relative_improvement": 0.40829139947891235,
+      "relative_improvement": 0.3413311839103699,
+      "p50_coverage": 0.7785775492716367,
+      "p90_coverage": 0.913624678663239,
+      "h4_mae": 0.045781753957271576,
+      "h4_relative_improvement": 0.46446722745895386,
       "gate": "PASS",
       "artifact_exported": true
     },
     {
       "model": "D2",
       "model_version": "d2-2026w51",
-      "train_rows": 26580,
+      "train_rows": 26436,
       "test_rows": 23340,
-      "brier": 0.015035766940977633,
+      "brier": 0.014836734210175848,
       "constant_baseline_brier": 0.04061729700438144,
-      "calibration_gap_pp": 0.8515448522405267,
-      "auc": 0.990127223013129,
+      "calibration_gap_pp": 1.3598687970912682,
+      "by_zone_calibration_gap_pp": {
+        "KTH Library": 3.4601839837008317,
+        "Newton": 1.6396188308117066,
+        "North Gallery": 2.020435444657298,
+        "South Gallery": 0.8740478370968474,
+        "South-East Gallery": 3.647720740358995,
+        "Ångdomen": 0.8975356364686382
+      },
+      "auc": 0.9874162881612547,
       "coverage": 0.9648,
       "gate": "PASS",
       "artifact_exported": true
@@ -113,6 +121,6 @@
       "validation 2017-09-01..2018-08-31",
       "test 2018-09-01..2019-06-30"
     ],
-    "D1/D2": "chronological 55%/15%/30% split; final candidates refit on all pre-test data"
+    "D1/D2": "chronological 55%/15%/30% split by full timestamps; capacity uses training timestamps only; 4-step label windows that cross a partition boundary are dropped"
   }
 }

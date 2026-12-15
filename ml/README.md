@@ -80,10 +80,11 @@ B1/B2 have no observed booking/check-in labels; their artifact is
 The official `main.py` tasks now use the 2026w51 pipeline:
 
 - `quality` runs the six data-quality gates;
+- `train` trains in a temporary directory, evaluates all gates, and publishes the six
+  candidate/persistence ONNX files, `feature_contract.json` and `backtest.json` only
+  when every model passes; a failed gate leaves the old artifacts untouched;
 - `backtest` trains in a temporary directory, evaluates the latest models, and writes
-  `backtest.json` without overwriting production artifacts;
-- `train` trains the 2026w51 models and exports the six candidate/persistence ONNX files
-  plus `feature_contract.json`.
+  `backtest.json` without overwriting production artifacts.
 
 Training uses PyTorch 2.10 (CPU wheels are sufficient). The project `.venv` is the
 official offline environment; the backend runtime does not import PyTorch and only

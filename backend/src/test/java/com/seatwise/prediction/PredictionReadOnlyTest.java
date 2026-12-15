@@ -23,10 +23,11 @@ class PredictionReadOnlyTest {
     @Test
     void readOnlyAccountCannotWriteBusinessRowsOrModelPointers() throws Exception {
         Properties env = loadEnv();
-        String password = env.getProperty("SEATWISE_RO_PASSWORD", "");
-        assumeTrue(!password.isBlank(), "SEATWISE_RO_PASSWORD missing; skipping MySQL check");
+        String password = setting(env, "SEATWISE_RO_TEST_PASSWORD", "SEATWISE_RO_PASSWORD", "");
+        assumeTrue(!password.isBlank(),
+                "SEATWISE_RO_TEST_PASSWORD/SEATWISE_RO_PASSWORD missing; skipping MySQL check");
 
-        String url = env.getProperty("SPRING_DATASOURCE_URL",
+        String url = setting(env, "SEATWISE_RO_TEST_URL", "SPRING_DATASOURCE_URL",
                 "jdbc:mysql://localhost:3306/seatwise");
         assumeTrue(canConnect(url, password), "MySQL is not reachable; skipping read-only probe");
 
@@ -60,6 +61,18 @@ class PredictionReadOnlyTest {
         } catch (SQLException exception) {
             return false;
         }
+    }
+
+    private static String setting(Properties env, String primary, String fallback,
+            String defaultValue) {
+        String value = System.getenv(primary);
+        if (value == null || value.isBlank()) {
+            value = env.getProperty(primary);
+        }
+        if (value == null || value.isBlank()) {
+            value = env.getProperty(fallback);
+        }
+        return value == null || value.isBlank() ? defaultValue : value;
     }
 
     private static Properties loadEnv() throws IOException {

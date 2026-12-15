@@ -25,13 +25,15 @@ public class ModelService {
     private final IdempotencyService idempotencyService;
     private final AuditWriter audit;
     private final ObjectMapper objectMapper;
+    private final ModelGatePolicy gatePolicy;
 
     public ModelService(ModelRepository repository, IdempotencyService idempotencyService,
-            AuditWriter audit, ObjectMapper objectMapper) {
+            AuditWriter audit, ObjectMapper objectMapper, ModelGatePolicy gatePolicy) {
         this.repository = repository;
         this.idempotencyService = idempotencyService;
         this.audit = audit;
         this.objectMapper = objectMapper;
+        this.gatePolicy = gatePolicy;
     }
 
     public Map<String, Object> list() {
@@ -109,19 +111,18 @@ public class ModelService {
                 "to", row.trainedTo().toString()));
         body.put("metrics", parse(row.metrics()));
         body.put("gates", parse(row.gates()));
+        body.put("release_eligible", gatePolicy.publishable(row));
         return body;
     }
 
     private void requireGates(ModelRepository.Row row) {
         Map<String, Object> gates = parse(row.gates());
         if (Boolean.TRUE.equals(parse(row.metrics()).get("baseline"))) {
+            // Persistence rows stay selectable for version-switch acceptance. Scoring and
+            // query paths check ModelGatePolicy again and degrade when gates fail.
             return;
         }
-        List<String> required = "DAILY_DEMAND".equals(row.family())
-                ? List.of("g1") : List.of("g2", "g3");
-        boolean passed = required.stream().allMatch(key -> "PASS".equals(gates.get(key)))
-                && gates.values().stream().allMatch(value -> "PASS".equals(value));
-        if (!passed) {
+        if (!gatePolicy.publishable(row)) {
             throw new ProblemException(HttpStatus.BAD_REQUEST, "VALIDATION_FAILED",
                     "模型发布闸门未通过或不完整",
                     Map.of("errors", List.of(Map.of("field", "gates",
