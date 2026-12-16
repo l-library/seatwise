@@ -1,7 +1,10 @@
 package com.seatwise.prediction;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
+import com.seatwise.ops.FeatureFlagService;
 import java.sql.Timestamp;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -86,8 +89,11 @@ class PredictionBatchServiceTest {
         PredictionScorer scorer = new FakeScorer(properties, mapper);
         PredictionCalendar calendar = new PredictionCalendar(properties, mapper);
         ModelRepository repository = new ModelRepository(jdbc);
+        FeatureFlagService featureFlags = mock(FeatureFlagService.class);
+        when(featureFlags.enabled("prediction")).thenReturn(true);
         PredictionBatchService service = new PredictionBatchService(
-                scorer, calendar, repository, new ModelGatePolicy(mapper), properties);
+                scorer, calendar, repository, new ModelGatePolicy(mapper), properties,
+                featureFlags);
         LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC)
                 .withSecond(0).withNano(0);
         LocalDateTime firstSlot = now.withMinute((now.getMinute() / 30) * 30)

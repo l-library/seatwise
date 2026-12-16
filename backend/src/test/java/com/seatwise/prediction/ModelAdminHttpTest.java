@@ -65,7 +65,9 @@ class ModelAdminHttpTest {
         jdbc.update("UPDATE model_version SET status = 'ROLLED_BACK'"
                 + " WHERE status = 'ACTIVE'");
         jdbc.update("UPDATE model_version SET status = 'ACTIVE'"
-                + " WHERE model_version IN ('b3-2026w51', 'd1-2026w51', 'd2-2026w51')");
+                + " WHERE model_version IN ('b3-2026w51', 'd1-2026w51', 'd2-2026w51',"
+                + " 'b1-stay-2026w51-mock', 'b2-noshow-2026w51-mock',"
+                + " 'd3-waste-2026w51-mock')");
     }
 
     @Test

@@ -9,6 +9,7 @@ import com.seatwise.credit.CreditLedgerService;
 import com.seatwise.credit.CreditRule;
 import com.seatwise.credit.CreditRules;
 import com.seatwise.credit.CreditService;
+import com.seatwise.ops.FeatureFlagService;
 import com.seatwise.policy.PolicyService;
 import java.time.Clock;
 import java.time.Instant;
@@ -24,7 +25,6 @@ import java.util.Map;
 import java.util.UUID;
 import java.time.format.DateTimeFormatter;
 import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
@@ -71,7 +71,7 @@ public class BookingEngineService {
     private final PolicyService policyService;
     private final AuditWriter auditWriter;
     private final Clock clock;
-    private final boolean oversellEnabled;
+    private final FeatureFlagService featureFlags;
 
     public BookingEngineService(
             JdbcTemplate jdbcTemplate,
@@ -83,7 +83,7 @@ public class BookingEngineService {
             AuditWriter auditWriter,
             IdempotencyService idempotencyService,
             ObjectProvider<Clock> clockProvider,
-            @Value("${seatwise.booking.oversell.enabled:false}") boolean oversellEnabled) {
+            FeatureFlagService featureFlags) {
         this.jdbcTemplate = jdbcTemplate;
         this.seatCodeVerifier = seatCodeVerifier;
         this.eventPublisher = eventPublisher;
@@ -93,7 +93,7 @@ public class BookingEngineService {
         this.auditWriter = auditWriter;
         this.idempotencyService = idempotencyService;
         this.clock = clockProvider.getIfAvailable(Clock::systemUTC);
-        this.oversellEnabled = oversellEnabled;
+        this.featureFlags = featureFlags;
     }
 
     @Transactional
@@ -918,7 +918,7 @@ public class BookingEngineService {
         if (capacity == null || capacity == 0) {
             return true;
         }
-        double oversellRatio = oversellEnabled ? policy.oversellRatioMax() : 0;
+        double oversellRatio = featureFlags.enabled("oversell") ? policy.oversellRatioMax() : 0;
         int limit = (int) Math.floor(capacity * (1 + oversellRatio));
         Integer activeCount = jdbcTemplate.queryForObject(
                 """
@@ -1238,7 +1238,7 @@ public class BookingEngineService {
                 start,
                 zoneId);
         Policy policy = currentPolicy();
-        double quota = 1 + (oversellEnabled ? policy.oversellRatioMax() : 0);
+        double quota = 1 + (featureFlags.enabled("oversell") ? policy.oversellRatioMax() : 0);
         return new SeatMap(zones.get(0), Times.utc(start), Times.utc(end), quota, seats);
     }
 

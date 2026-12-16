@@ -1,0 +1,66 @@
+{
+  "simulation_id": "sim_demo_30_60",
+  "status": "DONE",
+  "baseline_policy_version": 2,
+  "candidate_params": {
+    "grace_period_minutes": 60
+  },
+  "window": {
+    "from": "2025-05-05",
+    "to": "2025-06-02",
+    "weeks": 4
+  },
+  "results": [
+    {
+      "key": "effective_utilization",
+      "baseline": 0.220293,
+      "candidate": 0.220707,
+      "delta": 0.000414,
+      "unit": "ratio",
+      "confidence": "MEDIUM"
+    },
+    {
+      "key": "waste_seat_minutes",
+      "baseline": 571252.059721,
+      "candidate": 526408.759808,
+      "delta": -44843.299913,
+      "unit": "seat_minutes",
+      "confidence": "MEDIUM"
+    },
+    {
+      "key": "find_seat_failure_rate",
+      "baseline": 0.134733,
+      "candidate": 0.142272,
+      "delta": 0.007539,
+      "unit": "ratio",
+      "confidence": "MEDIUM"
+    },
+    {
+      "key": "reject_rate",
+      "baseline": 0.192434,
+      "candidate": 0.203393,
+      "delta": 0.010959,
+      "unit": "ratio",
+      "confidence": "MEDIUM"
+    }
+  ],
+  "direction_only": false,
+  "coverage": 0.999256,
+  "data_notes": [
+    "离线 KTH 演示报告：2025-05-05 至 2025-06-02，4 周、6 个区域、30 分钟聚合；11750 条 KTH 观测，28/28 天完整，覆盖率 0.9993，模拟事件 86380。",
+    "KTH 仅提供区域占用背景；预约、签到、爽约、停留时长和到店尝试是合成行为层。",
+    "合成行为参数：B2 爽约率 12%；B1 停留时长使用 b1_b2_assumptions；预约时长 120 分钟；25% 的爽约可在 30–60 分钟内到店，宽限 60 分钟时放行；其余爽约仍为空置。",
+    "置信度按 coverage、窗口完整性、样本量和模拟事件数预先制定规则；ASSUMPTION_ONLY 演示报告置信度最高为 MEDIUM，不代表真实用户行为验证。",
+    "人工确认：当前宽限期 30 分钟、候选 60 分钟，规格变更不回退。",
+    "C3 的浪费指标使用 D3 期望浪费口径，不读取历史实际 waste。"
+  ],
+  "model_version": "kth-demo-2026w51",
+  "stats": {
+    "sample_count": 11750,
+    "window_days": 28,
+    "observed_slots": 1343,
+    "expected_slots": 1344,
+    "simulated_events": 86380,
+    "replicates": 5
+  }
+}

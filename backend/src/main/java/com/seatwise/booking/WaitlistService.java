@@ -1,6 +1,7 @@
 package com.seatwise.booking;
 
 import com.seatwise.common.IdempotencyService;
+import com.seatwise.ops.FeatureFlagService;
 import com.seatwise.common.PageResponse;
 import com.seatwise.common.Times;
 import java.time.Clock;
@@ -35,6 +36,7 @@ public class WaitlistService {
     private final JdbcTemplate jdbcTemplate;
     private final ApplicationEventPublisher eventPublisher;
     private final IdempotencyService idempotencyService;
+    private final FeatureFlagService featureFlags;
     private final Clock clock;
 
     public WaitlistService(
@@ -42,11 +44,13 @@ public class WaitlistService {
             JdbcTemplate jdbcTemplate,
             ApplicationEventPublisher eventPublisher,
             IdempotencyService idempotencyService,
+            FeatureFlagService featureFlags,
             ObjectProvider<Clock> clockProvider) {
         this.bookingEngineService = bookingEngineService;
         this.jdbcTemplate = jdbcTemplate;
         this.eventPublisher = eventPublisher;
         this.idempotencyService = idempotencyService;
+        this.featureFlags = featureFlags;
         this.clock = clockProvider.getIfAvailable(Clock::systemUTC);
     }
 
@@ -56,6 +60,9 @@ public class WaitlistService {
             String zoneId,
             OffsetDateTime requestedStart,
             int durationMinutes) {
+        if (!featureFlags.enabled("waitlist")) {
+            throw new BookingEngineException("FEATURE_DISABLED", "Waitlist is disabled");
+        }
         LocalDateTime start = requestedStart.withOffsetSameInstant(ZoneOffset.UTC).toLocalDateTime();
         if (durationMinutes < 30 || durationMinutes % 30 != 0
                 || start.getMinute() % 30 != 0 || start.getSecond() != 0 || start.getNano() != 0) {
@@ -249,6 +256,9 @@ public class WaitlistService {
 
     @Transactional
     public int processAvailableWaitlists(int requestedBatchSize, LocalDateTime now) {
+        if (!featureFlags.enabled("waitlist")) {
+            return 0;
+        }
         int batchSize = Math.min(requestedBatchSize, 200);
         if (batchSize < 1) {
             throw new IllegalArgumentException("Batch size must be positive");

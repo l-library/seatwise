@@ -19,7 +19,7 @@ import org.springframework.stereotype.Component;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
-/** Loads feature contracts and D1/D2 ONNX artifacts by the active model version's file name. */
+/** Loads feature contracts and ONNX artifacts by the active model version's file name. */
 @Component
 public class PredictionScorer {
 
@@ -112,6 +112,12 @@ public class PredictionScorer {
     public float findSeatProbability(String artifactFile, Map<String, float[]> inputs)
             throws OrtException {
         return artifact(artifactFile).probability(inputs, 1);
+    }
+
+    /** Run a named output for an internal model family with the same contract loader. */
+    public float[] run(String artifactFile, String outputName, Map<String, float[]> inputs)
+            throws OrtException {
+        return artifact(artifactFile).run(outputName, inputs);
     }
 
     private OnnxRuntimeScorer artifact(String artifactFile) {

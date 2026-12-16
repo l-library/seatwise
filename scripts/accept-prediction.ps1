@@ -52,10 +52,18 @@ if (Test-Path 'ml\artifacts\CURRENT_RELEASE') {
     if ($relative) { $artifactDir = Join-Path 'ml\artifacts' $relative }
 }
 Check 'model artifacts present' {
-    if ((Test-Path (Join-Path $artifactDir 'd1-occupancy-2026w51.onnx')) -and
+    if ((Test-Path (Join-Path $artifactDir 'b1-stay-2026w51-mock.onnx')) -and
+        (Test-Path (Join-Path $artifactDir 'b2-noshow-2026w51-mock.onnx')) -and
+        (Test-Path (Join-Path $artifactDir 'b3-demand-2026w51.onnx')) -and
+        (Test-Path (Join-Path $artifactDir 'b3-demand-persistence.onnx')) -and
+        (Test-Path (Join-Path $artifactDir 'b3-demand-2026w51-mock.onnx')) -and
+        (Test-Path (Join-Path $artifactDir 'd1-occupancy-2026w51.onnx')) -and
         (Test-Path (Join-Path $artifactDir 'd1-occupancy-persistence.onnx')) -and
+        (Test-Path (Join-Path $artifactDir 'd1-occupancy-2026w51-mock.onnx')) -and
         (Test-Path (Join-Path $artifactDir 'd2-find-seat-2026w51.onnx')) -and
         (Test-Path (Join-Path $artifactDir 'd2-find-seat-persistence.onnx')) -and
+        (Test-Path (Join-Path $artifactDir 'd2-find-seat-2026w51-mock.onnx')) -and
+        (Test-Path (Join-Path $artifactDir 'd3-waste-2026w51-mock.onnx')) -and
         (Test-Path (Join-Path $artifactDir 'feature_contract.json'))) { 'ok' } else { 'missing' }
 } 'ok'
 Check 'find-seat 30m returns six fields' {
@@ -91,15 +99,19 @@ Check 'operator model list has families' {
     $r = Http '/admin/models' 'OPERATOR:ops-user'
     $doc = $r.Body | ConvertFrom-Json
     $families = @($doc.items | ForEach-Object { $_.family } | Sort-Object -Unique)
-    if ($r.Code -eq 200 -and $families.Count -eq 3) { 'ok' } else { "HTTP $($r.Code) families=$($families.Count)" }
+    if ($r.Code -eq 200 -and $families.Count -eq 6) { 'ok' } else { "HTTP $($r.Code) families=$($families.Count)" }
 } 'ok'
 Check 'active model versions exist' {
     (MySql "SELECT COUNT(*) FROM model_version WHERE status='ACTIVE'")
-} '3'
+} '6'
 Check 'persistence versions exist for switching' {
     (MySql "SELECT COUNT(*) FROM model_version WHERE model_version LIKE '%-persistence'")
 } '3'
+Check 'mock versions exist for all six families' {
+    (MySql "SELECT COUNT(*) FROM model_version WHERE model_version LIKE '%-mock'")
+} '6'
 Check 'batch rows exist' { [int](MySql "SELECT COUNT(*) FROM occupancy_prediction") -gt 0 } 'True'
+Check 'expected waste rows exist' { [int](MySql "SELECT COUNT(*) FROM waste_estimate") -gt 0 } 'True'
 
 Check 'latency p95 under 150ms' {
     $times = 1..30 | ForEach-Object {

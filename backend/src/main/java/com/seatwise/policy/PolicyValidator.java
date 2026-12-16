@@ -17,7 +17,7 @@ public final class PolicyValidator {
     public static List<Map<String, String>> validate(Map<String, Object> params) {
         List<Map<String, String>> errors = new ArrayList<>();
 
-        intIn(params, "grace_period_minutes", 5, 30, errors);
+        intIn(params, "grace_period_minutes", 5, 60, errors);
         intIn(params, "away_timeout_minutes", 5, 60, errors);
         intIn(params, "credit_threshold", 0, 100, errors);
         intIn(params, "waitlist_capacity_per_slot", 0, 200, errors);

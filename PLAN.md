@@ -152,19 +152,26 @@ cd frontend && pnpm test && pnpm build
 后端 / AI 与数据
 
 - D3 期望浪费、C1 配额建议（只出建议，人采纳后生效）、UC-14 政策模拟：重放历史事件，输出利用率、浪费、找座失败率、拒绝率四列对比，结果只写 `simulation_report`。
+- C1 已提供 `GET /admin/quota-advice`，只读 D3 expected waste + D1 P90 并输出建议；`applied=false`，G4 未通过时 `oversell` 仍关闭。C3 `POST /admin/simulations` 固定 demo 返回预置报告，其他参数可从 `simulation_history_log` 的 KTH 假日志在线重放；无日志时为 FAILED。
+- 人工已确认演示口径变更：当前宽限期 30 分钟、候选 60 分钟，不回退到 15→20；演示报告采用 KTH 4 周占用背景 + 显式披露的合成预约层。
 - 三个开关落地：`policy_version`、`model_version`、`feature_flag`。任一关闭时页面退回规则版，主流程可完成（7.3.4）。
+- `feature_flag` 后端已落库并提供 `GET/PATCH /admin/flags` 与 `/health`；采用数据库单行、短缓存、版本校验与行锁，`prediction/waitlist` 可关闭，`oversell/llm` 本轮不可开启；该方案由 AI 选择，**未人工审查**。
 - 漂移检测：滚动 MAE 连续 5 天超阈、楼层份额位移、校历端口失联 7 天，任一条告警并可回滚（7.3.6、R11）。
-- 产出「宽限期 15 分钟改 20 分钟」的模拟报告一份。
+- 产出「宽限期 30 分钟改 60 分钟」的模拟报告一份。
+- C3 归因接口 `GET /admin/attribution` 已实现 before_after 报告级对比，`causal_claim=false`；不做 DID。
 
 前端 / 运维
 
 - 模拟对比表与置信说明页，按钮写「保存为新版本」，不写「应用」。
+- 前端模拟页待调整（本后端 PR 不改前端代码）：候选宽限期校验与输入上限由 30 调到 60；默认候选建议 60；建议默认历史窗口使用 demo 窗口 2025-05-05～2025-06-02，以便直接展示预置 30→60 报告。
+- C1/C3 前端页面按需接入：C1 建议展示 `/admin/quota-advice`，标明 advisory_only 与 g4；归因页展示 `/admin/attribution` 的 before_after/causal_claim=false；模拟页在线路径可展示 `KTH_FAKE` 来源说明。后端不直接改前端页面。
+- 运维页 `/ops/controls` 仍会读取 `/admin/drift`；本轮 drift 未实现，前端需按需处理 404/不可用状态，不能把读取失败当作健康或关闭。
 - WCAG 2.1 AA 自查：键盘可达、对比度 ≥ 4.5:1、图表不只靠颜色（7.1.5）。
 - 压测与演练脚本：关模型、关 LLM、断校历端口三种情形各跑一遍。
 
 ### 退出准则
 
-- 模拟报告里 15 分钟列与 20 分钟列并排，带置信说明。
+- 模拟报告里 30 分钟列与 60 分钟列并排，带置信说明。
 - 配额上限一键关闭，关掉后预约仍可用。
 - 关闭全部模型与 LLM，预约、签到、释放、计分、报表全部可完成。
 - 政策回滚 ≤ 1 分钟、模型回滚 ≤ 10 分钟，回滚不丢数据（7.3.5）。
@@ -175,8 +182,10 @@ cd frontend && pnpm test && pnpm build
 
 ```bash
 cd backend && ./mvnw checkstyle:check && ./mvnw test -Dtest='DegradeTest,RollbackTest,LatencyTest' && ./mvnw test && ./mvnw package
-cd ml && uv run python main.py --task simulate --from-policy 15 --to-policy 20
+cd ml && uv run python kth_grace_simulation.py
+cd ml && uv run python ../scripts/seed-kth-simulation-log.py --from 2025-05-05 --to 2025-06-02
 cd frontend && pnpm lint && pnpm test && pnpm build
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\accept-week4.ps1
 ```
 
 ## 排期里的取舍

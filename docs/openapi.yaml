@@ -2217,11 +2217,14 @@ paths:
         - bearerAuth: []
   /admin/simulations:
     post:
-      summary: 发起政策模拟（未验证）
+      summary: 发起政策模拟
       deprecated: false
       description: |
-        状态：未验证（契约未与实现联调）。
-        异步执行，202 返回 simulation_id 与轮询间隔；同一参数组合已在跑返回 409 SIMULATION_RUNNING。
+        当前已实现 KTH 30→60 离线演示路径：baseline=current、candidate_params.grace_period_minutes=60、
+        window=2025-05-05..2025-06-02 时返回预置 simulation_id=sim_demo_30_60 与 status=DONE；
+        其他参数使用 simulation_history_log 中的 KTH 假日志在线重放，有数据时写入 DONE 报告，
+        无数据时写入 FAILED 任务。成功受理返回 202、simulation_id 与轮询间隔。
+        同一参数组合已在跑时返回 409 SIMULATION_RUNNING（在线真实日志路径保留）。
         模拟结果只写 simulation_report，不生效；生效只能走 activate（DESIGN 4.2）。
       operationId: createSimulation
       tags:
@@ -2266,9 +2269,9 @@ paths:
         - bearerAuth: []
   /admin/simulations/{simulation_id}:
     get:
-      summary: 模拟结果（未验证）
+      summary: 模拟结果
       deprecated: false
-      description: 状态：未验证（契约未与实现联调）。direction_only=true 表示数据不足，只给方向不给数值。
+      description: direction_only=true 表示数据不足，只给方向不给数值；当前 demo 报告为 KTH 合成行为层的 MEDIUM 置信度场景。
       operationId: getSimulation
       tags:
         - 9 政策模拟
@@ -2302,13 +2305,11 @@ paths:
         - bearerAuth: []
   /admin/attribution:
     get:
-      summary: 上线前后归因（未验证）
+      summary: 上线前后归因
       deprecated: false
       description: >
-        状态：未验证（契约未与实现联调）。
-
         只做上线前后对比，不做 DID 的平行趋势检验，结论标注为方向性（method=before_after,
-        causal_claim=false）。
+        causal_claim=false）。当前实现读取已存 KTH 演示模拟报告的前后对比，不代表上线后实测。
       operationId: attribution
       tags:
         - 9 政策模拟
@@ -2353,6 +2354,47 @@ paths:
         '403':
           $ref: '#/components/responses/Forbidden'
           description: 角色不够或访问他人资源（FORBIDDEN），并写审计
+      security:
+        - bearerAuth: []
+  /admin/quota-advice:
+    get:
+      summary: C1 配额与超发建议
+      deprecated: false
+      description: |
+        C1 只输出建议值，不自动修改 policy_version 或 quota。使用 D3 expected waste 与 D1 P90；
+        G4 未通过时 applied=false、g4_passed=false，feature_flag.oversell 必须保持 false。
+      operationId: getQuotaAdvice
+      tags:
+        - 8 管理端
+      parameters:
+        - name: from
+          in: query
+          description: 区间起点（含），ISO 日期；默认今天。
+          required: false
+          schema:
+            type: string
+            format: date
+        - name: to
+          in: query
+          description: 区间终点（不含），ISO 日期；默认 from 的次日。
+          required: false
+          schema:
+            type: string
+            format: date
+      responses:
+        '200':
+          description: C1 建议
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QuotaAdvice'
+          headers: {}
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
       security:
         - bearerAuth: []
   /admin/models:
@@ -2459,9 +2501,9 @@ paths:
         - bearerAuth: []
   /admin/flags:
     get:
-      summary: 三元开关（未验证）
+      summary: 三元开关
       deprecated: false
-      description: 状态：未验证（契约未与实现联调）。policy_version、model_version、feature_flag 三个开关。
+      description: policy_version、model_version、feature_flag 三个开关；响应带 ETag=版本号。只读开关缓存最长 10 秒。
       operationId: getFlags
       tags:
         - 10 运维
@@ -2483,15 +2525,21 @@ paths:
       security:
         - bearerAuth: []
     patch:
-      summary: 修改开关（未验证）
+      summary: 修改开关
       deprecated: false
       description: |
-        状态：未验证（契约未与实现联调）。
-        只带要改的键，需要 reason，改完 1 分钟内生效（SRS 7.5.2）；G4 未通过时 oversell 保持 false。
+        只允许修改 feature_flag，需要 reason；改完在缓存 TTL 内生效。支持可选 If-Match 版本校验；
+        不带时服务端仍使用行锁与版本更新。G4 未通过时 oversell 不能开启，LLM 本轮不能开启。
       operationId: updateFlags
       tags:
         - 10 运维
-      parameters: []
+      parameters:
+        - name: If-Match
+          in: header
+          required: false
+          description: 可选开关版本；响应 ETag 为 v<version>。
+          schema:
+            type: string
       requestBody:
         content:
           application/json:
@@ -2515,13 +2563,19 @@ paths:
         '403':
           $ref: '#/components/responses/Forbidden'
           description: 角色不够或访问他人资源（FORBIDDEN），并写审计
+        '409':
+          description: If-Match 版本冲突（VALIDATION_FAILED），本次未修改
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
       security:
         - bearerAuth: []
   /health:
     get:
-      summary: 健康检查（未验证）
+      summary: 健康检查
       deprecated: false
-      description: 状态：未验证（契约未与实现联调）。degraded 列出当前降级项与原因，供演练与监控取。
+      description: degraded 列出当前降级项与原因；prediction/waitlist 关闭时返回 DEGRADED。
       operationId: health
       tags:
         - 11 系统
@@ -3109,11 +3163,11 @@ components:
           description: 仅 settle_reason=FORCED_RELEASE 时保存管理员提交的理由；其余情况为 null。
         grace_period_minutes:
           type: integer
-          example: 15
+          example: 30
         check_in_deadline:
           type: string
           format: date-time
-          example: '2026-11-23T10:15:00+08:00'
+          example: '2026-11-23T10:30:00+08:00'
         policy_version:
           type: integer
           example: 12
@@ -3317,7 +3371,7 @@ components:
           example: 12
         description:
           type: string
-          example: 超过宽限期 15 分钟未签到
+          example: 超过宽限期 30 分钟未签到
         reversal_of:
           type: string
           description: 冲正条目指向被冲正的账本条目；更正只追加，不修改原条目（SRS 7.2.6）。
@@ -3591,8 +3645,8 @@ components:
         grace_period_minutes:
           type: integer
           minimum: 5
-          maximum: 30
-          example: 15
+          maximum: 60
+          example: 30
         away_timeout_minutes:
           type: integer
           minimum: 5
@@ -4162,6 +4216,16 @@ components:
           example: false
         policy_version:
           type: integer
+        simulation_id:
+          type: string
+        source:
+          type: string
+          enum:
+            - simulation_report
+        data_notes:
+          type: array
+          items:
+            type: string
         window:
           type: object
           properties:
@@ -4177,12 +4241,84 @@ components:
             type: object
             additionalProperties: true
             properties: {}
+    QuotaAdvice:
+      type: object
+      required:
+        - advisory_only
+        - applied
+        - g4_passed
+        - items
+      properties:
+        advisory_only:
+          type: boolean
+          example: true
+        applied:
+          type: boolean
+          example: false
+        g4_passed:
+          type: boolean
+          example: false
+        feature_flag_oversell:
+          type: boolean
+        policy_version:
+          type: integer
+        occupancy_model_version:
+          type: string
+          nullable: true
+        waste_model_version:
+          type: string
+          nullable: true
+        window:
+          type: object
+          properties:
+            from:
+              type: string
+              format: date
+            to:
+              type: string
+              format: date
+        items:
+          type: array
+          items:
+            type: object
+            properties:
+              zone_id:
+                type: string
+              duration_minutes:
+                type: integer
+              expected_waste_seat_minutes:
+                type: number
+              d1_p90:
+                type: number
+              capacity:
+                type: number
+              policy_oversell_ratio_max:
+                type: number
+              suggested_extra_seats:
+                type: integer
+              suggested_oversell_ratio:
+                type: number
+              assumption_only:
+                type: boolean
+              confidence:
+                type: string
+                enum:
+                  - HIGH
+                  - MEDIUM
+                  - LOW
+        data_notes:
+          type: array
+          items:
+            type: string
     ModelFamily:
       type: string
       enum:
         - DAILY_DEMAND
         - OCCUPANCY
         - FIND_SEAT
+        - STAY_DURATION
+        - NO_SHOW
+        - WASTE
     ModelMetrics:
       type: object
       description: 缺失指标不填零。日需求 MAE 单位为人次，占用 MAE 为比例，找座 MAE 为概率误差；不同族不可混比。
@@ -4244,7 +4380,7 @@ components:
           $ref: '#/components/schemas/ModelMetrics'
         gates:
           type: object
-          description: 服务端发布判定。DAILY_DEMAND 必须含 g1；OCCUPANCY 和 FIND_SEAT 必须含 g2、g3。缺失或任一 FAIL 均不可发布；metrics.baseline=true 的 persistence 对比版本可按基线验收策略切换，但只用于对照，查询/批处理仍按 gates 降级。
+          description: 服务端发布判定。DAILY_DEMAND 必须含 g1；OCCUPANCY 和 FIND_SEAT 必须含 g2、g3。缺失或任一 FAIL 均不可发布；metrics.baseline=true 的 persistence 对比版本可按基线验收策略切换，但只用于对照，查询/批处理仍按 gates 降级。metrics.assumption_only=true 的 mock 版本只能用于 B1/B2/D3 内部计算，不能生成用户可见的正式数字。
           additionalProperties:
             type: string
             enum:

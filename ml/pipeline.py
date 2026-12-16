@@ -637,10 +637,11 @@ def run_backtest(data_dir: Path, output_dir: Path, export: bool) -> dict[str, in
             "publishable_models": 0,
             "assumption_models": assumptions,
             "blocked_by_quality_gates": [asdict(record) for record in quality_records if not record.passed],
-            "not_trained": {
-                "B1": "No booking/check-in duration records are available; b1_b2_assumptions.json carries only assumption ranges.",
-                "B2": "No booking/no-show labels are available; assumption intervals are configured in b1_b2_assumptions.json and must be disclosed.",
-            },
+        "not_trained": {
+            "B1": "No booking/check-in duration records are available; b1_b2_assumptions.json carries only assumption ranges.",
+            "B2": "No booking/no-show labels are available; assumption intervals are configured in b1_b2_assumptions.json and must be disclosed.",
+            "D3": "No real waste labels are available; WASTE is a contract-only mock formula.",
+        },
         }
         _write_json(output_dir / "backtest.json", report)
         _write_json(output_dir / "quality.json", {
@@ -694,10 +695,11 @@ def run_backtest(data_dir: Path, output_dir: Path, export: bool) -> dict[str, in
             "Model publication pointers require operations confirmation (UC-15).",
             "B1 and B2 need booking/check-in labels; only assumption ranges are configured and disclosed.",
         ],
-        "not_trained": {
-            "B1": "No booking/check-in duration records are available; b1_b2_assumptions.json carries only assumption ranges.",
-            "B2": "No booking/no-show labels are available; assumption intervals are configured in b1_b2_assumptions.json and must be disclosed.",
-        },
+            "not_trained": {
+                "B1": "No booking/check-in duration records are available; b1_b2_assumptions.json carries only assumption ranges.",
+                "B2": "No booking/no-show labels are available; assumption intervals are configured in b1_b2_assumptions.json and must be disclosed.",
+                "D3": "No real waste labels are available; WASTE is a contract-only mock formula.",
+            },
         "time_split": {
             "B3": ["before 2018-09-01", "2018-09-01 through 2019-06-30"],
             "D1/D2": f"chronological {KTH_TRAIN_FRACTION:.0%}/{1-KTH_TRAIN_FRACTION:.0%} split; no shuffled rows",

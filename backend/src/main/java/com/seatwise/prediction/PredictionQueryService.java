@@ -1,6 +1,7 @@
 package com.seatwise.prediction;
 
 import com.seatwise.common.ProblemException;
+import com.seatwise.ops.FeatureFlagService;
 import java.sql.Timestamp;
 import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
@@ -29,23 +30,25 @@ public class PredictionQueryService {
     private final PredictionCalendar calendar;
     private final PredictionProperties properties;
     private final ModelGatePolicy gatePolicy;
+    private final FeatureFlagService featureFlags;
 
     public PredictionQueryService(JdbcTemplate jdbc, ModelRepository modelRepository,
             PredictionScorer scorer, PredictionCalendar calendar, PredictionProperties properties,
-            ModelGatePolicy gatePolicy) {
+            ModelGatePolicy gatePolicy, FeatureFlagService featureFlags) {
         this.jdbc = jdbc;
         this.modelRepository = modelRepository;
         this.scorer = scorer;
         this.calendar = calendar;
         this.properties = properties;
         this.gatePolicy = gatePolicy;
+        this.featureFlags = featureFlags;
     }
 
     public Map<String, Object> findSeat(String zoneId, String slotStart, int durationMinutes) {
         validateDuration(durationMinutes);
         String zoneName = zoneName(zoneId);
         LocalDateTime start = parseSlot(slotStart);
-        if (!properties.isEnabled()) {
+        if (!properties.isEnabled() || !featureFlags.enabled("prediction")) {
             return unavailable(zoneId, zoneName, start, durationMinutes, modelVersion("FIND_SEAT"),
                     "LOW", 0.0, now(), "PREDICTION_DISABLED");
         }
@@ -86,7 +89,8 @@ public class PredictionQueryService {
         int safeLimit = Math.max(1, Math.min(limit, 3));
         ModelRepository.Row active = modelRepository.active("FIND_SEAT").orElse(null);
         List<Map<String, Object>> items = new ArrayList<>();
-        if (properties.isEnabled() && active != null && scorer.available(active.artifactFile())
+        if (properties.isEnabled() && featureFlags.enabled("prediction")
+                && active != null && scorer.available(active.artifactFile())
                 && gatePolicy.publishable(active)) {
             Map<String, Object> current = arrivalRow(zoneId, start, active);
             List<String> candidates = jdbc.queryForList("""
@@ -149,7 +153,7 @@ public class PredictionQueryService {
         body.put("series", List.of());
         body.put("proxy_metric", true);
         body.put("context", context());
-        if (!properties.isEnabled()) {
+        if (!properties.isEnabled() || !featureFlags.enabled("prediction")) {
             body.put("insufficient_reason", "PREDICTION_DISABLED");
             return body;
         }

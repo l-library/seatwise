@@ -19,6 +19,14 @@ from external import load_external
 from pipeline import PipelineInputError, _assumption_models, _write_json, run_quality
 
 MODEL_VERSION = "2026w51"
+MOCK_ARTIFACT_FILES = (
+    "b1-stay-2026w51-mock.onnx",
+    "b2-noshow-2026w51-mock.onnx",
+    "b3-demand-2026w51-mock.onnx",
+    "d1-occupancy-2026w51-mock.onnx",
+    "d2-find-seat-2026w51-mock.onnx",
+    "d3-waste-2026w51-mock.onnx",
+)
 ARTIFACT_FILES = (
     "b3-demand-2026w51.onnx",
     "b3-demand-persistence.onnx",
@@ -26,6 +34,7 @@ ARTIFACT_FILES = (
     "d1-occupancy-persistence.onnx",
     "d2-find-seat-2026w51.onnx",
     "d2-find-seat-persistence.onnx",
+    *MOCK_ARTIFACT_FILES,
     "feature_contract.json",
 )
 
@@ -155,6 +164,7 @@ def _report(data_dir: Path, work_dir: Path) -> dict:
         "not_trained": {
             "B1": "No booking/check-in duration records are available; b1_b2_assumptions.json carries only assumption ranges.",
             "B2": "No booking/no-show labels are available; assumption intervals are configured in b1_b2_assumptions.json and must be disclosed.",
+            "D3": "No real waste labels are available; WASTE is a contract-only mock formula.",
         },
         "time_split": {
             "B3": [
@@ -172,6 +182,14 @@ def _stage_feature_contract(work_dir: Path) -> None:
     if not template.is_file():
         raise PipelineInputError(f"feature contract template not found: {template}")
     (work_dir / "feature_contract.json").write_bytes(template.read_bytes())
+
+
+def _stage_existing_mocks(work_dir: Path, output_dir: Path) -> None:
+    source = current_release(output_dir) or output_dir
+    for name in MOCK_ARTIFACT_FILES:
+        path = source / name
+        if path.is_file():
+            shutil.copy2(path, work_dir / name)
 
 
 def _publish(staged: Path, output_dir: Path, names: tuple[str, ...]) -> None:
@@ -236,6 +254,7 @@ def run_final_backtest(data_dir: Path, output_dir: Path, export: bool) -> dict[s
             "not_trained": {
                 "B1": "No booking/check-in duration records are available; only assumption ranges are configured.",
                 "B2": "No booking/no-show labels are available; only assumption intervals are configured.",
+                "D3": "No real waste labels are available; WASTE is a contract-only mock formula.",
             },
         })
         return {
@@ -252,6 +271,7 @@ def run_final_backtest(data_dir: Path, output_dir: Path, export: bool) -> dict[s
         if export:
             if passed:
                 _stage_feature_contract(work_dir)
+                _stage_existing_mocks(work_dir, output_dir)
                 _write_json(work_dir / "backtest.json", report)
                 _publish(work_dir, output_dir, (*ARTIFACT_FILES, "backtest.json"))
             else:

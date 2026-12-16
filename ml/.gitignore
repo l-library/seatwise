@@ -10,6 +10,7 @@ artifacts/*
 !artifacts/backtest.json
 !artifacts/quality.json
 !artifacts/b1_b2_assumptions.json
+!artifacts/kth_30_60_simulation.json
 !artifacts/CURRENT_RELEASE
 !artifacts/releases/
 !artifacts/releases/**

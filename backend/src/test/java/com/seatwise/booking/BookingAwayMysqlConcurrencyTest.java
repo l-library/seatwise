@@ -143,7 +143,7 @@ class BookingAwayMysqlConcurrencyTest {
 
             assertEquals(BookingState.AWAY, result.state());
             long latestInUseEventId = latestEventId(bookingId, "STATE_IN_USE");
-            assertEquals("1:" + latestInUseEventId, latestVersion("AWAY"),
+            assertEquals(activePolicyVersion() + ":" + latestInUseEventId, latestVersion("AWAY"),
                     "AWAY must anchor on the newest IN_USE event, not the snapshot taken before the lock");
             assertEquals(3, count("SELECT COUNT(*) FROM booking_event WHERE event = 'STATE_AWAY'"));
             assertEquals(3, count("SELECT COUNT(*) FROM booking_event WHERE event = 'STATE_IN_USE'"));
@@ -184,7 +184,7 @@ class BookingAwayMysqlConcurrencyTest {
             assertEquals(BookingState.IN_USE, result.state());
             assertNull(result.awayStartedAt());
             long awayEventId = latestEventId(bookingId, "STATE_AWAY");
-            assertEquals("1:" + awayEventId, latestVersion("RETURN"),
+            assertEquals(activePolicyVersion() + ":" + awayEventId, latestVersion("RETURN"),
                     "RETURN must version itself by the newest AWAY event");
             assertEquals(1, count("SELECT COUNT(*) FROM booking_event WHERE event = 'STATE_AWAY'"));
             assertEquals(2, count("SELECT COUNT(*) FROM booking_event WHERE event = 'STATE_IN_USE'"));
@@ -331,6 +331,12 @@ class BookingAwayMysqlConcurrencyTest {
     private int count(String sql) {
         Integer count = jdbcTemplate.queryForObject(sql, Integer.class);
         return count == null ? 0 : count;
+    }
+
+    private int activePolicyVersion() {
+        Integer version = jdbcTemplate.queryForObject(
+                "SELECT version FROM policy_version WHERE status = 'ACTIVE'", Integer.class);
+        return version == null ? 1 : version;
     }
 
     private static OffsetDateTime futureStart() {
