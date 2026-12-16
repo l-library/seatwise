@@ -21,9 +21,10 @@ import org.springframework.transaction.support.TransactionTemplate;
  * SRS 7.2.2：预约与签到共用“用户 + IP”两个独立固定窗口计数桶。
  *
  * <p>窗口按 Unix epoch 对齐 60 秒。每个请求的两个桶 upsert、命中读取与判定在同一个
- * {@code REQUIRES_NEW} 事务内按 user→ip 固定顺序完成，MySQL 行锁保证跨进程原子且不会死锁；
+ * {@code REQUIRES_NEW} 事务内按 user→ip 固定顺序完成，MySQL 行锁保证跨进程原子。
  * 未认证请求没有可信 userId，只计 IP 桶。计数事务独立提交，所以业务失败、重试与 429 本身都计数；
- * 过期桶在计数事务提交后每次请求都 best-effort 清理一批。
+ * 过期桶在计数事务提交后每次请求都 best-effort 清理一批，清理使用 {@code READ_COMMITTED}
+ * 只锁实际过期记录，避免范围扫描锁住活跃桶与计数互锁。
  */
 @Service
 public class RateLimitService {
@@ -38,6 +39,7 @@ public class RateLimitService {
 
     private final JdbcTemplate jdbc;
     private final TransactionTemplate transaction;
+    private final TransactionTemplate cleanupTransaction;
     private final Clock clock;
 
     @Autowired
@@ -52,6 +54,9 @@ public class RateLimitService {
         this.jdbc = jdbc;
         this.transaction = new TransactionTemplate(transactionManager);
         this.transaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        this.cleanupTransaction = new TransactionTemplate(transactionManager);
+        this.cleanupTransaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        this.cleanupTransaction.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
         this.clock = clock;
     }
 
@@ -107,11 +112,12 @@ public class RateLimitService {
     /**
      * 过期桶清理是 best-effort：每次请求在计数事务提交后独立事务删除一批（索引
      * {@code idx_booking_rate_limit_expires}），失败只 warn，不影响已提交的计数与业务请求。
+     * 清理事务使用 READ COMMITTED，范围扫描只锁实际匹配的过期行，不阻塞活跃桶计数。
      * 不依赖进程内计数，所以进程重启或低频实例也不会停止清理。
      */
     private void cleanupExpired(long epochSecond) {
         try {
-            transaction.executeWithoutResult(status -> jdbc.update("""
+            cleanupTransaction.executeWithoutResult(status -> jdbc.update("""
                     DELETE FROM booking_rate_limit_bucket
                     WHERE expires_at <= ?
                     LIMIT ?
