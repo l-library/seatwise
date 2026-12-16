@@ -20,6 +20,8 @@ import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
+import org.springframework.web.multipart.support.MissingServletRequestPartException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 /** 统一错误体：RFC 9457 problem+json，附加 code 与 trace_id（docs/API.md 1.5）。 */
@@ -38,6 +40,7 @@ public class ApiExceptionHandler {
             Map.entry("CONFIRMATION_REQUIRED", "缺少二次确认"),
             Map.entry("APPEAL_ALREADY_OPEN", "已有未结申诉"),
             Map.entry("BOOKING_STATE_CONFLICT", "当前状态不允许该操作"),
+            Map.entry("LAYOUT_CONFLICT", "布局已被修改"),
             Map.entry("RULE_VIOLATION", "业务规则不满足"),
             Map.entry("SEAT_TAKEN", "该座位刚被占用"),
             Map.entry("SEAT_CODE_INVALID", "签到码无效"),
@@ -75,12 +78,19 @@ public class ApiExceptionHandler {
     @ExceptionHandler({
             MissingServletRequestParameterException.class,
             MissingRequestHeaderException.class,
+            MissingServletRequestPartException.class,
             MethodArgumentTypeMismatchException.class,
             MethodArgumentNotValidException.class
     })
     public ResponseEntity<ProblemDetail> badRequest(Exception ex) {
         return problem(new ProblemException(HttpStatus.BAD_REQUEST, "VALIDATION_FAILED",
                 "请求参数缺失或格式错误", validationExtras(fieldOf(ex))));
+    }
+
+    @ExceptionHandler(MaxUploadSizeExceededException.class)
+    public ResponseEntity<ProblemDetail> uploadTooLarge(MaxUploadSizeExceededException ex) {
+        return problem(new ProblemException(HttpStatus.PAYLOAD_TOO_LARGE, "VALIDATION_FAILED",
+                "上传超限：图片不得超过 10 MiB，请缩小后重试"));
     }
 
     @ExceptionHandler(NoResourceFoundException.class)

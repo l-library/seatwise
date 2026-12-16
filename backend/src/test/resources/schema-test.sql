@@ -4,7 +4,12 @@ CREATE TABLE zone (
     open_from TIME NOT NULL,
     open_to TIME NOT NULL,
     capacity INT,
-    status VARCHAR(16) NOT NULL DEFAULT 'ACTIVE'
+    status VARCHAR(16) NOT NULL DEFAULT 'ACTIVE',
+    layout_version BIGINT NOT NULL DEFAULT 0,
+    layout_image BLOB,
+    layout_media_type VARCHAR(32),
+    layout_width INT,
+    layout_height INT
 );
 
 CREATE TABLE seat (
@@ -12,6 +17,9 @@ CREATE TABLE seat (
     zone_id VARCHAR(32) NOT NULL,
     label VARCHAR(32) NOT NULL,
     status VARCHAR(16) NOT NULL DEFAULT 'ACTIVE',
+    layout_x DOUBLE,
+    layout_y DOUBLE,
+    CONSTRAINT uk_test_seat_label UNIQUE (zone_id, label),
     CONSTRAINT fk_test_seat_zone FOREIGN KEY (zone_id) REFERENCES zone (id)
 );
 

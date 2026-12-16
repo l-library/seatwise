@@ -29,6 +29,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.jdbc.support.KeyHolder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
@@ -124,7 +125,8 @@ public class FacilityService {
             throw validation("至少提交一个待修改字段");
         }
         jdbc.update("""
-                UPDATE zone SET name = ?, capacity = ?, open_from = ?, open_to = ?, status = ?
+                UPDATE zone SET name = ?, capacity = ?, open_from = ?, open_to = ?, status = ?,
+                    layout_version = layout_version + 1
                 WHERE id = ?
                 """, nextName, nextCapacity, nextFrom, nextTo, nextStatus, zoneId);
         Map<String, Object> payload = new LinkedHashMap<>();
@@ -171,15 +173,18 @@ public class FacilityService {
         }
         Map<String, Object> row = rows.get(0);
         jdbc.update("UPDATE seat SET status = ? WHERE id = ?", nextStatus, seatId);
+        jdbc.update("UPDATE zone SET layout_version = layout_version + 1 WHERE id = ?", row.get("zone_id"));
         auditWriter.record(actor, "UPDATE_SEAT", "SEAT", Long.toString(seatId), safeReason,
                 Map.of("zone_id", row.get("zone_id"), "label", row.get("label"),
                         "before", row.get("status"), "after", nextStatus));
         return new ManagedSeatView(PublicIds.seat(seatId), (String) row.get("label"), nextStatus);
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public SeatImportView importSeats(String zoneId, MultipartFile file, String reason, String actor) {
-        requireZone(zoneId);
+        jdbc.queryForList("SELECT id FROM seat WHERE zone_id = ? ORDER BY id", Long.class, zoneId)
+                .forEach(id -> jdbc.queryForObject("SELECT id FROM seat WHERE id = ? FOR UPDATE", Long.class, id));
+        lockZone(zoneId);
         if (file == null || file.isEmpty()) {
             throw validation("请上传包含 label 列的 CSV 文件");
         }
@@ -228,6 +233,9 @@ public class FacilityService {
         } catch (IOException ex) {
             throw new ProblemException(HttpStatus.BAD_REQUEST, "VALIDATION_FAILED",
                     "CSV 文件读取失败");
+        }
+        if (imported > 0) {
+            jdbc.update("UPDATE zone SET layout_version = layout_version + 1 WHERE id = ?", zoneId);
         }
         auditWriter.record(actor, "IMPORT_SEATS", "ZONE", zoneId, safeReason,
                 Map.of("imported", imported, "skipped", skipped));

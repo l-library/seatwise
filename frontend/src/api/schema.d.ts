@@ -697,6 +697,71 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/zones/{zone_id}/layout": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 读取区域底图元数据和座位定位
+         * @description 登录可读；不含其他用户预约信息。坐标为图片宽高的 0–1 比例；无底图仍返回座位列表。
+         */
+        get: operations["getSeatLayout"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/zones/{zone_id}/layout/image": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 读取区域平面图
+         * @description 登录可读；版本必须与元数据一致，否则返回 409 LAYOUT_CONFLICT。私有且禁止缓存；不接受外部图片 URL。
+         */
+        get: operations["getSeatLayoutImage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/zones/{zone_id}/layout": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 原子保存底图与整批座位编辑
+         * @description ADMIN；layout 是 SeatLayoutSaveRequest 的 JSON 字符串，image 可选，省略时保留当前底图。
+         *     图片只接受 PNG/JPEG/WebP，最大 10 MiB、2000 万像素，验证实际内容和完整解码，不静默压缩。
+         *     提交全部已有座位（不可遗漏、迁区或删除），id 缺省表示新建 ACTIVE 座位；x/y 同时为空表示未定位。
+         *     名称区域内唯一（不区分大小写）、最长 32 字符。改名、移动、移除标点不改变 ID 或已有预约；配额不变。
+         *     version 必须等于当前版本，包含旧维护入口的座位改动；不匹配返回 409 LAYOUT_CONFLICT，无副作用。
+         *     reason 必填，记录前后审计；所有变更与图片一次提交。UUID Idempotency-Key 重试返回首次结果；改变内容必须换键。
+         */
+        post: operations["saveSeatLayout"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/zones": {
         parameters: {
             query?: never;
@@ -1058,7 +1123,7 @@ export interface components {
             suggested_slots?: components["schemas"]["Slot"][];
         };
         /** @enum {string} */
-        ErrorCode: "VALIDATION_FAILED" | "POLICY_PARAM_OUT_OF_RANGE" | "CONFIRMATION_REQUIRED" | "UNAUTHENTICATED" | "FORBIDDEN" | "NOT_FOUND" | "SEAT_TAKEN" | "WAITLIST_ALREADY_JOINED" | "BOOKING_STATE_CONFLICT" | "CHECK_IN_TOO_EARLY" | "IDEMPOTENCY_RESULT_UNAVAILABLE" | "RULE_VIOLATION" | "SEAT_CODE_INVALID" | "WAITLIST_FULL" | "APPEAL_ALREADY_OPEN" | "SIMULATION_RUNNING" | "ACCOUNT_LOCKED" | "RATE_LIMITED" | "INTERNAL" | "SERVICE_UNAVAILABLE";
+        ErrorCode: "VALIDATION_FAILED" | "POLICY_PARAM_OUT_OF_RANGE" | "CONFIRMATION_REQUIRED" | "UNAUTHENTICATED" | "FORBIDDEN" | "NOT_FOUND" | "SEAT_TAKEN" | "WAITLIST_ALREADY_JOINED" | "BOOKING_STATE_CONFLICT" | "LAYOUT_CONFLICT" | "CHECK_IN_TOO_EARLY" | "IDEMPOTENCY_RESULT_UNAVAILABLE" | "RULE_VIOLATION" | "SEAT_CODE_INVALID" | "WAITLIST_FULL" | "APPEAL_ALREADY_OPEN" | "SIMULATION_RUNNING" | "ACCOUNT_LOCKED" | "RATE_LIMITED" | "INTERNAL" | "SERVICE_UNAVAILABLE";
         FieldError: {
             /** @example duration_minutes */
             field: string;
@@ -1668,6 +1733,37 @@ export interface components {
         };
         /** @enum {string} */
         SeatMaintenanceStatus: "ACTIVE" | "DISABLED";
+        SeatLayout: {
+            /** Format: int64 */
+            version: number;
+            image?: {
+                width: number;
+                height: number;
+                /** @enum {string} */
+                media_type: "image/png" | "image/jpeg" | "image/webp";
+            };
+            seats: components["schemas"]["LayoutSeat"][];
+        };
+        LayoutSeat: {
+            id: string;
+            label: string;
+            /** @enum {string} */
+            status: "ACTIVE" | "DISABLED";
+            x?: number;
+            y?: number;
+        };
+        SeatLayoutSaveRequest: {
+            /** Format: int64 */
+            version: number;
+            reason: string;
+            seats: {
+                /** @description 已有座位必填；新增座位省略 */
+                id?: string;
+                label: string;
+                x?: number;
+                y?: number;
+            }[];
+        };
         ManagedSeat: {
             id: string;
             label: string;
@@ -3325,6 +3421,105 @@ export interface operations {
             404: components["responses"]["NotFound"];
             /** @description 当前状态不允许该迁移（BOOKING_STATE_CONFLICT）、座位码无效（SEAT_CODE_INVALID）或历史首次结果不可恢复（IDEMPOTENCY_RESULT_UNAVAILABLE） */
             409: components["responses"]["BookingConflict"];
+        };
+    };
+    getSeatLayout: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                zone_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 当前已保存布局 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SeatLayout"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    getSeatLayoutImage: {
+        parameters: {
+            query: {
+                version: number;
+            };
+            header?: never;
+            path: {
+                zone_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 原始图片字节 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/png": string;
+                    "image/jpeg": string;
+                    "image/webp": string;
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["BookingConflict"];
+        };
+    };
+    saveSeatLayout: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path: {
+                zone_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": {
+                    /** @description JSON 编码的 SeatLayoutSaveRequest */
+                    layout: string;
+                    /** Format: binary */
+                    image?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description 保存后的布局，幂等重试返回首次快照 */
+            200: {
+                headers: {
+                    "Idempotent-Replay"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SeatLayout"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["BookingConflict"];
+            /** @description 上传超限（VALIDATION_FAILED），未执行任何变更 */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     createZone: {

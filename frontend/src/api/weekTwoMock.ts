@@ -15,6 +15,17 @@ type Slot = Schema['Slot']
 type ZoneStatus = NonNullable<Zone['status']>
 type Facility = { zone: Zone; capacity: number; status: ZoneStatus; seats: ManagedSeat[]; closures?: Schema['Closure'][] }
 
+const layouts = new Map<string, { version: number; image?: Schema['SeatLayout']['image']; file?: File; positions: Map<string, { x?: number; y?: number }> }>()
+function layoutState(zoneId: string) {
+  let state = layouts.get(zoneId)
+  if (!state) { state = { version: 0, positions: new Map() }; layouts.set(zoneId, state) }
+  return state
+}
+function layoutView(zoneId: string): Schema['SeatLayout'] {
+  const state = layoutState(zoneId)
+  return { version: state.version, image: state.image, seats: zones.get(zoneId)!.seats.map((seat) => ({ ...seat, ...state.positions.get(seat.id) })) }
+}
+
 const now = () => new Date().toISOString()
 const day = (offset = 0) => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai', dateStyle: 'short' })
   .format(new Date(Date.now() + offset * 86_400_000))
@@ -262,6 +273,8 @@ function facilityWrite(path: string, payload: Record<string, unknown>) {
     if (payload.status === 'ACTIVE' || payload.status === 'AVAILABLE') seat.status = 'ACTIVE'
     else if (payload.status === 'DISABLED' || payload.status === 'CLOSED') seat.status = 'DISABLED'
     else return invalid('只能启用或停用座位，不能人工设置占用。')
+    const facility = [...zones.values()].find((item) => item.seats.includes(seat))!
+    layoutState(facility.zone.id).version++
     return json(seatView(seat, true))
   }
   const current = zones.get(path.split('/')[3])
@@ -286,6 +299,7 @@ function facilityWrite(path: string, payload: Record<string, unknown>) {
     seat_total: seats.length, seat_available: status === 'CLOSED' ? 0 : seats.filter((seat) => seat.status === 'ACTIVE').length,
     capacity, status: status as ZoneStatus }
   zones.set(zone.id, { ...current, zone, seats, capacity, status })
+  if (current) layoutState(zone.id).version++
   return json(zone, current ? 200 : 201)
 }
 
@@ -323,7 +337,78 @@ function importSeats(zoneId: string, csv: string) {
   })
   facility.zone.seat_total = facility.seats.length
   facility.zone.seat_available = facility.status === 'CLOSED' ? 0 : facility.seats.filter((seat) => seat.status === 'ACTIVE').length
+  if (result.imported) layoutState(zoneId).version++
   return json(result)
+}
+
+async function layoutWrite(zoneId: string, fields: FormData, session: Session, key: string) {
+  const facility = zones.get(zoneId)
+  if (!facility) return missing()
+  const raw = fields.get('layout')
+  if (typeof raw !== 'string') return invalid('布局数据必填。')
+  let payload: unknown
+  try { payload = JSON.parse(raw) } catch { return invalid('布局不是合法 JSON。') }
+  if (!record(payload) || !text(payload.reason) || payload.reason.trim().length > 500 || !int(payload.version) || !Array.isArray(payload.seats)) return invalid('版本、座位及理由必填。')
+  const upload = fields.get('image')
+  let dataUrl = ''
+  if (upload instanceof File) {
+    if (!upload.size || upload.size > 10 * 1024 * 1024 || !['image/png', 'image/jpeg', 'image/webp'].includes(upload.type)) return invalid('图片格式或大小无效。')
+    dataUrl = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader()
+      reader.onload = () => resolve(String(reader.result))
+      reader.onerror = reject
+      reader.readAsDataURL(upload)
+    })
+  }
+  const fingerprint = JSON.stringify(['layout', zoneId, raw, dataUrl])
+  const prior = replay.get(key)
+  if (prior) {
+    if (prior.owner !== session.user.id) return forbidden()
+    if (prior.fingerprint !== fingerprint) return invalid('相同幂等键不能用于不同内容。')
+    const response = prior.response.clone()
+    const headers = new Headers(response.headers)
+    headers.set('Idempotent-Replay', 'true')
+    return new Response(response.body, { status: response.status, headers })
+  }
+  const state = layoutState(zoneId)
+  if (state.version !== payload.version) return problem(409, 'LAYOUT_CONFLICT', '区域座位已被其他维护操作修改，本地编辑仍保留。')
+  let image = state.image
+  if (dataUrl && upload instanceof File) {
+    const decoded = new Image()
+    decoded.src = dataUrl
+    try { await decoded.decode() } catch { return invalid('图片损坏或无法读取。') }
+    if (!decoded.naturalWidth || decoded.naturalWidth * decoded.naturalHeight > 20_000_000) return invalid('图片不得超过 2000 万像素。')
+    image = { width: decoded.naturalWidth, height: decoded.naturalHeight, media_type: upload.type as NonNullable<typeof image>['media_type'] }
+  }
+  // Image decoding may yield; recheck immediately before the synchronous commit.
+  if (state.version !== payload.version) return problem(409, 'LAYOUT_CONFLICT', '区域座位已被修改。')
+  const names = new Set<string>(), ids = new Set<string>()
+  const next: Schema['LayoutSeat'][] = []
+  for (const value of payload.seats) {
+    if (!record(value) || !text(value.label) || value.label.trim().length > 32 || names.has(value.label.trim().toLowerCase())) return invalid('座位名称须为 1–32 字符且唯一。')
+    names.add(value.label.trim().toLowerCase())
+    const existing = facility.seats.find((seat) => seat.id === value.id)
+    if (value.id !== undefined && (!existing || ids.has(String(value.id)))) return invalid('座位 ID 重复或不属于本区域。')
+    if (existing) ids.add(existing.id)
+    const { x, y } = value
+    if ((x === undefined) !== (y === undefined) || x !== undefined && (!image || typeof x !== 'number' || typeof y !== 'number' || !Number.isFinite(x) || !Number.isFinite(y) || x < 0 || x > 1 || y < 0 || y > 1)) return invalid('坐标必须同时为空或位于图片内。')
+    next.push({ id: existing?.id ?? id('seat'), label: value.label.trim(), status: existing?.status ?? 'ACTIVE',
+      ...(typeof x === 'number' && typeof y === 'number' ? { x, y } : {}) })
+  }
+  if (ids.size !== facility.seats.length) return invalid('不可删除已有座位，请移除标点或停用。')
+  facility.seats = next.map(({ id, label, status }) => ({ id, label, status }))
+  facility.zone.seat_total = next.filter((seat) => seat.status === 'ACTIVE').length
+  state.positions = new Map(next.map(({ id, x, y }) => [id, { x, y }]))
+  state.image = image
+  if (upload instanceof File) state.file = upload
+  state.version++
+  for (const { value } of bookings.values()) {
+    const seat = next.find((seat) => seat.id === value.seat.id)
+    if (seat) value.seat.label = seat.label
+  }
+  const response = json(layoutView(zoneId))
+  replay.set(key, { owner: session.user.id, fingerprint, response: response.clone() })
+  return response
 }
 
 function policyWrite(owner: string, path: string, payload: Record<string, unknown>) {
@@ -500,6 +585,15 @@ function read(path: string, search: URLSearchParams, me: Session) {
       capacity, status }))
     return json<Schema['ZoneList']>({ items })
   }
+  if (section === 'zones' && action === 'layout') {
+    if (!zones.has(part)) return missing()
+    if (path.endsWith('/image')) {
+      const state = layoutState(part)
+      if (Number(search.get('version')) !== state.version) return problem(409, 'LAYOUT_CONFLICT', '平面图已更新，请重新查询。')
+      return state.file ? new Response(state.file, { headers: { 'Content-Type': state.image!.media_type, 'Cache-Control': 'private, no-store' } }) : missing()
+    }
+    return json(layoutView(part))
+  }
   if (section === 'zones' && action === 'seats') {
     const facility = zones.get(part)
     if (!facility) return missing()
@@ -594,6 +688,12 @@ export async function mockFetch(url: string, init: RequestInit = {}): Promise<Re
   if (path.startsWith('/admin/') && !modelList && !isModel && session.role !== 'ADMIN') return forbidden()
   if (session.role === 'OPERATOR' && !modelList && !isModel && path !== '/auth/me' && !path.startsWith('/policies')) return forbidden()
   if (method === 'GET') return read(path, searchParams, session)
+  const layoutZone = method === 'POST' ? /^\/admin\/zones\/([^/]+)\/layout$/.exec(path)?.[1] : undefined
+  if (layoutZone) {
+    const key = headers.get('Idempotency-Key')
+    if (!key || !uuid7.test(key) || !multipart) return invalid('布局保存需要 UUID v7 幂等键与 multipart 请求。')
+    return layoutWrite(layoutZone, multipart, session, key)
+  }
   const isBooking = method === 'POST' && /^\/bookings(?:\/[^/]+\/(check-in|release|away|return|cancel))?$/.test(path)
   const isPolicy = method === 'POST' && /^\/policies(?:\/\d+\/activate)?$/.test(path)
   const isAppeal = method === 'POST' && (path === '/appeals' || /^\/admin\/appeals\/[^/]+\/decision$/.test(path))
