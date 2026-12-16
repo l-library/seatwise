@@ -1763,6 +1763,92 @@ paths:
           description: 当前状态不允许该迁移（BOOKING_STATE_CONFLICT）、座位码无效（SEAT_CODE_INVALID）或历史首次结果不可恢复（IDEMPOTENCY_RESULT_UNAVAILABLE）
       security:
         - bearerAuth: []
+  /zones/{zone_id}/layout:
+    get:
+      summary: 读取区域底图元数据和座位定位
+      description: 登录可读；不含其他用户预约信息。坐标为图片宽高的 0–1 比例；无底图仍返回座位列表。
+      operationId: getSeatLayout
+      tags: [1 座位查询]
+      parameters:
+        - {name: zone_id, in: path, required: true, schema: {type: string}}
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: 当前已保存布局
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SeatLayout'}
+        '401': {$ref: '#/components/responses/Unauthenticated'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /zones/{zone_id}/layout/image:
+    get:
+      summary: 读取区域平面图
+      description: 登录可读；版本必须与元数据一致，否则返回 409 LAYOUT_CONFLICT。私有且禁止缓存；不接受外部图片 URL。
+      operationId: getSeatLayoutImage
+      tags: [1 座位查询]
+      parameters:
+        - {name: zone_id, in: path, required: true, schema: {type: string}}
+        - {name: version, in: query, required: true, schema: {type: integer, format: int64, minimum: 0}}
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: 原始图片字节
+          content:
+            image/png:
+              schema: {type: string, format: binary}
+            image/jpeg:
+              schema: {type: string, format: binary}
+            image/webp:
+              schema: {type: string, format: binary}
+        '401': {$ref: '#/components/responses/Unauthenticated'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/BookingConflict'}
+  /admin/zones/{zone_id}/layout:
+    post:
+      summary: 原子保存底图与整批座位编辑
+      description: |
+        ADMIN；layout 是 SeatLayoutSaveRequest 的 JSON 字符串，image 可选，省略时保留当前底图。
+        图片只接受 PNG/JPEG/WebP，最大 10 MiB、2000 万像素，验证实际内容和完整解码，不静默压缩。
+        提交全部已有座位（不可遗漏、迁区或删除），id 缺省表示新建 ACTIVE 座位；x/y 同时为空表示未定位。
+        名称区域内唯一（不区分大小写）、最长 32 字符。改名、移动、移除标点不改变 ID 或已有预约；配额不变。
+        version 必须等于当前版本，包含旧维护入口的座位改动；不匹配返回 409 LAYOUT_CONFLICT，无副作用。
+        reason 必填，记录前后审计；所有变更与图片一次提交。UUID Idempotency-Key 重试返回首次结果；改变内容必须换键。
+      operationId: saveSeatLayout
+      tags: [8 管理端]
+      parameters:
+        - {name: zone_id, in: path, required: true, schema: {type: string}}
+        - {name: Idempotency-Key, in: header, required: true, schema: {type: string, format: uuid}}
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [layout]
+              properties:
+                layout:
+                  type: string
+                  description: JSON 编码的 SeatLayoutSaveRequest
+                image:
+                  type: string
+                  format: binary
+      responses:
+        '200':
+          description: 保存后的布局，幂等重试返回首次快照
+          headers:
+            Idempotent-Replay:
+              schema: {type: string}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SeatLayout'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthenticated'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/BookingConflict'}
+        '413':
+          description: 上传超限（VALIDATION_FAILED），未执行任何变更
   /admin/zones:
     post:
       summary: 新建区域
@@ -2523,6 +2609,7 @@ components:
         - SEAT_TAKEN
         - WAITLIST_ALREADY_JOINED
         - BOOKING_STATE_CONFLICT
+        - LAYOUT_CONFLICT
         - CHECK_IN_TOO_EARLY
         - IDEMPOTENCY_RESULT_UNAVAILABLE
         - RULE_VIOLATION
@@ -3801,6 +3888,46 @@ components:
       enum:
         - ACTIVE
         - DISABLED
+    SeatLayout:
+      type: object
+      required: [version, seats]
+      properties:
+        version: {type: integer, format: int64, minimum: 0}
+        image:
+          type: object
+          required: [width, height, media_type]
+          properties:
+            width: {type: integer, minimum: 1}
+            height: {type: integer, minimum: 1}
+            media_type: {type: string, enum: [image/png, image/jpeg, image/webp]}
+        seats:
+          type: array
+          items: {$ref: '#/components/schemas/LayoutSeat'}
+    LayoutSeat:
+      type: object
+      required: [id, label, status]
+      properties:
+        id: {type: string}
+        label: {type: string, minLength: 1, maxLength: 32}
+        status: {type: string, enum: [ACTIVE, DISABLED]}
+        x: {type: number, minimum: 0, maximum: 1}
+        y: {type: number, minimum: 0, maximum: 1}
+    SeatLayoutSaveRequest:
+      type: object
+      required: [version, reason, seats]
+      properties:
+        version: {type: integer, format: int64, minimum: 0}
+        reason: {type: string, minLength: 1, maxLength: 500}
+        seats:
+          type: array
+          items:
+            type: object
+            required: [label]
+            properties:
+              id: {type: string, description: 已有座位必填；新增座位省略}
+              label: {type: string, minLength: 1, maxLength: 32}
+              x: {type: number, minimum: 0, maximum: 1}
+              y: {type: number, minimum: 0, maximum: 1}
     ManagedSeat:
       type: object
       required:

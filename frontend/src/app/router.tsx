@@ -33,6 +33,7 @@ export const routes: RouteObject[] = [
         children: [
           { index: true, Component: OverviewPage },
           { path: 'facilities', Component: FacilitiesPage },
+          { path: 'facilities/:zoneId/layout', lazy: async () => ({ Component: (await import('../pages/admin/SeatLayoutPage')).default }) },
           { path: 'policies', Component: PolicyPage },
           { path: 'simulations', lazy: async () => ({ Component: (await import('../pages/admin/SimulationPage')).default }) },
           { path: 'appeals', Component: AdminAppealsPage },

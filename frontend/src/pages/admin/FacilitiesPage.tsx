@@ -1,4 +1,5 @@
 import { useCallback, useState, type FormEvent } from 'react'
+import { Link } from 'react-router'
 import { apiGet, apiImportSeats, apiPatch, apiPost } from '../../api/client'
 import type { components } from '../../api/schema'
 import { authOptions } from '../../auth/session'
@@ -145,6 +146,7 @@ export default function FacilitiesPage() {
           <h3 className="font-semibold text-heading">{zone.name}</h3>
           <p>开放时段：{zone.open_from}–{zone.open_to} · 座位数 {zone.seat_total} · 容量 {zone.capacity ?? '按启用座位数'} · 状态 {zone.status ?? 'ACTIVE'}</p>
           <div className="flex flex-wrap gap-2">
+            <Link className="sw-button" to={`/admin/facilities/${encodeURIComponent(zone.id)}/layout`}>座位布局 · {zone.name}</Link>
             <button type="button" className="sw-button" disabled={Boolean(editing) || creating} onClick={() => { setManaged(undefined); setClosing(undefined); setEditing(zone.id) }}>编辑 {zone.name}</button>
             <button type="button" className="sw-button" disabled={Boolean(editing) || creating} aria-pressed={managed?.id === zone.id} onClick={() => { setClosing(undefined); setManaged(zone) }}>维护 {zone.name} 座位</button>
             <button type="button" className="sw-button" disabled={Boolean(editing) || creating} aria-pressed={closing?.id === zone.id} onClick={() => { setManaged(undefined); setClosing(zone) }}>临时关闭 {zone.name}</button>

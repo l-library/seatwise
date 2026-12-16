@@ -1,4 +1,8 @@
 spring:
+  servlet:
+    multipart:
+      max-file-size: 10MB
+      max-request-size: 16MB
   application:
     name: seatwise-backend
   # 本地开发自动读取仓库根的 .env（不存在则忽略）；显式设置的 SPRING_* 环境变量优先级更高。

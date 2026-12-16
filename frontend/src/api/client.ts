@@ -200,6 +200,32 @@ export async function apiImportSeats(
   return requestJson('POST', '/admin/zones/{zone_id}/seats/import', { ...opts, pathParams: { zone_id: zoneId } }, fields) as Promise<SuccessBody<ImportSeatsOperation>>
 }
 
+type LayoutOperation = Operation<'/admin/zones/{zone_id}/layout', 'post'>
+
+export async function apiSaveSeatLayout(
+  zoneId: string,
+  layout: components['schemas']['SeatLayoutSaveRequest'],
+  image: File | undefined,
+  opts: RequestOptions & IdempotencyOptions<LayoutOperation>,
+): Promise<components['schemas']['SeatLayout']> {
+  const fields = new FormData()
+  fields.set('layout', JSON.stringify(layout))
+  if (image) fields.set('image', image)
+  return requestJson('POST', '/admin/zones/{zone_id}/layout', {
+    ...opts, pathParams: { zone_id: zoneId },
+  }, fields) as Promise<components['schemas']['SeatLayout']>
+}
+
+export async function apiGetSeatLayoutImage(zoneId: string, version: number, opts: RequestOptions): Promise<Blob> {
+  const res = await performRequest('GET', '/zones/{zone_id}/layout/image', {
+    ...opts, pathParams: { zone_id: zoneId }, query: { version: String(version) },
+  }, undefined, 'image/png, image/jpeg, image/webp')
+  if (!['image/png', 'image/jpeg', 'image/webp'].includes(res.headers.get('content-type')?.split(';')[0] ?? '')) {
+    throw new Error('平面图响应格式不正确。')
+  }
+  return res.blob()
+}
+
 export async function apiGet<P extends PathOf<'get'>>(
   path: P,
   opts: RequestOptions = {},

@@ -9,6 +9,7 @@ import { useQuery, useWrite } from '../requestState'
 import { displayClock, displayDate, displayTime, shanghaiToday } from '../time'
 import BookingDatePicker from './BookingDatePicker'
 import PredictionPanel from './PredictionPanel'
+import SeatLayoutPicker from './SeatLayoutPicker'
 
 type Seat = components['schemas']['Seat']
 type SeatAlternative = components['schemas']['SeatAlternative']
@@ -173,7 +174,10 @@ export default function SeatBookingPage() {
           <RequestError error={map.error} retry={() => setRevision((value) => value + 1)} /> : map.data && <>
             <p className="sw-muted text-xs" role="status">共 {map.data.seats.length} 席 · 当前可约 {map.data.seats.filter((item) => item.status === 'AVAILABLE').length}
               {!map.data.seats.some((item) => item.status === 'AVAILABLE') && ' · 该时段没有可预约座位，请更换区域或时段。'}</p>
-            <ul aria-label="座位列表" className="grid grid-cols-4 gap-2 sm:gap-3">
+            <SeatLayoutPicker key={`${search.zoneId}-${revision}`} zoneId={search.zoneId} seats={map.data.seats} selected={currentSeat?.id}
+              disabled={write.pending || Boolean(booking)} select={(item) => {
+                if (seat?.id !== item.id) { setSeat(item); write.edited() }
+              }} list={<ul aria-label="座位列表" className="grid grid-cols-4 gap-2 sm:gap-3">
               {map.data.seats.map((item) => {
                 const selected = currentSeat?.id === item.id
                 const label = item.status === 'AVAILABLE' ? '可约' : item.status === 'BOOKED' ? '已占' : '暂不开放'
@@ -183,7 +187,7 @@ export default function SeatBookingPage() {
                     if (seat?.id !== item.id) { setSeat(item); write.edited() }
                   }}><Icon aria-hidden="true" size={20} strokeWidth={1.8} /><span>{item.label}</span></button></li>
               })}
-            </ul>
+            </ul>} />
             {seat && !currentSeat && !booking && <p className="sw-error" role="alert">所选座位已不可用，请重新查看座位或选择其他座位。</p>}
           </>}
     </section>
