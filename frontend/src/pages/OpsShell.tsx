@@ -26,35 +26,37 @@ async function loadModels(signal: AbortSignal): Promise<Model[]> {
     typeof item.family === 'string' && Object.hasOwn(families, item.family) && typeof item.status === 'string' && Object.hasOwn(statuses, item.status) &&
     object(item.metrics) && object(item.gates) && (item.trained_on === undefined || (object(item.trained_on) &&
       date(item.trained_on.from) && date(item.trained_on.to) && item.trained_on.from <= item.trained_on.to))) ||
-    new Set(data.items.map((item: Model) => item.model_version)).size !== data.items.length) throw new Error('模型列表口径不完整，无法安全切换。')
+    new Set(data.items.map((item: Model) => item.model_version)).size !== data.items.length) throw new Error('模型列表读取失败，请刷新。')
   const models = data.items as Model[]
-  if (Object.keys(families).some((family) => models.filter((item) => item.family === family && item.status === 'ACTIVE').length > 1)) throw new Error('同一模型族存在多个生效版本，无法安全切换。')
+  if (Object.keys(families).some((family) => models.filter((item) => item.family === family && item.status === 'ACTIVE').length > 1)) throw new Error('同类模型存在多个运行版本，请刷新状态。')
   return models
 }
 function eligible(model: Model): boolean {
-  if (model.metrics.baseline === true) return true
-  const required = model.family === 'DAILY_DEMAND' ? ['g1'] : ['g2', 'g3']
-  return required.every((key) => model.gates[key] === 'PASS') && Object.values(model.gates).every((value) => value === 'PASS')
+  return model.release_eligible === true
 }
 function metrics(model: Model) {
-  const format = (key: keyof components['schemas']['ModelMetrics'], unit = '', percent = false, max?: number) => {
-    const value: unknown = model.metrics[key]
-    if (value == null) return '未提供'
-    if (typeof value !== 'number' || !Number.isFinite(value) || (key !== 'relative_gain' && value < 0) || (max !== undefined && value > max)) return '格式无效'
-    return `${Number((value * (percent ? 100 : 1)).toFixed(4))}${unit}`
-  }
-  const unit = model.family === 'DAILY_DEMAND' ? ' 人次'
-    : model.family === 'OCCUPANCY' ? '（比例）'
-      : model.family === 'STAY_DURATION' ? '（分钟）'
-        : model.family === 'NO_SHOW' ? '（概率）'
-          : model.family === 'WASTE' ? '（座·分钟）' : '（概率误差）'
-  return <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-sm">
-    <dt>MAE</dt><dd className="break-words text-right">{format('mae', unit)}</dd>
-    <dt>Persistence MAE</dt><dd className="break-words text-right">{format('persistence_mae', unit)}</dd>
-    <dt>相对改善</dt><dd className="text-right">{format('relative_gain', '%', true)}</dd>
-    <dt>校准偏差</dt><dd className="text-right">{format('calibration_gap_pp', ' pp')}</dd>
-    <dt>覆盖率</dt><dd className="text-right">{format('coverage', '%', true, 1)}</dd>
-  </dl>
+  const entries = [
+    ['mae', '平均预测误差', 1, ''], ['persistence_mae', '对照方案误差', 1, ''],
+    ['relative_gain', '相对提升', 100, '%'], ['calibration_gap_pp', '概率偏差', 1, ' 个百分点'],
+    ['coverage', '数据覆盖', 100, '%'],
+  ] as const
+  return <dl className="space-y-1 text-sm">{entries.flatMap(([key, label, scale, unit]) => {
+    const value = model.metrics[key]
+    if (value === undefined || value === null) return []
+    const valid = typeof value === 'number' && Number.isFinite(value) && (key === 'relative_gain' || value >= 0) && (key !== 'coverage' || value <= 1)
+    return [<div key={key} className="flex justify-between gap-3"><dt>{label}</dt><dd>{valid ? `${Number((value * scale).toFixed(2))}${unit}` : '格式无效'}</dd></div>]
+  })}</dl>
+}
+function ModelCard({ model, label, select }: { model: Model; label: string; select: (model: Model) => void }) {
+  return <article className="sw-card min-w-0 break-words">
+    <p className="text-sm font-medium text-brand">{label}</p><h4 className="font-semibold text-heading">{model.model_version}</h4>
+    <p>{eligible(model) ? '发布检查通过' : '发布检查未通过'}</p>
+    {model.status !== 'ACTIVE' && eligible(model) && <button type="button" className="sw-button" onClick={() => select(model)}>{model.status === 'ROLLED_BACK' ? '回滚到' : '切换到'} {model.model_version}</button>}
+    <details><summary className="sw-link text-sm">版本详情</summary>
+      {model.trained_on && <p className="text-xs sw-muted">训练日期：{model.trained_on.from} 至 {model.trained_on.to}</p>}
+      {metrics(model)}
+    </details>
+  </article>
 }
 function Models() {
   const [revision, setRevision] = useState(0)
@@ -70,47 +72,51 @@ function Models() {
   function edited() { write.edited(); setValidation(''); setNotice('') }
   async function activate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!current || !canActivate) return setValidation('模型已变化或发布闸门未通过，请刷新列表核对。')
+    if (!current || !canActivate) return setValidation('该版本当前不可切换，请刷新模型列表。')
     if (!reason.trim() || !confirmed) return setValidation('请填写切换理由，并明确确认。')
     const target = current
     const result = await write.run(async (idempotencyKey, signal) => {
       const response: unknown = await apiPost('/admin/models/{model_version}/activate', { reason: reason.trim(), confirm: true }, {
         ...authOptions(signal), idempotencyKey, pathParams: { model_version: target.model_version },
       })
-      if (!object(response) || response.model_version !== target.model_version || response.status !== 'ACTIVE') throw new Error('切换结果口径异常，请保留原内容重试或核对当前生效模型。')
+      if (!object(response) || response.model_version !== target.model_version || response.status !== 'ACTIVE') throw new Error('切换结果读取失败，请重试或查看当前运行版本。')
       return response
     })
     if (result) {
-      setNotice(`服务端已确认切换至 ${target.model_version}，仅影响${families[target.family]}模型族；列表将重新读取。`)
+      setNotice(`${families[target.family]}已切换至 ${target.model_version}。`)
       setSelected(undefined); setReason(''); setConfirmed(false); setRevision((value) => value + 1)
     }
   }
   return <section className="space-y-4">
     <h2 className="sw-title">模型运维</h2>
-    <p>按模型族分别切换生效指针，不修改预约或信用数据。模型训练在离线环境完成。</p>
-    <p className="text-xs sw-muted">G1：日需求相对改善至少 20%；G2：半小时前瞻不劣于 persistence 的 110%，校准偏差不超过 5 pp；G3：覆盖率至少 90%。发布资格由服务端闸门决定。</p>
     {notice && <p role="status" className="sw-card">{notice}</p>}
     <fieldset className="min-w-0 space-y-4" disabled={write.pending}>
       <button type="button" className="sw-button" disabled={models.loading} onClick={() => setRevision((value) => value + 1)}>刷新模型列表</button>
       {models.loading ? <p role="status">正在读取模型版本…</p> : 'error' in models ? <RequestError error={models.error} retry={() => setRevision((value) => value + 1)} /> : <>
         {!models.data.length && <p className="sw-card">暂无模型版本。</p>}
-        <ul className="grid gap-4 lg:grid-cols-2">{models.data.map((model) => <li className="sw-card break-words" key={model.model_version}>
-          <h3 className="font-semibold text-heading">{model.model_version}</h3>
-          <p>{families[model.family]} · {statuses[model.status]}</p>
-          <p className="text-xs sw-muted">训练区间：{model.trained_on?.from && model.trained_on.to ? `${model.trained_on.from} – ${model.trained_on.to}` : '未提供'}</p>
-          {metrics(model)}
-          <p>发布闸门：{Object.entries(model.gates).map(([key, value]) => `${key}：${value === 'PASS' ? '通过' : value === 'FAIL' ? '未通过' : '未知'}`).join(' · ') || '未提供'}</p>
-          {!eligible(model) && <p className="text-sm sw-muted">发布闸门未通过或不完整，不可切换。</p>}
-          {model.status !== 'ACTIVE' && <button type="button" className="sw-button" disabled={!eligible(model)} aria-pressed={selected?.model_version === model.model_version} onClick={() => {
-            edited(); setSelected(model); setReason(''); setConfirmed(false)
-          }}>{model.status === 'ROLLED_BACK' ? '回滚到' : '切换到'} {model.model_version}</button>}
-        </li>)}</ul>
+        {Object.entries(families).map(([family, label]) => {
+          const versions = models.data.filter((model) => model.family === family)
+          if (!versions.length) return null
+          const active = versions.find((model) => model.status === 'ACTIVE')
+          const stable = versions.find((model) => model.previous_stable && eligible(model))
+          const history = versions.filter((model) => model !== active && model !== stable)
+          const select = (model: Model) => { edited(); setSelected(model); setReason(''); setConfirmed(false) }
+          return <section key={family} className="space-y-3" aria-label={`${label}模型`}>
+            <h3 className="font-semibold text-heading">{label}</h3>
+            <div className="grid gap-3 sm:grid-cols-2">
+              {active ? <ModelCard model={active} label="当前运行" select={select} /> : <p className="sw-card">尚未启用</p>}
+              {stable && <ModelCard model={stable} label="上一稳定版本" select={select} />}
+            </div>
+            {!!history.length && <details><summary className="sw-link">候选与历史版本（{history.length}）</summary>
+              <div className="grid gap-3 pt-3 sm:grid-cols-2">{history.map((model) => <ModelCard key={model.model_version} model={model} label={statuses[model.status]} select={select} />)}</div>
+            </details>}
+          </section>
+        })}
       </>}
       {selected && <form className="sw-card" onSubmit={activate}>
         <h3 className="font-semibold text-heading">切换确认：{selected.model_version}</h3>
-        <p>仅替换{families[selected.family]}模型族的生效指针，其他模型族不变。回滚也是一次新切换。</p>
         <label className="sw-field">模型切换理由<input required value={reason} onChange={(event) => { setReason(event.target.value); edited() }} /></label>
-        <label className="flex items-start gap-2"><input type="checkbox" className="mt-1.5" required checked={confirmed} onChange={(event) => { setConfirmed(event.target.checked); edited() }} />我已核对发布闸门，确认切换该模型族</label>
+        <label className="flex items-start gap-2"><input type="checkbox" className="mt-1.5" required checked={confirmed} onChange={(event) => { setConfirmed(event.target.checked); edited() }} />确认将此版本用于{families[selected.family]}</label>
         <div className="flex flex-wrap gap-2"><button className="sw-primary" disabled={!canActivate}>{write.pending ? '切换中…' : '确认切换模型'}</button>
           <button type="button" className="sw-button" onClick={() => { edited(); setSelected(undefined) }}>取消切换</button></div>
         {validation && <p role="alert" className="sw-error">{validation}</p>}

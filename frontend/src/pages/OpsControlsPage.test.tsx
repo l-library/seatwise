@@ -33,29 +33,23 @@ function setup(role: 'OPERATOR' | 'ADMIN' | 'STUDENT' = 'OPERATOR', flags: unkno
   return fetcher
 }
 async function edit() {
-  fireEvent.click(await screen.findByRole('checkbox', { name: '预测：开启' }))
+  fireEvent.click(await screen.findByRole('checkbox', { name: '启用预测' }))
   fireEvent.change(screen.getByLabelText('开关修改理由'), { target: { value: '降级演练：关闭预测' } })
-  fireEvent.click(screen.getByLabelText('我已核对变更及降级影响，确认修改'))
 }
 test.each(['STUDENT', 'ADMIN'] as const)('%s 不能读取运维开关或漂移', (role) => {
   const fetcher = setup(role)
-  expect(screen.queryByRole('heading', { name: '开关与漂移告警' })).toBeNull()
+  expect(screen.queryByRole('heading', { name: '运行状态' })).toBeNull()
   expect(fetcher).not.toHaveBeenCalled()
 })
-test('读指针和告警，结构化展示漂移且不补默认数值', async () => {
+test('当前状态与告警使用业务语言，不展示禁用操作、代码或原始时间戳', async () => {
   setup()
-  expect((await screen.findByRole<HTMLInputElement>('checkbox', { name: '超额准入：关闭' })).disabled).toBe(true)
-  expect(screen.getByRole<HTMLInputElement>('checkbox', { name: 'LLM（本轮占位）：关闭' }).disabled).toBe(true)
-  expect(screen.getByText('告警：滚动 MAE 连续超阈（ROLLING_MAE_EXCEEDED）')).toBeTruthy()
-  expect(screen.getByText('告警：区域份额位移超阈（SHARE_SHIFT_EXCEEDED）')).toBeTruthy()
-  expect(screen.getByText('告警：校历过期满 7 天未更新（CALENDAR_PORT_UNAVAILABLE）')).toBeTruthy()
-  expect(screen.getByText(/模型：d1-2026w51/)).toBeTruthy()
-  expect(screen.getByText(/窗口 MAE：0.3/)).toBeTruthy()
-  expect(screen.getByText(/分组：区域级/)).toBeTruthy()
-  expect(screen.getByText(/KTH Library：最近 20.0%/)).toBeTruthy()
-  expect(screen.getByText(/as_of：2026-11-01/)).toBeTruthy()
-  expect(screen.getByText(/已过期：14 天/)).toBeTruthy()
-  expect(screen.queryByText(/"rolling_mae"/)).toBeNull()
+  await screen.findByRole('checkbox', { name: '启用预测' })
+  expect(screen.getByText('超额预约：未启用 · 完成超额预约安全验证后可用')).toBeTruthy()
+  expect(screen.queryByRole('checkbox', { name: /超额|LLM/ })).toBeNull()
+  for (const text of ['告警：预测误差连续5天超标', '告警：区域使用分布变化较大', '告警：校历数据已过期7天',
+    '平均误差：30.0 个百分点', '最大变化：60 个百分点', '已过期 14 天']) expect(screen.getByText(text)).toBeTruthy()
+  expect(screen.getByText(/报告生成时间：.*13:00/)).toBeTruthy()
+  expect(screen.queryByText(/ROLLING_MAE|SHARE_SHIFT|CALENDAR_PORT|2026-12-17T05:00|本轮|不代表/)).toBeNull()
 })
 test('确认后 PATCH 只提交功能开关和理由，不覆盖政策/模型指针，成功重读', async () => {
   const fetcher = setup()
@@ -68,15 +62,15 @@ test('确认后 PATCH 只提交功能开关和理由，不覆盖政策/模型指
     if (init?.method === 'PATCH') { current = target; return delayed }
     return Response.json(url.endsWith('/admin/flags') ? current : drift)
   })
-  const form = screen.getByRole('button', { name: '确认修改开关' }).closest('form')!
+  const form = screen.getByRole('button', { name: '保存开关变更' }).closest('form')!
   fireEvent.submit(form)
   fireEvent.submit(form)
   await waitFor(() => expect(fetcher.mock.calls.filter(([, init]) => init?.method === 'PATCH')).toHaveLength(1))
   expect(screen.getByRole<HTMLButtonElement>('button', { name: '提交中…' }).closest('fieldset')?.disabled).toBe(true)
   expect(screen.getByRole<HTMLButtonElement>('button', { name: '刷新运维状态' }).disabled).toBe(true)
   await act(async () => { finish(Response.json(target)); await delayed })
-  await screen.findByText(/服务端已确认目标开关/)
-  await screen.findByRole('checkbox', { name: '预测：关闭' })
+  await screen.findByText(/开关已保存/)
+  expect((await screen.findByRole<HTMLInputElement>('checkbox', { name: '启用预测' })).checked).toBe(false)
   expect(document.activeElement?.getAttribute('role')).toBe('status')
   const [, init] = fetcher.mock.calls.find(([, init]) => init?.method === 'PATCH')!
   expect(JSON.parse(String(init?.body))).toEqual({ feature_flag: target.feature_flag, reason: '降级演练：关闭预测' })
@@ -85,41 +79,40 @@ test('并发变更先刷新核对，不覆盖其他操作者的开关', async ()
   const fetcher = setup()
   await edit()
   fetcher.mockImplementation(async () => Response.json({ ...initial, feature_flag: { ...initial.feature_flag, waitlist: false } }))
-  fireEvent.click(screen.getByRole('button', { name: '确认修改开关' }))
+  fireEvent.click(screen.getByRole('button', { name: '保存开关变更' }))
   await screen.findByRole('alert')
   expect(fetcher.mock.calls.filter(([, init]) => init?.method === 'PATCH')).toHaveLength(0)
 })
 test('服务端原已开启超额时允许一键选择关闭，不允许伪报已成功', async () => {
   const flags = { ...initial, feature_flag: { ...initial.feature_flag, oversell: true } }
   const fetcher = setup('OPERATOR', flags)
-  fireEvent.click(await screen.findByRole('checkbox', { name: '超额准入：开启' }))
+  fireEvent.click(await screen.findByRole('checkbox', { name: '启用超额预约' }))
   fireEvent.change(screen.getByLabelText('开关修改理由'), { target: { value: '安全回退' } })
-  fireEvent.click(screen.getByLabelText('我已核对变更及降级影响，确认修改'))
-  fireEvent.click(screen.getByRole('button', { name: '确认修改开关' }))
+  fireEvent.click(screen.getByRole('button', { name: '保存开关变更' }))
   await screen.findByRole('alert')
-  expect(screen.queryByText(/服务端已确认目标开关/)).toBeNull()
+  expect(screen.queryByText(/开关已保存/)).toBeNull()
   expect(fetcher.mock.calls.some(([, init]) => init?.method === 'PATCH')).toBe(true)
 })
 test('开关缺字段或漂移空对象不得显示正常状态', async () => {
   const fetcher = setup('OPERATOR', { ...initial, feature_flag: { prediction: false } })
   await screen.findByRole('alert')
-  expect(screen.queryByRole('button', { name: '确认修改开关' })).toBeNull()
+  expect(screen.queryByRole('button', { name: '保存开关变更' })).toBeNull()
   fetcher.mockImplementation(async (url) => Response.json(url.endsWith('/admin/flags') ? initial : {}))
   fireEvent.click(screen.getByRole('button', { name: '刷新运维状态' }))
-  await screen.findByRole('checkbox', { name: '预测：开启' })
-  await screen.findByText('漂移响应不完整或字段无效，不能推断服务健康。')
+  await screen.findByRole('checkbox', { name: '启用预测' })
+  await screen.findByText('监测数据读取失败，请刷新。')
   expect(screen.queryByText('服务端本次未报告触发项；不代表所有端口健康。')).toBeNull()
 })
 test('漂移嵌套字段缺失或类型错误时显示错误，不能用默认值伪装', async () => {
   const fetcher = setup()
-  await screen.findByText(/模型：d1-2026w51/)
+  await screen.findByText('平均误差：30.0 个百分点')
   fetcher.mockImplementation(async (url) => Response.json(url.endsWith('/admin/flags') ? initial : {
     ...drift,
     rolling_mae: [{ ...drift.rolling_mae[0], threshold: undefined }],
   }))
   fireEvent.click(screen.getByRole('button', { name: '刷新运维状态' }))
-  await screen.findByText('漂移响应不完整或字段无效，不能推断服务健康。')
-  expect(screen.queryByText(/窗口 MAE：/)).toBeNull()
+  await screen.findByText('监测数据读取失败，请刷新。')
+  expect(screen.queryByText(/平均误差：/)).toBeNull()
 })
 test('PATCH 失败保留理由与确认，不自动重试写入', async () => {
   const fetcher = setup()
@@ -128,9 +121,9 @@ test('PATCH 失败保留理由与确认，不自动重试写入', async () => {
     if (init?.method === 'PATCH') throw new Error('断网')
     return Response.json(url.endsWith('/admin/flags') ? initial : drift)
   })
-  fireEvent.click(screen.getByRole('button', { name: '确认修改开关' }))
+  fireEvent.click(screen.getByRole('button', { name: '保存开关变更' }))
   await screen.findByRole('alert')
   expect(screen.getByLabelText<HTMLInputElement>('开关修改理由').value).toBe('降级演练：关闭预测')
-  expect(screen.getByLabelText<HTMLInputElement>('我已核对变更及降级影响，确认修改').checked).toBe(true)
+  expect(screen.getByRole<HTMLInputElement>('checkbox', { name: '启用预测' }).checked).toBe(false)
   expect(fetcher.mock.calls.filter(([, init]) => init?.method === 'PATCH')).toHaveLength(1)
 })

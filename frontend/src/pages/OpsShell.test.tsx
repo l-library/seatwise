@@ -8,9 +8,9 @@ import OpsShell from './OpsShell'
 type Model = components['schemas']['ModelInfo']
 afterEach(() => { cleanup(); clearSession(); vi.unstubAllEnvs(); vi.unstubAllGlobals() })
 const initial: Model[] = [
-  { model_version: 'daily-active', family: 'DAILY_DEMAND', status: 'ACTIVE', metrics: { relative_gain: 0.22 }, gates: { g1: 'PASS' } },
-  { model_version: 'find-active', family: 'FIND_SEAT', status: 'ACTIVE', metrics: { coverage: 0.94, calibration_gap_pp: 3.1 }, gates: { g2: 'PASS', g3: 'PASS' } },
-  { model_version: 'find-candidate', family: 'FIND_SEAT', status: 'CANDIDATE', metrics: { coverage: 0.95, calibration_gap_pp: 2.8 }, gates: { g2: 'PASS', g3: 'PASS' } },
+  { model_version: 'daily-active', family: 'DAILY_DEMAND', status: 'ACTIVE', release_eligible: true, metrics: { relative_gain: 0.22 }, gates: { g1: 'PASS' } },
+  { model_version: 'find-active', family: 'FIND_SEAT', status: 'ACTIVE', release_eligible: true, metrics: { coverage: 0.94, calibration_gap_pp: 3.1 }, gates: { g2: 'PASS', g3: 'PASS' } },
+  { model_version: 'find-candidate', family: 'FIND_SEAT', status: 'CANDIDATE', release_eligible: true, metrics: { coverage: 0.95, calibration_gap_pp: 2.8 }, gates: { g2: 'PASS', g3: 'PASS' } },
   { model_version: 'find-failed', family: 'FIND_SEAT', status: 'CANDIDATE', metrics: { coverage: 0.94, calibration_gap_pp: 8.4 }, gates: { g2: 'FAIL', g3: 'PASS' } },
   { model_version: 'find-missing-gate', family: 'FIND_SEAT', status: 'CANDIDATE', metrics: {}, gates: { g2: 'PASS' } },
 ]
@@ -19,9 +19,10 @@ function session(role: 'OPERATOR' | 'ADMIN' | 'STUDENT' = 'OPERATOR') {
   writeSession({ access_token: 'operator-tests', role, expires_at: new Date(Date.now() + 3_600_000).toISOString(), user: { id: role, display_name: role, credit_score: 100 } })
 }
 function renderOps() { render(<MemoryRouter><OpsShell /></MemoryRouter>) }
+async function openHistory() { fireEvent.click(await screen.findByText(/候选与历史版本/)) }
 function confirmForm(reason = '核对校准后切换') {
   fireEvent.change(screen.getByRole('textbox', { name: '模型切换理由' }), { target: { value: reason } })
-  fireEvent.click(screen.getByRole('checkbox', { name: '我已核对发布闸门，确认切换该模型族' }))
+  fireEvent.click(screen.getByRole('checkbox', { name: '确认将此版本用于找座概率' }))
 }
 
 test.each(['STUDENT', 'ADMIN'] as const)('%s 无运维界面，且不会请求模型', (role) => {
@@ -33,18 +34,20 @@ test.each(['STUDENT', 'ADMIN'] as const)('%s 无运维界面，且不会请求�
   expect(fetcher).not.toHaveBeenCalled()
 })
 
-test('展示模型族、指标单位和服务端闸门；缺失指标不补零，失败或缺失闸门不能切换', async () => {
+test('默认突出当前模型，历史折叠且只对可发布版本提供切换', async () => {
   session()
   vi.stubGlobal('fetch', async () => Response.json({ items: initial }))
   renderOps()
-  const card = within((await screen.findByRole('heading', { name: 'find-active' })).closest('li')!)
-  expect(card.getByText('3.1 pp')).toBeTruthy()
+  const card = within((await screen.findByRole('heading', { name: 'find-active' })).closest('article')!)
+  expect(card.getByText('3.1 个百分点')).toBeTruthy()
   expect(card.getByText('94%')).toBeTruthy()
-  expect(card.getAllByText('未提供')).toHaveLength(3)
+  expect(card.queryByText('未提供')).toBeNull()
   expect(screen.getByText('22%')).toBeTruthy()
-  expect(screen.getByRole<HTMLButtonElement>('button', { name: '切换到 find-failed' }).disabled).toBe(true)
-  expect(screen.getByRole<HTMLButtonElement>('button', { name: '切换到 find-missing-gate' }).disabled).toBe(true)
-  expect(screen.queryByText(/310 pp|0.031 pp/)).toBeNull()
+  expect(screen.getByText('find-candidate').closest('details')?.open).toBe(false)
+  await openHistory()
+  expect(screen.getByRole('button', { name: '切换到 find-candidate' })).toBeTruthy()
+  expect(screen.queryByRole('button', { name: '切换到 find-failed' })).toBeNull()
+  expect(screen.queryByRole('button', { name: '切换到 find-missing-gate' })).toBeNull()
 })
 
 test('切换需要理由和确认；失败重试复用键、pending 去重、成功重读列表；回滚使用新键且不动其他族', async () => {
@@ -61,14 +64,15 @@ test('切换需要理由和确认；失败重试复用键、pending 去重、成
       if (keys.length === 1) return first
       const version = url.split('/')[5]
       const target = models.find((model) => model.model_version === version)!
-      models.forEach((model) => { if (model.family === target.family && model.status === 'ACTIVE') model.status = 'ROLLED_BACK' })
-      target.status = 'ACTIVE'
+      models.forEach((model) => { if (model.family === target.family && model.status === 'ACTIVE') { model.status = 'ROLLED_BACK'; model.previous_stable = true } })
+      target.status = 'ACTIVE'; target.previous_stable = false
       return Response.json({ model_version: target.model_version, status: 'ACTIVE' })
     }
     return Response.json({ items: models })
   })
   vi.stubGlobal('fetch', fetcher)
   renderOps()
+  await openHistory()
   fireEvent.click(await screen.findByRole('button', { name: '切换到 find-candidate' }))
   const form = screen.getByRole('textbox', { name: '模型切换理由' }).closest('form')!
   fireEvent.submit(form)
@@ -82,7 +86,7 @@ test('切换需要理由和确认；失败重试复用键、pending 去重、成
   await act(async () => { fail(new Error('断网')); await first.catch(() => {}) })
   await screen.findByRole('alert')
   fireEvent.click(screen.getByRole('button', { name: '确认切换模型' }))
-  await screen.findByText(/服务端已确认切换至 find-candidate/)
+  await screen.findByText(/找座概率已切换至 find-candidate/)
   await screen.findByRole('button', { name: '回滚到 find-active' })
   expect(keys[1]).toBe(keys[0])
   expect(bodies[1]).toBe(bodies[0])
@@ -92,7 +96,7 @@ test('切换需要理由和确认；失败重试复用键、pending 去重、成
   fireEvent.click(screen.getByRole('button', { name: '回滚到 find-active' }))
   confirmForm('回滚确认')
   fireEvent.click(screen.getByRole('button', { name: '确认切换模型' }))
-  await screen.findByText(/服务端已确认切换至 find-active/)
+  await screen.findByText(/找座概率已切换至 find-active/)
   expect(keys[2]).not.toBe(keys[0])
   expect(models.find((model) => model.model_version === 'find-active')?.status).toBe('ACTIVE')
 })
@@ -106,6 +110,7 @@ test('加载错误能重试，畸形列表不挂载切换按钮，未知或非�
   expect(screen.queryByRole('button', { name: /切换到/ })).toBeNull()
   response = { items: [{ ...initial[2], metrics: { coverage: '0.95', calibration_gap_pp: -1 } }] }
   fireEvent.click(screen.getByRole('button', { name: '重试' }))
+  await openHistory()
   await screen.findByRole('heading', { name: 'find-candidate' })
   expect(screen.getAllByText('格式无效')).toHaveLength(2)
 })
@@ -116,13 +121,14 @@ test.each([403, 409, 500])('切换 HTTP %s 保留确认与输入，不显示成�
     ? Response.json({ type: 'about:blank', title: '切换失败', code: 'INTERNAL', detail: '服务端拒绝本次切换。', trace_id: 'model-error' }, { status })
     : Response.json({ items: initial }))
   renderOps()
+  await openHistory()
   fireEvent.click(await screen.findByRole('button', { name: '切换到 find-candidate' }))
   confirmForm()
   fireEvent.click(screen.getByRole('button', { name: '确认切换模型' }))
   await screen.findByRole('alert')
   expect(screen.getByRole<HTMLInputElement>('textbox', { name: '模型切换理由' }).value).toBe('核对校准后切换')
   expect(screen.getByRole<HTMLInputElement>('checkbox').checked).toBe(true)
-  expect(screen.queryByText(/服务端已确认切换至/)).toBeNull()
+  expect(screen.queryByText(/已切换至/)).toBeNull()
   await waitFor(() => expect(screen.getByRole<HTMLButtonElement>('button', { name: '确认切换模型' }).disabled).toBe(false))
 })
 
@@ -130,7 +136,7 @@ test('同一模型族多个生效版本拒绝展示可切换列表', async () =>
   session()
   vi.stubGlobal('fetch', async () => Response.json({ items: initial.map((model) => model.model_version === 'find-candidate' ? { ...model, status: 'ACTIVE' } : model) }))
   renderOps()
-  expect((await screen.findByRole('alert')).textContent).toContain('同一模型族存在多个生效版本')
+  expect((await screen.findByRole('alert')).textContent).toContain('同类模型存在多个运行版本')
   expect(screen.queryByRole('button', { name: /切换到/ })).toBeNull()
 })
 
@@ -145,6 +151,7 @@ test('失败后修改理由是新操作，必须使用新幂等键', async () =>
     return Response.json({ items: initial })
   })
   renderOps()
+  await openHistory()
   fireEvent.click(await screen.findByRole('button', { name: '切换到 find-candidate' }))
   confirmForm()
   fireEvent.click(screen.getByRole('button', { name: '确认切换模型' }))
