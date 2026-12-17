@@ -45,3 +45,9 @@ seatwise:
     walking-minutes:
       zn_east: 4
       zn_north: 7
+      "[Ångdomen]": 3
+      "[KTH Library]": 5
+      "[Newton]": 7
+      "[North Gallery]": 4
+      "[South Gallery]": 6
+      "[South-East Gallery]": 8

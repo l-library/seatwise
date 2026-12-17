@@ -14,6 +14,37 @@
 
 数据侧：需求侧用 HKUST 图书馆 WiFi 使用统计（2014-02 至 2022-05，CC0），占用侧用 KTH 图书馆区域占用（2024-12 至 2025-07，仅课程内方法验证，不随仓库分发）。缺预约与签到记录，爽约率与停留时长用假设区间，可迁移比例 θ 是唯一未标定参数。
 
+## 一键演示
+
+准备Docker Compose和Python 3，然后在仓库根运行：
+
+```bash
+python scripts/demo.py up
+```
+
+打开 <http://127.0.0.1:8081>。账号为 `student`、`student2`、`admin`、`operator`，密码均为 `demo`。演示使用独立项目和数据卷；原有8080服务及其数据保留。
+
+| 身份 | 从哪里开始 | 可以看到什么 |
+|---|---|---|
+| 学生 `student` | 找座、信用 | 一层满员，可换区预约或加入候补；查看计分规则与申诉 |
+| 学生 `student2` | 我的预约 | 签到、暂离、返回与离座；释放座位后可自动通知候补 |
+| 管理员 `admin` | 运营看板、政策模拟 | 28天区域利用差异与空置损失，签到宽限期30→60分钟对比，保存政策草稿 |
+| 运维 `operator` | 模型运维、开关与告警 | 当前模型、上一稳定版本、发布及回滚、开关与监测状态 |
+
+签到使用正常签名校验；将以下预约号替换成启动命令输出的student2预约号，生成座位码：
+
+```bash
+python scripts/demo.py code bkg_170435
+```
+
+重置演示场景与日期使用一条命令，只重建 `seatwise-demo` 的专用卷：
+
+```bash
+python scripts/demo.py reset --confirm seatwise-demo
+```
+
+演示装入三层场馆、底图标点和28天预约事件；报表、预测及模拟由正常任务和API生成。mock与训练模型共用ONNX加载、打分、发布校验及回滚路径。
+
 ## 架构（DESIGN 2、3）
 
 模块化单体：api 内按业务能力分 booking / credit / policy / insight / prediction 五个模块，加 identity 与 audit；worker 跑超时释放、指标聚合与漂移检测；ml 离线训练并导出 ONNX 工件，api 用 ONNX Runtime 打分。
@@ -72,7 +103,7 @@ seatwise/
 ## 文档
 
 - [PLAN.md](PLAN.md)：四周实现计划，按周拆任务与验收口径
-- [docs/SRS.md](docs/SRS.md)：需求基线 v3，唯一需求来源
+- [docs/SRS.md](docs/SRS.md)：需求基线 v7，唯一需求来源
 - [docs/DESIGN.md](docs/DESIGN.md)：设计正文，含 ADR-1～9 与开放问题
 - [docs/evidence/](docs/evidence/)：实测数字、复现口径与已知限制
 - [docs/uml/](docs/uml/) 与 [docs/svg/](docs/svg/)：图源与渲染
@@ -120,11 +151,22 @@ docker compose down
 
 `down` 保留数据库数据；**不要添加 `-v`，否则会删除数据库卷**。已有数据库初始化后，修改 `.env` 不会自动修改库内账号密码，需要同步轮换数据库凭据，不能靠删卷解决。源码修改后重新执行带 `--build` 的启动命令；模型文件更新不需要重建镜像。
 
+## 发布检查
+
+对准备发布的Compose项目执行只读检查，项目名与环境文件需显式指定：
+
+```bash
+python scripts/demo.py check-release --project seatwise --env-file .env
+python -m unittest discover -s scripts -p test_demo.py
+```
+
+发布检查阻止验收区域、`DEMO-`座位名、内部测试政策说明、`-test`模型及默认演示密码进入发布数据。mock模型不按名称排除。验收使用独立Compose项目；生产卷不承载验收写入，默认账号密码须轮换。
+
 ## 风险与对策（DESIGN 2.5）
 
 | 风险 | 缓解 |
 |---|---|
-| WiFi 人数 ≠ 座位占用 | 只做需求侧口径，界面标"代理口径"，不参与占用率 |
+| WiFi 人数 ≠ 座位占用 | 只做需求侧口径；代理推断使用“估算”指标名，来源可查 |
 | θ 未标定 | 三档情景只给区间；G4 闸门未通过不放超额准入 |
 | 需求结构漂移（2020 年降至常态 1/5） | 滚动 MAE、份额位移、端口失联三条触发重训与回滚 |
 | 预测账号误写业务表 | 数据库权限 + "预测账号写业务表应全部被拒"的验收用例 |
