@@ -6,6 +6,10 @@ export function shanghaiToday() {
   return new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai', dateStyle: 'short' }).format(new Date())
 }
 
+export function utcToday() {
+  return new Date().toISOString().slice(0, 10)
+}
+
 export function displayDate(value: string) {
   const date = new Date(value)
   return Number.isNaN(date.valueOf()) ? value : new Intl.DateTimeFormat('sv-SE', {

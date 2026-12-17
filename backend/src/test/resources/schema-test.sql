@@ -355,6 +355,34 @@ JOIN seat s ON s.id = b.seat_id
 GROUP BY s.zone_id, b.slot_start
 HAVING COUNT(DISTINCT b.user_id) >= 5;
 
+CREATE VIEW v_simulation_booking_events AS
+SELECT b.id AS booking_id,
+       RAWTOHEX(HASH('SHA-256', b.user_id)) AS user_ref,
+       s.zone_id AS zone_id,
+       b.slot_start AS slot_start,
+       b.slot_end AS slot_end,
+       b.state AS state,
+       b.settle_reason AS settle_reason,
+       b.created_at AS created_at,
+       e.event AS event_name,
+       e.at AS event_at,
+       e.id AS event_id
+FROM booking b
+JOIN seat s ON s.id = b.seat_id
+LEFT JOIN booking_event e ON e.booking_id = b.id
+    AND e.event IN ('STATE_IN_USE', 'STATE_AWAY', 'STATE_FINISHED',
+                    'STATE_NO_SHOW', 'STATE_CANCELLED')
+WHERE b.state <> 'CANCELLED';
+
+CREATE VIEW v_simulation_zone_capacity AS
+SELECT z.id AS zone_id,
+       COALESCE(SUM(CASE WHEN s.status = 'ACTIVE' THEN 1 ELSE 0 END), 0) AS active_seats,
+       TIMESTAMPDIFF(MINUTE, z.open_from, z.open_to) AS open_minutes
+FROM zone z
+LEFT JOIN seat s ON s.zone_id = z.id
+WHERE z.status = 'ACTIVE'
+GROUP BY z.id, z.open_from, z.open_to;
+
 CREATE TABLE auth_user (
     id VARCHAR(64) PRIMARY KEY,
     username VARCHAR(64) NOT NULL UNIQUE,

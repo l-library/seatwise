@@ -1,15 +1,16 @@
 package com.seatwise.policy;
 
-import static org.hamcrest.Matchers.lessThan;
+import static org.hamcrest.Matchers.closeTo;
+import static org.hamcrest.Matchers.containsString;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.sql.Date;
-import java.util.Map;
+import java.sql.Timestamp;
+import java.time.LocalDate;
+import java.time.ZoneOffset;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -34,6 +35,8 @@ import tools.jackson.databind.ObjectMapper;
 class SimulationHttpTest {
 
     private static final String TOKEN = "Bearer ADMIN:admin-1";
+    private static final LocalDate FROM = LocalDate.of(2026, 12, 1);
+    private static final LocalDate TO = LocalDate.of(2026, 12, 2);
     private static final String FULL_POLICY = """
             {"grace_period_minutes":30,"away_timeout_minutes":30,
              "max_booking_minutes":{"single":240,"daily":480},"credit_threshold":60,
@@ -54,16 +57,17 @@ class SimulationHttpTest {
 
     @BeforeEach
     void setUp() throws Exception {
+        jdbc.update("DELETE FROM booking_event");
+        jdbc.update("DELETE FROM booking");
+        jdbc.update("DELETE FROM seat");
+        jdbc.update("DELETE FROM zone");
         jdbc.update("DELETE FROM simulation_report");
-        jdbc.update("DELETE FROM simulation_history_log");
         jdbc.update("DELETE FROM policy_version");
         jdbc.update("""
                 INSERT INTO policy_version
                     (version, params, status, effective_at, operator, reason)
                 VALUES (2, ?, 'ACTIVE', CURRENT_TIMESTAMP, 'system', 'demo')
                 """, FULL_POLICY);
-        Map<?, ?> report = new ObjectMapper().readValue(
-                Files.readString(Path.of("../ml/artifacts/kth_30_60_simulation.json")), Map.class);
         jdbc.update("""
                 INSERT INTO simulation_report
                     (simulation_id, baseline_policy_version, candidate_params, window_from,
@@ -72,127 +76,182 @@ class SimulationHttpTest {
                 VALUES (?, 2, ?, ?, ?, 'DONE', FALSE, ?, ?, ?, ?, 'offline-demo')
                 """, "sim_demo_30_60", "{\"grace_period_minutes\":60}",
                 Date.valueOf("2025-05-05"), Date.valueOf("2025-06-02"),
-                new ObjectMapper().writeValueAsString(report.get("results")),
-                new ObjectMapper().writeValueAsString(report.get("data_notes")),
-                report.get("coverage"), report.get("model_version"));
+                new ObjectMapper().writeValueAsString(java.util.List.of(java.util.Map.of(
+                        "key", "waste_seat_minutes", "baseline", 10, "candidate", 9,
+                        "delta", -1, "unit", "seat_minutes", "confidence", "MEDIUM"))),
+                "[\"legacy demo\"]", 0.999256, "kth-demo-2026w51");
+        jdbc.update("INSERT INTO zone (id, name, open_from, open_to, capacity, status) "
+                + "VALUES ('zone-a', 'Test Zone', TIME '00:00:00', TIME '23:59:00', 48, 'ACTIVE')");
+        for (int seat = 1; seat <= 48; seat++) {
+            jdbc.update("""
+                    INSERT INTO seat (id, zone_id, label, status)
+                    VALUES (?, 'zone-a', ?, 'ACTIVE')
+                    """, seat, "A-" + seat);
+        }
     }
 
     @Test
-    void legacyDemoDatesRunReplayAndExposeAvailableHistory() throws Exception {
-        jdbc.update("""
-                INSERT INTO simulation_history_log
-                    (slot_start, zone_id, capacity, occupied, sample_count, source)
-                VALUES (TIMESTAMP '2025-05-05 10:00:00', 'KTH Library', 100, 50, 5, 'CAMPUS')
-                """);
-        mockMvc.perform(get("/api/v1/admin/simulations/window").header("Authorization", TOKEN))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.from").value("2025-05-05"))
-                .andExpect(jsonPath("$.to").value("2025-05-06"));
-        mockMvc.perform(post("/api/v1/admin/simulations")
-                        .header("Authorization", TOKEN).contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {"baseline":"current","candidate_params":{"grace_period_minutes":60},
-                                 "window":{"from":"2025-05-05","to":"2025-06-02"}}
-                                """))
-                .andExpect(status().isAccepted()).andExpect(jsonPath("$.status").value("DONE"));
-        String id = jdbc.queryForObject("SELECT simulation_id FROM simulation_report "
-                + "WHERE simulation_id <> 'sim_demo_30_60'", String.class);
-        mockMvc.perform(get("/api/v1/admin/simulations/" + id).header("Authorization", TOKEN))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.results.length()").value(4))
-                .andExpect(jsonPath("$.direction_only").value(true));
-    }
-
-    @Test
-    void historyWindowIsEmptyAndRestrictedToAdministrators() throws Exception {
+    void emptyHistoryWindowIsEmptyAndRestrictedToAdministrators() throws Exception {
+        jdbc.update("DELETE FROM seat");
+        jdbc.update("DELETE FROM zone");
         mockMvc.perform(get("/api/v1/admin/simulations/window").header("Authorization", TOKEN))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.from").isEmpty())
                 .andExpect(jsonPath("$.to").isEmpty());
         mockMvc.perform(get("/api/v1/admin/simulations/window")
                         .header("Authorization", "Bearer STUDENT:student"))
                 .andExpect(status().isForbidden());
+        mockMvc.perform(post("/api/v1/admin/simulations")
+                        .header("Authorization", "Bearer OPERATOR:operator")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"baseline":"current",
+                                 "candidate_params":{"grace_period_minutes":10},
+                                 "window":{"from":"2026-12-01","to":"2026-12-02"}}
+                                """))
+                .andExpect(status().isForbidden());
     }
 
     @Test
-    void unsupportedCandidateReturnsBadRequest() throws Exception {
+    void replayUsesRecordedBookingEventsAndReReadsLiveHistoryOnRerun() throws Exception {
+        seedBooking(1, "reader-a", 1, "2026-12-01 00:00:00",
+                "2026-12-01 01:00:00", "FINISHED", "2026-11-30 23:00:00");
+        seedEvent(1, "STATE_IN_USE", "2026-12-01 00:15:00");
+        seedEvent(1, "STATE_FINISHED", "2026-12-01 01:00:00");
+
+        mockMvc.perform(get("/api/v1/admin/simulations/window").header("Authorization", TOKEN))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.from").value("2026-12-01"))
+                .andExpect(jsonPath("$.to").value("2026-12-02"));
+        String request = """
+                {"baseline":"current","candidate_params":{"grace_period_minutes":10},
+                 "window":{"from":"2026-12-01","to":"2026-12-02"}}
+                """;
+        mockMvc.perform(post("/api/v1/admin/simulations")
+                        .header("Authorization", TOKEN)
+                        .contentType(MediaType.APPLICATION_JSON).content(request))
+                .andExpect(status().isAccepted()).andExpect(jsonPath("$.status").value("DONE"));
+        String firstId = jdbc.queryForObject("SELECT simulation_id FROM simulation_report "
+                + "WHERE simulation_id <> 'sim_demo_30_60'", String.class);
+        mockMvc.perform(get("/api/v1/admin/simulations/" + firstId)
+                        .header("Authorization", TOKEN))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("DONE"))
+                .andExpect(jsonPath("$.direction_only").value(false))
+                .andExpect(jsonPath("$.model_version").value("booking-replay-v1"))
+                .andExpect(jsonPath("$.coverage").value(1.0))
+                .andExpect(jsonPath("$.results.length()").value(4))
+                .andExpect(jsonPath("$.results[?(@.key=='effective_utilization')].baseline")
+                        .value(org.hamcrest.Matchers.contains(closeTo(0.000651, 1e-9))))
+                .andExpect(jsonPath("$.results[?(@.key=='missed_check_in_rate')].baseline")
+                        .value(org.hamcrest.Matchers.contains(0.0)))
+                .andExpect(jsonPath("$.results[?(@.key=='missed_check_in_rate')].candidate")
+                        .value(org.hamcrest.Matchers.contains(1.0)));
+
+        seedBooking(2, "reader-b", 2, "2026-12-01 02:00:00",
+                "2026-12-01 03:00:00", "FINISHED", "2026-11-30 23:00:00");
+        seedEvent(2, "STATE_IN_USE", "2026-12-01 02:00:00");
+        seedEvent(2, "STATE_FINISHED", "2026-12-01 03:00:00");
+        mockMvc.perform(post("/api/v1/admin/simulations")
+                        .header("Authorization", TOKEN)
+                        .contentType(MediaType.APPLICATION_JSON).content(request))
+                .andExpect(status().isAccepted()).andExpect(jsonPath("$.status").value("DONE"));
+        String secondId = jdbc.queryForObject("SELECT simulation_id FROM simulation_report "
+                + "WHERE simulation_id NOT IN ('sim_demo_30_60', ?)", String.class, firstId);
+        mockMvc.perform(get("/api/v1/admin/simulations/" + secondId)
+                        .header("Authorization", TOKEN))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.results[?(@.key=='missed_check_in_rate')].baseline")
+                        .value(org.hamcrest.Matchers.contains(0.0)))
+                .andExpect(jsonPath("$.results[?(@.key=='missed_check_in_rate')].candidate")
+                        .value(org.hamcrest.Matchers.contains(0.5)));
+        mockMvc.perform(get("/api/v1/admin/simulations/sim_demo_30_60")
+                        .header("Authorization", TOKEN))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("DONE"));
+    }
+
+    @Test
+    void emptyHistoryCreatesFailedTaskWithLocalizedReasonAndNoLegacyFallback() throws Exception {
         mockMvc.perform(post("/api/v1/admin/simulations")
                         .header("Authorization", TOKEN)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {"baseline":"current",
                                  "candidate_params":{"grace_period_minutes":45},
-                                 "window":{"from":"2025-05-05","to":"2025-06-02"}}
-                                """))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
-    }
-
-    @Test
-    void unknownCandidateKeyReturnsBadRequest() throws Exception {
-        mockMvc.perform(post("/api/v1/admin/simulations")
-                        .header("Authorization", TOKEN)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {"baseline":"current",
-                                 "candidate_params":{"grace_period_minutes":60,
-                                                      "away_timeout_minutes":20},
-                                 "window":{"from":"2025-05-05","to":"2025-06-01"}}
-                                """))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
-    }
-
-    @Test
-    void validOnlineRequestWithoutLogsCreatesFailedTask() throws Exception {
-        mockMvc.perform(post("/api/v1/admin/simulations")
-                        .header("Authorization", TOKEN)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {"baseline":"current",
-                                 "candidate_params":{"grace_period_minutes":60},
-                                 "window":{"from":"2025-05-05","to":"2025-06-01"}}
+                                 "window":{"from":"2026-12-01","to":"2026-12-02"}}
                                 """))
                 .andExpect(status().isAccepted())
                 .andExpect(jsonPath("$.status").value("FAILED"));
-
         String simulationId = jdbc.queryForObject(
                 "SELECT simulation_id FROM simulation_report WHERE status = 'FAILED'",
                 String.class);
         mockMvc.perform(get("/api/v1/admin/simulations/" + simulationId)
                         .header("Authorization", TOKEN))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.status").value("FAILED"))
-                .andExpect(jsonPath("$.results.length()").value(0));
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("FAILED"))
+                .andExpect(jsonPath("$.results.length()").value(0))
+                .andExpect(jsonPath("$.data_notes[0]", containsString("调整日期区间")));
     }
 
     @Test
-    void supportedCandidateRunsOnlineReplayWhenKthFakeLogsExist() throws Exception {
-        jdbc.update("""
-                INSERT INTO simulation_history_log
-                    (slot_start, zone_id, capacity, occupied, sample_count, source)
-                VALUES (TIMESTAMP '2025-05-05 10:00:00', 'KTH Library',
-                        100.0, 50.0, 1, 'KTH_FAKE')
-                """);
-
+    void unsupportedAndInvalidCandidateParametersReturnBadRequest() throws Exception {
         mockMvc.perform(post("/api/v1/admin/simulations")
                         .header("Authorization", TOKEN)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {"baseline":"current",
-                                 "candidate_params":{"grace_period_minutes":60},
-                                 "window":{"from":"2025-05-05","to":"2025-06-01"}}
+                                 "candidate_params":{"grace_period_minutes":10,
+                                                      "credit_threshold":70},
+                                 "window":{"from":"2026-12-01","to":"2026-12-02"}}
                                 """))
-                .andExpect(status().isAccepted())
-                .andExpect(jsonPath("$.status").value("DONE"));
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"))
+                .andExpect(jsonPath("$.detail", containsString("max_booking_minutes.single")))
+                .andExpect(jsonPath("$.detail", containsString("max_booking_minutes.daily")));
+        mockMvc.perform(post("/api/v1/admin/simulations")
+                        .header("Authorization", TOKEN)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"baseline":"current",
+                                 "candidate_params":{"away_timeout_minutes":61},
+                                 "window":{"from":"2026-12-01","to":"2026-12-02"}}
+                                """))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+        LocalDate today = LocalDate.now(ZoneOffset.UTC);
+        mockMvc.perform(post("/api/v1/admin/simulations")
+                        .header("Authorization", TOKEN)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"baseline":"current",
+                                 "candidate_params":{"grace_period_minutes":45},
+                                 "window":{"from":"%s","to":"%s"}}
+                                """.formatted(today.minusDays(1), today.plusDays(1))))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+        mockMvc.perform(post("/api/v1/admin/simulations")
+                        .header("Authorization", TOKEN)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"baseline":"current",
+                                 "candidate_params":{"grace_period_minutes":30},
+                                 "window":{"from":"2026-12-01","to":"2026-12-02"}}
+                                """))
+                .andExpect(status().isBadRequest());
+    }
 
-        String simulationId = jdbc.queryForObject(
-                "SELECT simulation_id FROM simulation_report WHERE status = 'DONE' "
-                        + "AND simulation_id <> 'sim_demo_30_60'", String.class);
-        mockMvc.perform(get("/api/v1/admin/simulations/" + simulationId)
-                        .header("Authorization", TOKEN))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.status").value("DONE"))
-                .andExpect(jsonPath("$.results.length()").value(4))
-                .andExpect(jsonPath("$.direction_only").value(true))
-                .andExpect(jsonPath("$.results[1].delta").value(lessThan(0.0)));
+    private void seedBooking(long id, String userId, long seatId, String start, String end,
+            String state, String createdAt) {
+        jdbc.update("""
+                INSERT INTO booking
+                    (id, user_id, seat_id, slot_start, slot_end, state, policy_version,
+                     grace_period_minutes, check_in_deadline, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, 2, 30, ?, ?, ?)
+                """, id, userId, seatId, Timestamp.valueOf(start), Timestamp.valueOf(end), state,
+                Timestamp.valueOf(Timestamp.valueOf(start).toLocalDateTime().plusMinutes(30)),
+                Timestamp.valueOf(createdAt), Timestamp.valueOf(end));
+    }
+
+    private void seedEvent(long bookingId, String event, String at) {
+        jdbc.update("""
+                INSERT INTO booking_event (booking_id, event, actor, at)
+                VALUES (?, ?, 'worker', ?)
+                """, bookingId, event, Timestamp.valueOf(at));
     }
 }

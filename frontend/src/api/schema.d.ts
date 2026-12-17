@@ -1016,12 +1016,14 @@ export interface paths {
         put?: never;
         /**
          * 发起政策模拟
-         * @description 当前已实现 KTH 30→60 离线演示路径：baseline=current、candidate_params.grace_period_minutes=60、
-         *     window=2025-05-05..2025-06-02 时返回预置 simulation_id=sim_demo_30_60 与 status=DONE；
-         *     当前仅支持当前政策宽限期 30 → 候选 60 的在线路径；该路径使用 simulation_history_log
-         *     中的 KTH 假日志重放，有数据时写入 DONE 报告，无数据时写入 FAILED 任务。
-         *     不支持的候选参数或宽限值返回 400。执行是同步的，成功受理返回 202、simulation_id 与轮询间隔。
-         *     模拟结果只写 simulation_report，不生效；生效只能走 activate（DESIGN 4.2）。
+         * @description 按所选历史窗口重放已记录的预约、状态事件与区域容量，比较当前生效政策（baseline=current）与叠加
+         *     candidate_params 后的候选政策。candidate_params 只提交要改的键，仅支持
+         *     grace_period_minutes（5..60）、away_timeout_minutes（5..60）、
+         *     max_booking_minutes.single（30..240）、max_booking_minutes.daily（60..720）；
+         *     至少一项须与当前生效政策不同，其他键、非整数或超范围返回 400 VALIDATION_FAILED。
+         *     窗口 from<to、最长 93 天，to 为右开边界且不得晚于 UTC 今日。所选窗口无预约历史时写入
+         *     FAILED 任务并在 data_notes 说明可操作原因。执行是同步的，受理返回 202、simulation_id
+         *     与轮询间隔；结果只写 simulation_report，不生效，生效只能走治理政策确认流程（DESIGN 4.2）。
          */
         post: operations["createSimulation"];
         delete?: never;
@@ -1039,7 +1041,7 @@ export interface paths {
         };
         /**
          * 模拟结果
-         * @description direction_only=true 表示数据不足，只给方向不给数值；当前 demo 报告为 KTH 合成行为层的 MEDIUM 置信度场景。
+         * @description 读取模拟任务及结果。DONE 返回基线、候选与四个由历史重放计算出的指标；FAILED 的 data_notes 说明原因（如所选日期无预约记录）。direction_only 为兼容保留字段，新任务恒为 false；历史 DONE 报告仍可读取。
          */
         get: operations["getSimulation"];
         put?: never;
@@ -1059,7 +1061,7 @@ export interface paths {
         };
         /**
          * 上线前后归因
-         * @description 只做上线前后对比，不做 DID 的平行趋势检验，结论标注为方向性（method=before_after, causal_claim=false）。当前实现读取已存 KTH 演示模拟报告的前后对比，不代表上线后实测； from/to 必须成对出现且 from < to，都不传时取该政策版本最新 DONE 报告。
+         * @description 只做上线前后对比，不做 DID 的平行趋势检验，结论标注为方向性（method=before_after, causal_claim=false）。当前实现读取已存模拟报告中的基线/候选对比，不代表上线后实测； from/to 必须成对出现且 from < to，都不传时取该政策版本最新 DONE 报告。
          */
         get: operations["attribution"];
         put?: never;
@@ -1819,8 +1821,44 @@ export interface components {
             size: number;
             total: number;
         };
+        /** @description 草稿只提交要修改的单次/单日上限，未提交的项继承当前生效版本。 */
+        BookingLimitsDraft: {
+            /**
+             * @description 单次预约时长上限（分钟）。
+             * @example 90
+             */
+            single?: number;
+            /**
+             * @description 当日累计时长上限（分钟）。
+             * @example 300
+             */
+            daily?: number;
+        };
+        /** @description 草稿至少提交一项参数，其余键（含未给出的上限项）继承当前生效版本。 */
+        PolicyDraftParams: {
+            /** @example 20 */
+            grace_period_minutes?: number;
+            /** @example 30 */
+            away_timeout_minutes?: number;
+            max_booking_minutes?: components["schemas"]["BookingLimitsDraft"];
+            /** @example 60 */
+            credit_threshold?: number;
+            /** @example 0.05 */
+            oversell_ratio_max?: number;
+            /** @example 20 */
+            waitlist_capacity_per_slot?: number;
+            /** @example 10 */
+            waitlist_confirm_timeout_minutes?: number;
+            credit_priority_tiers?: components["schemas"]["CreditPriorityTier"][];
+            /** @example 120 */
+            peak_rotation_interval_minutes?: number;
+            /** @description 计分规则整数分值，以 GET /credit/rules 的 code 为白名单；未提交的规则值继承当前生效版本。草稿不改变生效规则。 */
+            credit_rule_deltas?: {
+                [key: string]: number;
+            };
+        };
         PolicyDraftRequest: {
-            params: components["schemas"]["PolicyParams"];
+            params: components["schemas"]["PolicyDraftParams"];
             reason: string;
         };
         PolicyDraftResponse: {
@@ -1982,17 +2020,37 @@ export interface components {
             to: string;
             reason: string;
         };
+        /** @description 仅提交要覆盖当前生效政策的参数；四项之外的键会被拒绝。至少一项须产生实际变化。 */
+        SimulationCandidateParams: {
+            /** @description 候选签到宽限期（分钟），默认当前生效值。 */
+            grace_period_minutes?: number;
+            /** @description 候选暂离超时（分钟），默认当前生效值。 */
+            away_timeout_minutes?: number;
+            /** @description 候选预约时长上限，可只提交 single 或 daily；未提交的键继承当前生效值。 */
+            max_booking_minutes?: {
+                /** @description 单次预约时长上限（分钟）。 */
+                single?: number;
+                /** @description 当日累计预约时长上限（分钟）。 */
+                daily?: number;
+            };
+        };
         SimulationCreateRequest: {
-            candidate_params: components["schemas"]["PolicyParams"];
+            candidate_params: components["schemas"]["SimulationCandidateParams"];
             /**
              * @example current
              * @enum {string}
              */
             baseline: "current";
             window: {
-                /** Format: date */
+                /**
+                 * Format: date
+                 * @description 起始日（UTC，含）。
+                 */
                 from: string;
-                /** Format: date */
+                /**
+                 * Format: date
+                 * @description 结束日（UTC，不含）；必须晚于 from、不晚于 UTC 今日，间隔最长 93 天。
+                 */
                 to: string;
             };
         };
@@ -2006,15 +2064,19 @@ export interface components {
             poll_after_seconds: number;
         };
         SimulationResultRow: {
-            /** @enum {string} */
-            key: "effective_utilization" | "waste_seat_minutes" | "find_seat_failure_rate" | "reject_rate";
+            /**
+             * @description effective_utilization 为实际在座分钟占区域容量分钟（启用座位数 × 开放分钟 × 窗口天数）的比例；
+             *     waste_seat_minutes 为容量分钟减实际在座分钟；missed_check_in_rate 为通过时长限值但未在宽限期内
+             *     签到的预约占比；rejected_booking_rate 为因单次或当日时长限值被拒的预约占比。
+             * @enum {string}
+             */
+            key: "effective_utilization" | "waste_seat_minutes" | "missed_check_in_rate" | "rejected_booking_rate";
             baseline: number;
             candidate: number;
+            /** @description candidate - baseline，四舍五入到 6 位小数。 */
             delta: number;
             /** @enum {string} */
-            unit?: "ratio" | "seat_minutes";
-            /** @enum {string} */
-            confidence?: "HIGH" | "MEDIUM" | "LOW";
+            unit: "ratio" | "seat_minutes";
         };
         Simulation: {
             simulation_id: string;
@@ -2034,8 +2096,9 @@ export interface components {
                 weeks?: number;
             };
             results: components["schemas"]["SimulationResultRow"][];
-            /** @description true 表示数据不足，只给方向不给数值（UC-14）。 */
+            /** @description 兼容保留字段，新任务恒为 false；数据不足时任务为 FAILED 而非隐藏数值。 */
             direction_only?: boolean;
+            /** @description 窗口内有预约记录的 UTC 日期占窗口天数比例（0..1）。 */
             coverage?: number;
             data_notes?: string[];
             model_version?: string | null;
@@ -4223,7 +4286,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description 已受理 */
+            /** @description 已受理（同步完成时 status 为 DONE 或 FAILED） */
             202: {
                 headers: {
                     Location?: string;

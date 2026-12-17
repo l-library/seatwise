@@ -6,6 +6,7 @@ import datetime as dt
 import hashlib
 import hmac
 import io
+import re
 from pathlib import Path
 import struct
 import tempfile
@@ -52,14 +53,20 @@ class DemoTest(unittest.TestCase):
             sql = list(demo.seed_sql(now))
         self.assertEqual(sql[0], "SET time_zone = '+00:00'; START TRANSACTION;")
         self.assertEqual(sql[-1], "COMMIT;")
-        replay = "".join(line for line in sql if line.startswith("INSERT INTO simulation_history_log"))
-        self.assertIn("2026-11-19 00:00:00", replay)
-        self.assertIn("2026-12-16 23:30:00", replay)
-        self.assertNotIn("2026-12-17", replay)
-        self.assertEqual(replay.count("演示场馆历史"), 28 * 48 * 3)
+        self.assertFalse(any(line.startswith("INSERT INTO simulation_history_log") for line in sql))
+        self.assertFalse(any(line.startswith("INSERT INTO simulation_report") for line in sql))
+        booking_sql = "\n".join(line for line in sql if line.startswith("INSERT INTO booking ("))
+        self.assertIn("'2026-11-19 00:00:00'", booking_sql)
+        self.assertIn("'2026-12-16 23:30:00'", booking_sql)
+        durations = set()
+        for start, end in re.findall(r"\(\d+,'[^']*',\d+,'([^']+)','([^']+)'", booking_sql):
+            durations.add(int((dt.datetime.fromisoformat(end) - dt.datetime.fromisoformat(start)).total_seconds() // 60))
+        self.assertEqual(durations, {30, 60, 90})
         model_deletes = [line for line in sql if line.startswith("DELETE FROM model_version")]
         self.assertEqual(model_deletes, ["DELETE FROM model_version WHERE model_version LIKE '%-test';"])
-        self.assertTrue(any("STATE_IN_USE" in line and "STATE_FINISHED" in line for line in sql))
+        replay = "".join(line for line in sql if line.startswith("INSERT INTO booking_event ("))
+        for event in ("BOOKING_CREATED", "STATE_IN_USE", "STATE_AWAY", "STATE_FINISHED", "STATE_NO_SHOW"):
+            self.assertIn(event, replay)
         self.assertTrue(any("'us_1002'" in line and "'PENDING_CHECKIN'" in line for line in sql))
         self.assertEqual(sum(line.count("'PENDING_CHECKIN'") for line in sql), 48)
         self.assertTrue(any("reserved_47" in line for line in sql))
