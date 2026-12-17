@@ -2,6 +2,9 @@ package com.seatwise.booking;
 
 import com.seatwise.common.IdempotencyService;
 import com.seatwise.common.ProblemException;
+import com.seatwise.credit.BookingCreditEntry;
+import java.util.List;
+import java.util.Map;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Component;
@@ -13,10 +16,15 @@ public class BookingResponseWriter {
 
     private final IdempotencyService idempotencyService;
     private final ObjectMapper objectMapper;
+    private final BookingEngineService bookingService;
 
-    public BookingResponseWriter(IdempotencyService idempotencyService, ObjectMapper objectMapper) {
+    public BookingResponseWriter(
+            IdempotencyService idempotencyService,
+            ObjectMapper objectMapper,
+            BookingEngineService bookingService) {
         this.idempotencyService = idempotencyService;
         this.objectMapper = objectMapper;
+        this.bookingService = bookingService;
     }
 
     public ResponseEntity<BookingController.BookingView> respond(
@@ -42,7 +50,11 @@ public class BookingResponseWriter {
                     .header("Idempotent-Replay", "true")
                     .body(body);
         }
-        BookingController.BookingView body = BookingController.view(result.booking());
+        BookingEngineService.BookingRecord booking = result.booking();
+        Map<Long, List<BookingCreditEntry>> creditEntries = bookingService
+                .creditEntriesForBookings(booking.userId(), List.of(booking.id()));
+        BookingController.BookingView body = BookingController.view(
+                booking, creditEntries.getOrDefault(booking.id(), List.of()));
         idempotencyService.saveResponse(
                 idempotencyKey,
                 firstStatus.value(),

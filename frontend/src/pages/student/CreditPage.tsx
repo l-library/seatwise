@@ -1,4 +1,5 @@
 import { useCallback, useState, type FormEvent } from 'react'
+import { useLocation } from 'react-router'
 import { apiGet, apiPost } from '../../api/client'
 import type { components } from '../../api/schema'
 import { authOptions } from '../../auth/session'
@@ -11,6 +12,7 @@ import { displayTime } from '../time'
 
 type Entry = components['schemas']['CreditLedgerEntry']
 type Reason = components['schemas']['AppealReasonType']
+type LinkLookup = { status: 'none' } | { status: 'found'; entry: Entry; page: number } | { status: 'missing' }
 function AppealForm({ entry, created }: { entry: Entry; created: (id: string) => void }) {
   const [validation, setValidation] = useState('')
   const write = useWrite()
@@ -46,6 +48,19 @@ async function loadPolicy(signal: AbortSignal) {
   if (threshold === undefined || !Number.isSafeInteger(threshold) || threshold < 0 || threshold > 100) throw new Error('预约规则读取失败，请重试。')
   return policy
 }
+async function findLedgerEntry(target: string, signal: AbortSignal): Promise<LinkLookup> {
+  let page = 0
+  let totalPages = 1
+  do {
+    signal.throwIfAborted()
+    const data = await apiGet('/credit/ledger', { ...authOptions(signal), query: { page: String(page) } })
+    const entry = data.items.find((item) => item.id === target)
+    if (entry) return { status: 'found', entry, page }
+    totalPages = Math.ceil(data.total / data.size)
+    page += 1
+  } while (page < totalPages)
+  return { status: 'missing' }
+}
 export default function CreditPage() {
   const [ledgerPage, setLedgerPage] = useState(0)
   const [appealPage, setAppealPage] = useState(0)
@@ -53,16 +68,45 @@ export default function CreditPage() {
   const [editing, setEditing] = useState('')
   const [selected, setSelected] = useState('')
   const [notice, setNotice] = useState('')
+  const [closedLink, setClosedLink] = useState('')
+  const [pageOverride, setPageOverride] = useState<{ linkKey: string; page: number } | null>(null)
+  const [linkRevision, setLinkRevision] = useState(0)
+  const location = useLocation()
+  const linkKey = `${location.search}${location.hash}`
+  const linkQuery = new URLSearchParams(location.search)
+  const linkTarget = linkQuery.get('entry')
+  const linkActive = Boolean(linkTarget) && location.hash.includes('credit-ledger')
   const reload = () => setRevision((value) => value + 1)
+  const retryLink = () => { setLinkRevision((value) => value + 1); reload() }
   const account = useQuery(loadAccount, revision)
   const policy = useQuery(loadPolicy, revision)
   const params = 'data' in policy ? policy.data.public_params : undefined
   const threshold = params?.credit_threshold
   const rules = useQuery(loadRules, revision)
-  const loadLedger = useCallback((signal: AbortSignal) => apiGet('/credit/ledger', { ...authOptions(signal), query: { page: String(ledgerPage) } }), [ledgerPage])
+  const resolveLink = useCallback((signal: AbortSignal) => {
+    const target = new URLSearchParams(location.search).get('entry')
+    if (!target || !linkActive) return Promise.resolve<LinkLookup>({ status: 'none' })
+    return findLedgerEntry(target, signal)
+  }, [linkActive, location.search])
+  const link = useQuery(resolveLink, linkRevision)
+  const linkResult = !link.loading && 'data' in link ? link.data : undefined
+  const linkFound = linkResult?.status === 'found' ? linkResult : undefined
+  const linkMissing = linkActive && linkResult?.status === 'missing'
+  const locatingLink = linkActive && link.loading
+  const overridePage = pageOverride?.linkKey === linkKey ? pageOverride.page : undefined
+  const activePage = overridePage ?? linkFound?.page ?? ledgerPage
+  const loadLedger = useCallback((signal: AbortSignal) => apiGet('/credit/ledger', { ...authOptions(signal), query: { page: String(activePage) } }), [activePage])
   const loadAppeals = useCallback((signal: AbortSignal) => apiGet('/appeals', { ...authOptions(signal), query: { page: String(appealPage) } }), [appealPage])
   const ledger = useQuery(loadLedger, revision)
   const appeals = useQuery(loadAppeals, revision)
+  const shownLinkedEntry = linkActive && !ledger.loading && 'data' in ledger
+    ? ledger.data.items.find((item) => item.id === linkTarget)
+    : undefined
+  const linkedEntry = linkActive ? (linkFound?.entry ?? shownLinkedEntry) : undefined
+  const highlighted = shownLinkedEntry?.id ?? ''
+  const activeEditing = editing || (linkedEntry && linkQuery.get('appeal') === '1'
+    && linkedEntry.appealable && !linkedEntry.reversal_of && closedLink !== linkKey ? linkedEntry.id : '')
+  const closeEditing = () => { setClosedLink(linkKey); setEditing('') }
   return <>
     <section className="sw-card">
       <h2 className="sw-title">信用账户</h2>
@@ -84,19 +128,26 @@ export default function CreditPage() {
     </section>
     <section className="sw-card" id="credit-ledger">
       <h2 className="sw-title">计分记录</h2>
-      {ledger.loading ? <p role="status">正在读取计分记录…</p> : 'error' in ledger ? <RequestError error={ledger.error} retry={reload} /> : <>
-        {!ledger.data.items.length && <p>暂无计分记录。</p>}
-        {ledger.data.items.map((entry) => <article className="space-y-2 border-t border-line py-3" key={entry.id}>
-          <h3 className="font-semibold text-heading">{entry.reversal_of ? creditReasons.APPEAL_REVERSAL : creditReasons[entry.reason_code] || '信用分调整'} · {entry.delta > 0 ? '+' : ''}{entry.delta} 分</h3>
-          {entry.description && <p className="sw-muted text-sm">{entry.description}</p>}
-          <p className="sw-muted text-sm">{displayTime(entry.occurred_at)} · 结算后 {entry.score_after} 分</p>
-          {entry.reversal_of && <p className="sw-muted text-sm">本次为申诉通过后退还的分值。</p>}
-          {entry.appealable && (editing === entry.id ? <AppealForm entry={entry} created={(id) => {
-            setEditing(''); setAppealPage(0); setSelected(id); setNotice('申诉已提交，可在我的申诉查看处理结果。'); reload()
-          }} /> : <button type="button" className="sw-button" disabled={Boolean(editing)} onClick={() => setEditing(entry.id)}>对此记录申诉</button>)}
-          {editing === entry.id && <button type="button" className="sw-button" onClick={() => setEditing('')}>关闭申诉表单</button>}
-        </article>)}
-        <Pagination {...ledger.data} change={(page) => { setEditing(''); setLedgerPage(page) }} />
+      {locatingLink ? <p role="status">正在查找对应的计分记录…</p> : linkActive && 'error' in link ? <RequestError error={link.error} retry={retryLink} /> : <>
+        {linkMissing && <p className="sw-error" role="alert">未找到对应的计分记录，请从下方记录中选择需要申诉的项目。</p>}
+        {ledger.loading ? <p role="status">正在读取计分记录…</p> : 'error' in ledger ? <RequestError error={ledger.error} retry={reload} /> : <>
+          {!ledger.data.items.length && <p>暂无计分记录。</p>}
+          {ledger.data.items.map((entry) => <article
+            className={`space-y-2 border-t border-line py-3 ${highlighted === entry.id ? 'rounded-lg bg-amber-50 px-3 ring-2 ring-amber-400' : ''}`}
+            key={entry.id}
+            data-highlighted={highlighted === entry.id ? 'true' : undefined}
+            aria-current={highlighted === entry.id ? 'true' : undefined}>
+            <h3 className="font-semibold text-heading">{entry.reversal_of ? creditReasons.APPEAL_REVERSAL : creditReasons[entry.reason_code] || '信用分调整'} · {entry.delta > 0 ? '+' : ''}{entry.delta} 分</h3>
+            {entry.description && <p className="sw-muted text-sm">{entry.description}</p>}
+            <p className="sw-muted text-sm">{displayTime(entry.occurred_at)} · 结算后 {entry.score_after} 分</p>
+            {entry.reversal_of && <p className="sw-muted text-sm">本次为申诉通过后退还的分值。</p>}
+            {entry.appealable && (activeEditing === entry.id ? <AppealForm entry={entry} created={(id) => {
+              closeEditing(); setAppealPage(0); setSelected(id); setNotice('申诉已提交，可在我的申诉查看处理结果。'); reload()
+            }} /> : <button type="button" className="sw-button" disabled={Boolean(activeEditing)} onClick={() => setEditing(entry.id)}>对此记录申诉</button>)}
+            {activeEditing === entry.id && <button type="button" className="sw-button" onClick={closeEditing}>关闭申诉表单</button>}
+          </article>)}
+          <Pagination {...ledger.data} change={(page) => { closeEditing(); setPageOverride({ linkKey, page }); setLedgerPage(page) }} />
+      </>}
       </>}
     </section>
     <section className="sw-card">

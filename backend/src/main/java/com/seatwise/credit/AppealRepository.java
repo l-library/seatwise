@@ -3,6 +3,9 @@ package com.seatwise.credit;
 import java.sql.PreparedStatement;
 import java.sql.Statement;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -76,6 +79,19 @@ public class AppealRepository {
     public Optional<Row> findById(long id) {
         List<Row> rows = jdbc.query(SELECT + " WHERE id = ?", MAPPER, id);
         return rows.stream().findFirst();
+    }
+
+    /** 批量读取某个学生这些账本条目的申诉，按创建时间倒序；调用方取每项第一条作为当前状态。 */
+    public List<Row> findByUserIdAndLedgerEntryIds(String userId, Collection<Long> ledgerEntryIds) {
+        if (ledgerEntryIds.isEmpty()) {
+            return List.of();
+        }
+        String placeholders = String.join(", ", Collections.nCopies(ledgerEntryIds.size(), "?"));
+        List<Object> args = new ArrayList<>();
+        args.add(userId);
+        args.addAll(ledgerEntryIds);
+        return jdbc.query(SELECT + " WHERE user_id = ? AND ledger_entry_id IN ("
+                + placeholders + ") ORDER BY created_at DESC, id DESC", MAPPER, args.toArray());
     }
 
     public List<Row> pageByUser(String userId, int limit, int offset) {

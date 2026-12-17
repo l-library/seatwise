@@ -3,6 +3,9 @@ package com.seatwise.credit;
 import java.sql.Timestamp;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.dao.DuplicateKeyException;
@@ -77,6 +80,35 @@ public class CreditLedgerRepository {
         Long count = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM credit_ledger WHERE reversal_of = ?", Long.class, entryId);
         return count != null && count > 0;
+    }
+
+    /**
+     * 批量读取某个学生若干预约的账本行（含冲正行）；既按 booking_id 直接匹配，
+     * 也纳入 reversal_of 指向这些预约原条目的冲正行，避免冲正行缺少 booking_id 时漏判。
+     */
+    public List<Row> findByUserIdAndBookingIds(String userId, Collection<String> bookingIds) {
+        if (bookingIds.isEmpty()) {
+            return List.of();
+        }
+        String placeholders = String.join(", ", Collections.nCopies(bookingIds.size(), "?"));
+        String sql = """
+                SELECT l.id, l.user_id, l.reason, l.rule_code, l.booking_id, l.policy_version,
+                       l.delta, l.reversal_of, l.description, l.at, 0 AS score_after
+                FROM credit_ledger l
+                WHERE l.user_id = ?
+                  AND (l.booking_id IN (%s)
+                       OR l.reversal_of IN (
+                           SELECT o.id FROM credit_ledger o
+                           WHERE o.user_id = ? AND o.booking_id IN (%s)
+                       ))
+                ORDER BY l.at DESC, l.id DESC
+                """.formatted(placeholders, placeholders);
+        List<Object> args = new ArrayList<>();
+        args.add(userId);
+        args.addAll(bookingIds);
+        args.add(userId);
+        args.addAll(bookingIds);
+        return jdbc.query(sql, MAPPER, args.toArray());
     }
 
     public List<Row> page(String userId, int limit, int offset) {

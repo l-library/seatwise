@@ -14,6 +14,7 @@ import static org.mockito.Mockito.when;
 import com.seatwise.audit.AuditWriter;
 import com.seatwise.common.Auth;
 import com.seatwise.common.IdempotencyService;
+import com.seatwise.credit.AppealRepository;
 import com.seatwise.credit.CreditLedgerRepository;
 import com.seatwise.credit.CreditRule;
 import com.seatwise.credit.CreditRuleService;
@@ -41,7 +42,7 @@ class PolicyServiceTest {
     private final PolicyService service = new PolicyService(
             repository, idempotency, mock(AuditWriter.class), objectMapper, creditRuleService);
     private final CreditService creditService = new CreditService(
-            mock(CreditLedgerRepository.class), service, creditRuleService);
+            mock(CreditLedgerRepository.class), mock(AppealRepository.class), service, creditRuleService);
 
     @Test
     void missingRuleDeltasExposeAllDefaults() {

@@ -1410,6 +1410,29 @@ export interface components {
              */
             created_at: string;
             actions: components["schemas"]["BookingActions"];
+            /** @description 该预约在信用账本上的有效计分结果，按发生时间倒序；没有计分记录时为空数组。 冲正只追加账本条目，这里合并进原条目并标记 reversed=true，不单列冲正行； 该字段面向学生预约界面，不包含 policy_version。 */
+            credit_entries?: components["schemas"]["BookingCreditEntry"][];
+        };
+        /** @description 预约卡片展示的单条有效计分结果。id 为原始账本条目的标识；若发生申诉撤销， 同一 id 的 reversed=true，该条最终净分为 0，退回分值等于原始 delta 的绝对值。 */
+        BookingCreditEntry: {
+            /** @example cle_5531 */
+            id: string;
+            /** Format: date-time */
+            occurred_at: string;
+            reason_code: components["schemas"]["SettleReason"];
+            /**
+             * @description 原始记账分值（负数为扣分，正数为加分）；reversed=true 时该条最终净分为 0。
+             * @example -5
+             */
+            delta: number;
+            /** @example 超过宽限期未签到 */
+            description?: string;
+            /** @description 原条目是否已被冲正（例如申诉通过退分）；冲正行不单独出现在 credit_entries 中。 */
+            reversed: boolean;
+            /** @description 按服务端申诉规则该条目本身是否具备申诉资格；已冲正的条目为 false。已有申诉状态时界面按 appeal_status 展示并隐藏重复申诉入口。 */
+            appealable: boolean;
+            /** @description 该条目最近一次申诉的状态；没有申诉记录时为 null 或省略。 */
+            appeal_status?: components["schemas"]["AppealStatus"] | null;
         };
         BookingCreate: {
             /** @example st_17 */

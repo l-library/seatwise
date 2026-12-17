@@ -19,7 +19,8 @@ class CreditServiceTierTest {
     private final CreditLedgerRepository ledger = mock(CreditLedgerRepository.class);
     private final PolicyService policy = mock(PolicyService.class);
     private final CreditRuleService rules = mock(CreditRuleService.class);
-    private final CreditService service = new CreditService(ledger, policy, rules);
+    private final CreditService service = new CreditService(
+            ledger, mock(AppealRepository.class), policy, rules);
 
     CreditServiceTierTest() {
         when(policy.bookingPolicy()).thenReturn(policyWithTiers(

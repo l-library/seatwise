@@ -103,6 +103,28 @@ const missing = () => problem(404, 'NOT_FOUND', '未找到该资源。')
 const forbidden = () => problem(403, 'FORBIDDEN', '该账号无权访问此资源。')
 const score = (owner: string) => 100 + [...ledger.values()].reduce((sum, item) => sum + (item.owner === owner ? item.value.delta : 0), 0)
 const canAppeal = (entry: Entry) => entry.appealable && ![...ledger.values()].some(({ value }) => value.reversal_of === entry.id)
+function bookingView(booking: Booking): Booking {
+  const { credit_entries: _previous, ...rest } = booking
+  const reversed = new Set([...ledger.values()].flatMap(({ value }) => value.reversal_of ? [value.reversal_of] : []))
+  const creditEntries = [...ledger.values()]
+    .filter(({ value }) => value.booking_id === booking.id && !value.reversal_of)
+    .map(({ value }) => {
+      const latestAppeal = [...appeals.values()].filter(({ value: appeal }) => appeal.ledger_entry_id === value.id).at(-1)
+      const isReversed = reversed.has(value.id)
+      return {
+        id: value.id,
+        occurred_at: value.occurred_at,
+        reason_code: value.reason_code,
+        delta: value.delta,
+        ...(value.description === undefined ? {} : { description: value.description }),
+        reversed: isReversed,
+        appealable: value.appealable && !isReversed,
+        ...(latestAppeal ? { appeal_status: latestAppeal.value.status } : {}),
+      }
+    })
+    .reverse()
+  return { ...rest, credit_entries: creditEntries }
+}
 function listPage<T>(items: T[], search: URLSearchParams) {
   const page = Number(search.get('page') ?? 0)
   const size = Number(search.get('size') ?? 20)
@@ -201,7 +223,7 @@ function bookingWrite(owner: string, path: string, payload: Record<string, unkno
       slot, state: 'PENDING_CHECKIN', policy_version: activeVersion, created_at: now(), grace_period_minutes: grace,
       check_in_deadline: new Date(Date.parse(slot.start) + grace * 60_000).toISOString(), actions: actions('PENDING_CHECKIN') }
     bookings.set(value.id, { owner, value })
-    return json(value, 201)
+    return json(bookingView(value), 201)
   }
   const [, , bookingId, action] = path.split('/')
   const booking = bookings.get(bookingId)
@@ -227,7 +249,7 @@ function bookingWrite(owner: string, path: string, payload: Record<string, unkno
   if (!next) return problem(409, 'BOOKING_STATE_CONFLICT', '该操作不适用于当前预约状态。', { current_state: value.state })
   next.actions = actions(next.state)
   booking.value = next
-  return json(next)
+  return json(bookingView(next))
 }
 
 function appealWrite(owner: string, path: string, payload: Record<string, unknown>) {
@@ -603,10 +625,10 @@ function read(path: string, search: URLSearchParams, me: Session) {
     const open = venueOpen(facility, slot)
     return json<Schema['SeatMap']>({ zone: { id: zone.id, name: zone.name }, slot, quota: 1, seats: seats.map((seat) => seatView(seat, open, slot)) })
   }
-  if (path === '/bookings') return listPage([...bookings.values()].filter((item) => item.owner === owner).map(({ value }) => value).reverse(), search)
+  if (path === '/bookings') return listPage([...bookings.values()].filter((item) => item.owner === owner).map(({ value }) => bookingView(value)).reverse(), search)
   if (section === 'bookings' && part && !action) {
     const item = bookings.get(part)
-    return !item ? missing() : item.owner !== owner ? forbidden() : json(item.value)
+    return !item ? missing() : item.owner !== owner ? forbidden() : json(bookingView(item.value))
   }
   if (path === '/credit/account') {
     const value = score(owner)

@@ -4,6 +4,7 @@ import { Link } from 'react-router'
 import { apiGet, apiPost } from '../../api/client'
 import type { components } from '../../api/schema'
 import { authOptions } from '../../auth/session'
+import { creditReasons } from '../appealLabels'
 import Pagination from '../Pagination'
 import RequestError from '../RequestError'
 import { useQuery, useWrite } from '../requestState'
@@ -11,6 +12,7 @@ import { displayClock, displayDate } from '../time'
 import WaitlistSection from './WaitlistSection'
 
 type Booking = components['schemas']['Booking']
+type CreditEntry = NonNullable<Booking['credit_entries']>[number]
 type Action = 'check-in' | 'away' | 'return' | 'release' | 'cancel'
 const states: Record<Booking['state'], string> = {
   PENDING_CHECKIN: '待签到', IN_USE: '使用中', AWAY: '暂离', FINISHED: '已结束', NO_SHOW: '爽约', CANCELLED: '已取消',
@@ -20,12 +22,27 @@ const settle: Record<NonNullable<Booking['settle_reason']>, string> = {
   NO_SHOW: '超过签到宽限期，系统释放', FORCED_RELEASE: '管理员强制释放', USER_CANCEL: '本人取消预约',
 }
 
+function creditSummary(entry: CreditEntry) {
+  if (entry.reversed) {
+    if (entry.delta < 0) return `已纠正，退回 ${Math.abs(entry.delta)} 分`
+    if (entry.delta > 0) return `已纠正，扣回 ${entry.delta} 分`
+    return '已纠正'
+  }
+  if (entry.delta > 0) {
+    const reason = creditReasons[entry.reason_code]
+    return `本次计分：${reason ? `${reason} ` : ''}+${entry.delta} 分`
+  }
+  if (entry.delta === 0) return '本次计分：无加减分'
+  return `本次计分：${creditReasons[entry.reason_code] ?? '信用分调整'} ${entry.delta} 分`
+}
+
 function BookingCard({ initial, clock }: { initial: Booking; clock: number }) {
   const [booking, setBooking] = useState(initial)
   const [code, setCode] = useState('')
   const [invalid, setInvalid] = useState(false)
   const write = useWrite()
   const [lastAction, setLastAction] = useState<Action>()
+  const creditEntries = booking.credit_entries ?? []
   const beforeStart = clock < Date.parse(booking.slot.start)
 
   async function act(action: Action, seatCode?: string) {
@@ -36,7 +53,15 @@ function BookingCard({ initial, clock }: { initial: Booking; clock: number }) {
       return action === 'check-in' ? apiPost('/bookings/{booking_id}/check-in', { seat_code: seatCode ?? '' }, options)
         : apiPost(`/bookings/{booking_id}/${action}`, undefined, options)
     })
-    if (updated) setBooking(updated)
+    if (updated) {
+      setBooking(updated)
+      try {
+        const refreshed = await apiGet('/bookings/{booking_id}', { ...authOptions(), pathParams: { booking_id: booking.id } })
+        if (refreshed && refreshed.id === booking.id) setBooking(refreshed)
+      } catch {
+        // 计分信息已随操作响应返回；刷新失败时保留当前卡片内容。
+      }
+    }
   }
 
   function checkIn(event: FormEvent<HTMLFormElement>) {
@@ -51,7 +76,7 @@ function BookingCard({ initial, clock }: { initial: Booking; clock: number }) {
 
   return <article className="sw-card sw-booking-card" data-state={booking.state}>
     <div className="flex flex-wrap items-center justify-between gap-3">
-      <h3 className="flex min-w-0 items-start gap-2 text-base font-semibold break-words text-heading"><MapPin aria-hidden="true" size={21} className="mt-0.5 shrink-0 sw-muted" />{booking.zone.name} · {booking.seat.label}</h3>
+      <h3 className="flex min-w-0 items-start gap-2 text-base font-semibold break-words text-heading"><MapPin aria-hidden="true" size={21} className="mt-0.5 shrink-0 sw-muted" /><span>{booking.zone.name} {booking.seat.label}</span></h3>
       <span role="status" className="sw-badge" data-state={booking.state}><StateIcon aria-hidden="true" size={17} />{states[booking.state] ?? '处理中'}</span>
     </div>
     <div className="sw-muted flex flex-wrap gap-x-5 gap-y-2 text-sm">
@@ -61,6 +86,17 @@ function BookingCard({ initial, clock }: { initial: Booking; clock: number }) {
     </div>
     {booking.check_in_deadline && booking.state === 'PENDING_CHECKIN' && <p className="flex w-fit items-center gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900"><AlertTriangle aria-hidden="true" size={18} className="shrink-0" />签到窗口：{displayClock(booking.slot.start)} – {displayDate(booking.slot.start) !== displayDate(booking.check_in_deadline) && '次日 '}{displayClock(booking.check_in_deadline)}（逾期未签到将自动释放并按爽约规则计分）</p>}
     {booking.release_reason && <p className="sw-muted text-sm">管理员强制释放：{booking.release_reason}</p>}
+    <section className="space-y-2 rounded-lg border border-line bg-code p-3 text-sm" aria-label="本次计分">
+      <h4 className="font-semibold text-heading">本次计分</h4>
+      {creditEntries.length === 0 ? <p className="sw-muted">本次计分：无加减分</p> :
+        <ul className="space-y-2">{creditEntries.map((entry) => <li key={entry.id} className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <span className="font-medium text-heading">{creditSummary(entry)}</span>
+          {!entry.reversed && entry.appeal_status === 'OPEN' && <span>{entry.delta < 0 ? '该扣分正在申诉' : '该计分正在申诉'}</span>}
+          {!entry.reversed && entry.appeal_status === 'REJECTED' && <span>申诉未通过</span>}
+          {!entry.reversed && entry.appeal_status === 'REVERSED' && <span>申诉已通过</span>}
+          {entry.appealable && !entry.reversed && !entry.appeal_status && <Link className="sw-link" to={`/student/credit?entry=${encodeURIComponent(entry.id)}&appeal=1#credit-ledger`}>对此记录申诉</Link>}
+        </li>)}</ul>}
+    </section>
     {booking.settle_reason && <details className="rounded-lg bg-code p-3 text-sm">
       <summary>查看结束原因</summary>
       <div className="mt-2 space-y-1">
@@ -106,7 +142,7 @@ export default function BookingsPage() {
   return <section className="space-y-5">
     <div className="flex flex-wrap items-baseline gap-x-6 gap-y-1">
       <h2 className="sw-title">我的预约</h2>
-      {!result.loading && 'data' in result && <p className="sw-muted text-xs">共 {result.data.total} 条 · 本页 {result.data.items.length} 条</p>}
+      {!result.loading && 'data' in result && <p className="sw-muted text-xs">共 {result.data.total} 条预约，本页 {result.data.items.length} 条</p>}
     </div>
     {result.loading ? <p role="status">正在读取预约…</p> : 'error' in result ?
       <RequestError error={result.error} retry={() => setRevision((value) => value + 1)} /> : <>

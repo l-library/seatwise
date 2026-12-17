@@ -46,7 +46,7 @@ test('三次点击预约，单击打开我的预约，座位码签到和主动�
   expect(success.getByText(/请于 10:15 前到达座位完成签到（窗口 10:00–10:15）。.*逾期未签到将自动释放座位并记爽约（-5 分）。/)).toBeTruthy()
 
   fireEvent.click(screen.getByRole('link', { name: '我的预约' }))
-  const card = within((await screen.findAllByRole('heading', { name: '东区 · E-01' }))[0].closest('article')!)
+  const card = within((await screen.findAllByRole('heading', { name: '东区 E-01' }))[0].closest('article')!)
   expect(screen.queryByText(/演示码|演示\/mock/)).toBeNull()
   const code = card.getByRole<HTMLInputElement>('textbox', { name: '现场座位码' })
   expect(code.disabled).toBe(true)

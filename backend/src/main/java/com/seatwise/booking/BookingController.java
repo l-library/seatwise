@@ -7,6 +7,7 @@ import com.seatwise.common.PageResponse;
 import com.seatwise.common.ProblemException;
 import com.seatwise.common.PublicIds;
 import com.seatwise.common.Times;
+import com.seatwise.credit.BookingCreditEntry;
 import jakarta.servlet.http.HttpServletRequest;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
@@ -90,13 +91,17 @@ public class BookingController {
             @JsonProperty("check_in_deadline") String checkInDeadline,
             @JsonProperty("policy_version") int policyVersion,
             @JsonProperty("created_at") String createdAt,
-            ActionsView actions) {
+            ActionsView actions,
+            @JsonProperty("credit_entries")
+            @JsonInclude(JsonInclude.Include.NON_NULL) List<BookingCreditEntry> creditEntries) {
     }
 
     private final BookingEngineService service;
     private final BookingResponseWriter responseWriter;
 
-    public BookingController(BookingEngineService service, BookingResponseWriter responseWriter) {
+    public BookingController(
+            BookingEngineService service,
+            BookingResponseWriter responseWriter) {
         this.service = service;
         this.responseWriter = responseWriter;
     }
@@ -144,8 +149,15 @@ public class BookingController {
             HttpServletRequest request) {
         String userId = Auth.requireRole(request, Auth.Role.STUDENT).id();
         PageResponse<BookingEngineService.BookingRecord> bookings = service.listForUser(userId, page, size);
+        List<Long> bookingIds = bookings.items().stream()
+                .map(BookingEngineService.BookingRecord::id)
+                .toList();
+        Map<Long, List<BookingCreditEntry>> creditEntries =
+                service.creditEntriesForBookings(userId, bookingIds);
         return new PageResponse<>(
-                bookings.items().stream().map(BookingController::view).toList(),
+                bookings.items().stream()
+                        .map(booking -> view(booking, creditEntries.getOrDefault(booking.id(), List.of())))
+                        .toList(),
                 bookings.page(),
                 bookings.size(),
                 bookings.total());
@@ -177,7 +189,11 @@ public class BookingController {
         BookingEngineService.BookingRecord booking = user.role() == Auth.Role.ADMIN
                 ? service.getBooking(id)
                 : service.getForUser(id, user.id());
-        return view(booking);
+        String ownerId = user.role() == Auth.Role.ADMIN ? booking.userId() : user.id();
+        List<BookingCreditEntry> entries = service
+                .creditEntriesForBookings(ownerId, List.of(booking.id()))
+                .getOrDefault(booking.id(), List.of());
+        return view(booking, entries);
     }
 
     @PostMapping("/bookings/{bookingId}/check-in")
@@ -269,7 +285,9 @@ public class BookingController {
         return responseWriter.respond(result, HttpStatus.OK, idempotencyKey);
     }
 
-    static BookingView view(BookingEngineService.BookingRecord booking) {
+    static BookingView view(
+            BookingEngineService.BookingRecord booking,
+            List<BookingCreditEntry> creditEntries) {
         boolean pending = booking.state() == BookingState.PENDING_CHECKIN;
         boolean inUse = booking.state() == BookingState.IN_USE;
         boolean away = booking.state() == BookingState.AWAY;
@@ -285,7 +303,8 @@ public class BookingController {
                 Times.utc(booking.checkInDeadline()),
                 booking.policyVersion(),
                 Times.utc(booking.createdAt()),
-                new ActionsView(pending, inUse, inUse || away, pending));
+                new ActionsView(pending, inUse, inUse || away, pending),
+                creditEntries);
     }
 
     static ProblemException validation(String detail) {

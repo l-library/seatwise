@@ -2,7 +2,9 @@ import type { components } from '../api/schema'
 
 export const creditReasons: Record<string, string> = {
   NO_SHOW: '未按时签到', AWAY_TIMEOUT: '暂离超时未归',
-  CHECK_OUT: '按时主动离座', APPEAL_REVERSAL: '申诉通过退分',
+  CHECK_OUT: '按时主动离座', SESSION_END: '时段结束',
+  FORCED_RELEASE: '管理员释放', USER_CANCEL: '取消预约',
+  APPEAL_REVERSAL: '申诉通过退分',
 }
 
 export const appealReasons: Record<components['schemas']['AppealReasonType'], string> = {

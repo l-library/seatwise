@@ -5,6 +5,7 @@ import com.seatwise.common.PageResponse;
 import com.seatwise.common.PublicIds;
 import com.seatwise.common.Times;
 import com.seatwise.common.IdempotencyService;
+import com.seatwise.credit.BookingCreditEntry;
 import com.seatwise.credit.CreditLedgerService;
 import com.seatwise.credit.CreditRule;
 import com.seatwise.credit.CreditRules;
@@ -19,8 +20,9 @@ import java.time.LocalTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
-import java.util.List;
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.time.format.DateTimeFormatter;
@@ -1149,6 +1151,11 @@ public class BookingEngineService {
             throw new BookingEngineException("FORBIDDEN", "Booking belongs to another user");
         }
         return booking;
+    }
+
+    public Map<Long, List<BookingCreditEntry>> creditEntriesForBookings(
+            String userId, Collection<Long> bookingIds) {
+        return creditService.bookingCreditEntries(userId, bookingIds);
     }
 
     public List<ZoneSummary> listZones(LocalDate date) {
