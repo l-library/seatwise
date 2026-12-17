@@ -5,6 +5,27 @@ type Point = { x: number; y: number }
 type View = Point & { zoom: number }
 const clamp = (n: number) => Math.min(1, Math.max(0, n))
 const limitZoom = (n: number) => Math.min(6, Math.max(1, n))
+const MARKER_SIZE = 24
+const MARKER_GAP = 4
+const MAP_GUTTER = 40
+const MIN_MAP_WIDTH = 300
+
+function floorMapMinWidth(seats: PlanSeat[], aspect: number): number {
+  const points = seats.filter((seat): seat is PlanSeat & { x: number; y: number } =>
+    Number.isFinite(seat.x) && Number.isFinite(seat.y))
+  let requiredFitWidth = 0
+  for (let i = 0; i < points.length; i += 1) {
+    for (let j = i + 1; j < points.length; j += 1) {
+      const dx = Math.abs(points[i].x - points[j].x)
+      const dy = Math.abs(points[i].y - points[j].y)
+      const horizontal = dx > 0 ? (MARKER_SIZE + MARKER_GAP) / dx : Infinity
+      const vertical = dy > 0 ? (MARKER_SIZE + MARKER_GAP) * aspect / dy : Infinity
+      const needed = Math.min(horizontal, vertical)
+      if (Number.isFinite(needed)) requiredFitWidth = Math.max(requiredFitWidth, needed)
+    }
+  }
+  return Math.min(1200, Math.max(MIN_MAP_WIDTH, Math.ceil(requiredFitWidth - 1e-6) + MAP_GUTTER))
+}
 
 export default function SeatPlan({ src, width, height, seats, selected, onSelect, onPlace, onMove, onImageError, disabled = false, editing = false }: {
   src: string; width: number; height: number; seats: PlanSeat[]; selected?: string
@@ -25,6 +46,8 @@ export default function SeatPlan({ src, width, height, seats, selected, onSelect
   const fitHeight = fitWidth / aspect
   const left = (size.width - fitWidth) / 2
   const top = (size.height - fitHeight) / 2
+  const minMapWidth = floorMapMinWidth(seats, aspect)
+  const minMapHeight = Math.max(320, Math.ceil((minMapWidth - MAP_GUTTER) / aspect + MAP_GUTTER))
 
   useEffect(() => {
     if (!viewport.current || typeof ResizeObserver === 'undefined') return
@@ -121,39 +144,39 @@ export default function SeatPlan({ src, width, height, seats, selected, onSelect
       <button type="button" className="sw-button" onClick={() => setView({ x: 0, y: 0, zoom: 1 })}>适应画面</button>
       <span className="sw-muted text-xs">{Math.round(view.zoom * 100)}% · 双指缩放 / 拖动空白平移</span>
     </div>
-    <div ref={viewport} role="region" aria-label="座位平面图" className="relative overflow-hidden rounded-xl border border-line bg-slate-100"
-      style={{ height: 'min(60vh, 540px)', touchAction: 'none' }}
-      onPointerDown={down} onPointerMove={move} onPointerUp={(event) => up(event)} onPointerCancel={(event) => up(event, true)} onLostPointerCapture={(event) => up(event, true)}>
-      <div ref={plane} style={{ position: 'absolute', width: fitWidth, height: fitHeight, left: left + view.x, top: top + view.y,
-        transform: `scale(${view.zoom})`, transformOrigin: '0 0' }}>
-        <img src={src} alt="区域平面图" draggable={false} onError={onImageError} className="h-full w-full select-none" onLoad={(event) => {
-          const { naturalWidth, naturalHeight } = event.currentTarget
-          if (naturalWidth && naturalHeight) setNaturalSize({ width: naturalWidth, height: naturalHeight })
-        }} />
-        {seats.filter((seat) => seat.x != null && seat.y != null).map((seat) => {
-          const point = drag?.id === seat.id ? drag.point : { x: seat.x!, y: seat.y! }
-          const unavailable = !editing && seat.status !== 'AVAILABLE'
-          const status = editing ? seat.status === 'ACTIVE' ? '启用' : '停用'
-            : seat.status === 'AVAILABLE' ? '可约' : seat.status === 'BOOKED' ? '已占' : '暂不开放'
-          return <button key={seat.id} data-seat={seat.id} type="button" title={`${seat.label} · ${status}`} disabled={disabled || unavailable}
-            aria-label={`${seat.label} · ${status}`} aria-pressed={selected === seat.id}
-            onClick={() => onSelect(seat.id)}
-            onKeyDown={(event) => {
-              if (!onMove || disabled || !['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) return
-              event.preventDefault()
-              const step = event.shiftKey ? 0.02 : 0.005
-              onMove(seat.id, { x: clamp(seat.x! + (event.key === 'ArrowLeft' ? -step : event.key === 'ArrowRight' ? step : 0)),
-                y: clamp(seat.y! + (event.key === 'ArrowUp' ? -step : event.key === 'ArrowDown' ? step : 0)) })
-            }}
-            style={{ position: 'absolute', left: `${point.x * 100}%`, top: `${point.y * 100}%`, transform: `translate(-50%, -50%) scale(${1 / view.zoom})`,
-              minWidth: 32, minHeight: 32, maxWidth: 120, padding: '4px 7px', borderRadius: 16, border: '2px solid',
-              borderColor: selected === seat.id ? '#172554' : '#64748b', background: selected === seat.id ? '#1e40af'
-                : unavailable || seat.status === 'DISABLED' ? '#e2e8f0' : '#fff', color: selected === seat.id ? '#fff' : '#0f172a',
-              fontSize: 12, lineHeight: '18px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', zIndex: selected === seat.id ? 2 : 1,
-              cursor: onMove ? 'move' : 'pointer', outlineOffset: 3 }}>
-            {seat.label}<span aria-hidden="true"> · {status}</span>
-          </button>
-        })}
+    <div className="overflow-x-auto rounded-xl border border-line">
+      <div ref={viewport} role="region" aria-label="座位平面图" className="relative overflow-hidden bg-slate-100"
+        style={{ height: 'min(60vh, 540px)', minHeight: minMapHeight, minWidth: minMapWidth, touchAction: 'none' }}
+        onPointerDown={down} onPointerMove={move} onPointerUp={(event) => up(event)} onPointerCancel={(event) => up(event, true)} onLostPointerCapture={(event) => up(event, true)}>
+        <div ref={plane} style={{ position: 'absolute', width: fitWidth, height: fitHeight, left: left + view.x, top: top + view.y,
+          transform: `scale(${view.zoom})`, transformOrigin: '0 0' }}>
+          <img src={src} alt="区域平面图" draggable={false} onError={onImageError} className="h-full w-full select-none" onLoad={(event) => {
+            const { naturalWidth, naturalHeight } = event.currentTarget
+            if (naturalWidth && naturalHeight) setNaturalSize({ width: naturalWidth, height: naturalHeight })
+          }} />
+          {seats.filter((seat) => seat.x != null && seat.y != null).map((seat) => {
+            const point = drag?.id === seat.id ? drag.point : { x: seat.x!, y: seat.y! }
+            const unavailable = !editing && seat.status !== 'AVAILABLE'
+            const status = editing ? seat.status === 'ACTIVE' ? '启用' : '停用'
+              : seat.status === 'AVAILABLE' ? '可预约' : seat.status === 'BOOKED' ? '已占用' : '暂不可用'
+            const state = selected === seat.id ? 'selected'
+              : editing ? seat.status === 'ACTIVE' ? 'available' : 'unavailable'
+              : seat.status === 'AVAILABLE' ? 'available' : seat.status === 'BOOKED' ? 'occupied' : 'unavailable'
+            return <button key={seat.id} data-seat={seat.id} data-state={state} data-label={seat.label} className="sw-seat-marker"
+              type="button" title={`${seat.label} · ${status}`} disabled={disabled || unavailable}
+              aria-label={`${seat.label} · ${status}`} aria-pressed={selected === seat.id}
+              onClick={() => onSelect(seat.id)}
+              onKeyDown={(event) => {
+                if (!onMove || disabled || !['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) return
+                event.preventDefault()
+                const step = event.shiftKey ? 0.02 : 0.005
+                onMove(seat.id, { x: clamp(seat.x! + (event.key === 'ArrowLeft' ? -step : event.key === 'ArrowRight' ? step : 0)),
+                  y: clamp(seat.y! + (event.key === 'ArrowUp' ? -step : event.key === 'ArrowDown' ? step : 0)) })
+              }}
+              style={{ position: 'absolute', left: `${point.x * 100}%`, top: `${point.y * 100}%`,
+                transform: `translate(-50%, -50%) scale(${1 / view.zoom})` }} />
+          })}
+        </div>
       </div>
     </div>
     {editing && <p className="sw-muted text-xs">选中座位后可拖动；键盘方向键微调，Shift 加速。也可用下方百分比坐标定位。</p>}

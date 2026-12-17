@@ -15,10 +15,46 @@ type Seat = components['schemas']['Seat']
 type SeatAlternative = components['schemas']['SeatAlternative']
 type Booking = components['schemas']['Booking']
 type WaitlistEntry = components['schemas']['WaitlistEntry']
+type Zone = components['schemas']['Zone']
 type Search = { zoneId: string; zoneName: string; start: string; duration: number }
 const times = Array.from({ length: 48 }, (_, index) => `${String(Math.floor(index / 2)).padStart(2, '0')}:${index % 2 ? '30' : '00'}`)
+const HALF_HOUR = 30
+const NORMAL_BOOKING_MINUTES = 60
+const DEFAULT_MAX_BOOKING_MINUTES = 240
 
 const shanghaiLocal = (epoch: number) => new Date(epoch + 8 * 3_600_000).toISOString().slice(0, 16)
+const clockMinutes = (value?: string) => {
+  if (!value || !/^([01]\d|2[0-3]):[0-5]\d$/.test(value)) return undefined
+  return Number(value.slice(0, 2)) * 60 + Number(value.slice(3, 5))
+}
+const addClockMinutes = (time: string, minutes: number) => {
+  const total = (clockMinutes(time) ?? 0) + minutes
+  return total < 24 * 60 ? `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}` : ''
+}
+function startUnavailable(date: string, time: string, zone: Pick<Zone, 'open_from' | 'open_to'> | undefined, clock: number) {
+  const start = Date.parse(slotStart(date, time))
+  if (!Number.isFinite(start) || start < clock) return true
+  const startMinutes = clockMinutes(time)
+  const open = clockMinutes(zone?.open_from)
+  const close = clockMinutes(zone?.open_to)
+  return startMinutes == null || (open != null && startMinutes < open) || (close != null && startMinutes >= close)
+}
+function bookingEndTimes(date: string, time: string, zone: Pick<Zone, 'open_from' | 'open_to'> | undefined, maxMinutes: number) {
+  const start = Date.parse(slotStart(date, time))
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !times.includes(time) || !Number.isFinite(start)) return []
+  const startMinutes = clockMinutes(time)!
+  const open = clockMinutes(zone?.open_from)
+  const close = clockMinutes(zone?.open_to)
+  if ((open != null && startMinutes < open) || (close != null && startMinutes >= close)) return []
+  const options: string[] = []
+  for (let minutes = HALF_HOUR; minutes <= maxMinutes; minutes += HALF_HOUR) {
+    const endMinutes = startMinutes + minutes
+    if (endMinutes >= 24 * 60) break
+    if (close != null && endMinutes > close) break
+    options.push(shanghaiLocal(start + minutes * 60_000).slice(11))
+  }
+  return options
+}
 function defaultStart() {
   const next = shanghaiLocal(Math.ceil(Date.now() / 1_800_000) * 1_800_000)
   const time = next.slice(11)
@@ -37,8 +73,8 @@ export default function SeatBookingPage() {
   }, [])
   const [date, setDate] = useState(initial.slice(0, 10))
   const [time, setTime] = useState(initial.slice(11))
+  const [endTime, setEndTime] = useState('')
   const [zoneId, setZoneId] = useState('')
-  const [duration, setDuration] = useState('60')
   const [search, setSearch] = useState<Search>()
   const [seat, setSeat] = useState<Seat>()
   const [booking, setBooking] = useState<Booking>()
@@ -63,6 +99,13 @@ export default function SeatBookingPage() {
   const currentSeat = 'data' in map ? map.data?.seats.find((item) => item.id === seat?.id && item.status === 'AVAILABLE') : undefined
   const availableZones = !zones.loading && 'data' in zones ? zones.data.items : []
   const selectedZone = availableZones.find((zone) => zone.id === zoneId) ?? availableZones[0]
+  const policyMax = params?.max_booking_minutes?.single
+  const maxBookingMinutes = typeof policyMax === 'number' && Number.isSafeInteger(policyMax) && policyMax >= HALF_HOUR
+    ? policyMax : DEFAULT_MAX_BOOKING_MINUTES
+  const endOptions = bookingEndTimes(date, time, selectedZone, maxBookingMinutes)
+  const normalEnd = addClockMinutes(time, NORMAL_BOOKING_MINUTES)
+  const preferredEnd = endOptions.includes(normalEnd) ? normalEnd : endOptions[endOptions.length - 1] ?? ''
+  const selectedEnd = endOptions.includes(endTime) ? endTime : preferredEnd
   const problem = write.error instanceof ApiError ? write.error.problem : undefined
   const expiredSlot = problem?.violations?.some((item) => item.code === 'SLOT_EXPIRED')
   const noAvailableSeats = Boolean(search && 'data' in map && map.data && map.data.seats.length > 0
@@ -81,14 +124,20 @@ export default function SeatBookingPage() {
   function findSeats(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!selectedZone) return
-    const minutes = Number(duration)
     const start = slotStart(date, time)
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date < shanghaiToday() || !times.includes(time) ||
-      !Number.isFinite(Date.parse(start)) || !Number.isSafeInteger(minutes) || minutes < 30 || minutes % 30 ||
-      !Number.isFinite(new Date(Date.parse(start) + minutes * 60_000).valueOf())) {
-      return setValidation('请选择有效日期、半点或整点时段与 30 分钟整数倍的时长。')
+      !Number.isFinite(Date.parse(start))) {
+      return setValidation('请选择有效日期、开始时间和结束时间。')
     }
     if (Date.parse(start) < Date.now()) return setValidation('预约开始时间已过，请选择之后的时段。')
+    if (!selectedEnd || !endOptions.includes(selectedEnd)) {
+      return setValidation('当前日期、开始时间和区域没有可预约的结束时间，请调整开始时间或区域。')
+    }
+    const minutes = (Date.parse(slotStart(date, selectedEnd)) - Date.parse(start)) / 60_000
+    if (!Number.isFinite(minutes) || !Number.isSafeInteger(minutes) || minutes < HALF_HOUR ||
+      minutes % HALF_HOUR || minutes > maxBookingMinutes) {
+      return setValidation('请选择有效日期、开始时间和结束时间。')
+    }
     setValidation('')
     setSeat(undefined)
     setBooking(undefined)
@@ -106,6 +155,7 @@ export default function SeatBookingPage() {
     setValidation('')
     setZoneId(item.zone.id)
     if (item.zone.id !== search.zoneId) {
+      setEndTime(shanghaiLocal(Date.parse(search.start) + search.duration * 60_000).slice(11))
       setSearch({ ...search, zoneId: item.zone.id, zoneName: item.zone.name })
     }
     setSeat({ id: item.id, label: item.label, status: 'AVAILABLE' })
@@ -118,12 +168,13 @@ export default function SeatBookingPage() {
       return setValidation('建议已失效或该区域未开放，请重新查看座位。')
     }
     const local = shanghaiLocal(Date.parse(item.slot.start))
+    const localEnd = shanghaiLocal(Date.parse(item.slot.end))
     edited()
     setDate(local.slice(0, 10))
     setTime(local.slice(11))
+    setEndTime(localEnd.slice(11))
     setZoneId(item.zone.id)
     const minutes = (Date.parse(item.slot.end) - Date.parse(item.slot.start)) / 60_000
-    setDuration(String(minutes))
     setSearch({ zoneId: item.zone.id, zoneName: item.zone.name, start: item.slot.start, duration: minutes })
     setRevision((value) => value + 1)
   }
@@ -161,21 +212,25 @@ export default function SeatBookingPage() {
         availableZones.length === 0 && <p>此日期没有开放区域。</p>}
       <form onSubmit={findSeats}>
         <fieldset className="grid grid-cols-2 items-end gap-3 lg:grid-cols-[repeat(4,minmax(0,1fr))_auto] lg:gap-4" disabled={write.pending}>
-          <BookingDatePicker value={date} min={shanghaiLocal(clock).slice(0, 10)} onChange={(value) => { setDate(value); edited() }} />
+          <BookingDatePicker value={date} min={shanghaiLocal(clock).slice(0, 10)} onChange={(value) => { setDate(value); setEndTime(''); edited() }} />
           <label className="sw-field">开始时间<span className="sw-input-wrap"><Clock3 aria-hidden="true" size={20} />
-            <select value={time} onChange={(event) => { setTime(event.target.value); edited() }}>{times.map((item) => <option key={item} disabled={Date.parse(slotStart(date, item)) < clock}>{item}</option>)}</select>
+            <select value={time} onChange={(event) => { setTime(event.target.value); setEndTime(''); edited() }}>{times.map((item) => <option key={item} disabled={startUnavailable(date, item, selectedZone, clock) || bookingEndTimes(date, item, selectedZone, maxBookingMinutes).length === 0}>{item}</option>)}</select>
           </span></label>
-          <label className="sw-field">区域<span className="sw-input-wrap"><MapPin aria-hidden="true" size={20} />
-            <select value={selectedZone?.id ?? ''} required onChange={(event) => { setZoneId(event.target.value); edited() }}>
-              {availableZones.map((zone) => <option key={zone.id} value={zone.id}>{zone.name}</option>)}
+          <label className="sw-field">结束时间<span className="sw-input-wrap"><Hourglass aria-hidden="true" size={20} />
+            <select value={selectedEnd} onChange={(event) => { setEndTime(event.target.value); edited() }}>
+              {endOptions.length === 0 ? <option value="" disabled>暂无可用结束时间</option>
+                : endOptions.map((item) => <option key={item} value={item}>{item}</option>)}
             </select>
           </span></label>
-          <label className="sw-field">时长（分钟）<span className="sw-input-wrap"><Hourglass aria-hidden="true" size={20} />
-            <input type="number" min="30" step="30" value={duration} required onChange={(event) => { setDuration(event.target.value); edited() }} />
+          <label className="sw-field">区域<span className="sw-input-wrap"><MapPin aria-hidden="true" size={20} />
+            <select value={selectedZone?.id ?? ''} required onChange={(event) => { setZoneId(event.target.value); setEndTime(''); edited() }}>
+              {availableZones.map((zone) => <option key={zone.id} value={zone.id}>{zone.name}</option>)}
+            </select>
           </span></label>
           <button type="submit" className="sw-primary col-span-2 lg:col-span-1 lg:px-6" disabled={!selectedZone}><SearchIcon aria-hidden="true" size={20} />查看座位</button>
         </fieldset>
       </form>
+      <p className="sw-muted text-sm">结束时间是座位的最晚占用时间；你可以随时提前离开，并在“我的预约”中主动释放座位。</p>
       {validation && <p className="sw-error" role="alert">{validation}</p>}
     </section>
     <section className="sw-card" aria-labelledby="select-seat">
@@ -184,15 +239,15 @@ export default function SeatBookingPage() {
         {search && <p className="sw-muted text-xs">{search.zoneName} · {displayDate(search.start)} {displayClock(search.start)} · {search.duration} 分钟</p>}
       </div>
       <ul aria-label="座位状态图例" className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs">
-        <li className="flex items-center gap-1.5"><Armchair aria-hidden="true" size={15} className="text-blue-500" />可约</li>
-        <li className="flex items-center gap-1.5"><Check aria-hidden="true" size={15} className="text-blue-800" />已选</li>
-        <li className="flex items-center gap-1.5"><UserRound aria-hidden="true" size={15} />已占</li>
-        <li className="flex items-center gap-1.5"><Ban aria-hidden="true" size={15} />暂不开放</li>
+        <li className="flex items-center gap-1.5"><span className="sw-seat-swatch" data-state="available" aria-hidden="true" />可预约</li>
+        <li className="flex items-center gap-1.5"><span className="sw-seat-swatch" data-state="occupied" aria-hidden="true" />已占用</li>
+        <li className="flex items-center gap-1.5"><span className="sw-seat-swatch" data-state="selected" aria-hidden="true" />已选</li>
+        <li className="flex items-center gap-1.5"><span className="sw-seat-swatch" data-state="unavailable" aria-hidden="true" />暂不可用</li>
       </ul>
       {!search ? <p className="sw-muted rounded-xl bg-canvas px-4 py-8 text-center text-sm">选择日期、时段和区域后，查看可预约的座位。</p> :
         map.loading ? <p role="status">正在读取座位…</p> : 'error' in map ?
           <RequestError error={map.error} retry={() => setRevision((value) => value + 1)} /> : map.data && <>
-            <p className="sw-muted text-xs" role="status">共 {map.data.seats.length} 席 · 当前可约 {map.data.seats.filter((item) => item.status === 'AVAILABLE').length}
+            <p className="sw-muted text-xs" role="status">共 {map.data.seats.length} 席 · 当前可预约 {map.data.seats.filter((item) => item.status === 'AVAILABLE').length}
               {!map.data.seats.some((item) => item.status === 'AVAILABLE') && ' · 该时段没有可预约座位，请更换区域或时段。'}</p>
             <SeatLayoutPicker key={`${search.zoneId}-${revision}`} zoneId={search.zoneId} seats={map.data.seats} selected={currentSeat?.id}
               disabled={write.pending || Boolean(booking)} select={(item) => {
@@ -200,7 +255,7 @@ export default function SeatBookingPage() {
               }} list={<ul aria-label="座位列表" className="grid grid-cols-4 gap-2 sm:gap-3">
               {map.data.seats.map((item) => {
                 const selected = currentSeat?.id === item.id
-                const label = item.status === 'AVAILABLE' ? '可约' : item.status === 'BOOKED' ? '已占' : '暂不开放'
+                const label = item.status === 'AVAILABLE' ? '可预约' : item.status === 'BOOKED' ? '已占用' : '暂不可用'
                 const Icon = selected ? Check : item.status === 'AVAILABLE' ? Armchair : item.status === 'BOOKED' ? UserRound : Ban
                 return <li key={item.id}><button type="button" className="sw-seat" data-status={item.status} aria-label={`${item.label} · ${label}`} aria-pressed={selected}
                   disabled={item.status !== 'AVAILABLE' || write.pending || Boolean(booking)} onClick={() => {
@@ -224,7 +279,8 @@ export default function SeatBookingPage() {
         <dt>区域</dt><dd>{search.zoneName}</dd>
         <dt>座位</dt><dd>{currentSeat.label}</dd>
         <dt>日期</dt><dd>{displayDate(search.start)}</dd>
-        <dt>时段</dt><dd>{displayClock(search.start)} – {displayDate(search.start) !== displayDate(end) && `${displayDate(end)} `}{displayClock(end)}</dd>
+        <dt>开始时间</dt><dd>{displayClock(search.start)}</dd>
+        <dt>结束时间</dt><dd>{displayDate(search.start) !== displayDate(end) && `${displayDate(end)} `}{displayClock(end)}</dd>
         <dt>时长</dt><dd>{search.duration} 分钟</dd>
       </dl>
       {policy.loading ? <p role="status">正在读取签到与计分规则…</p> : 'error' in policy && <RequestError error={policy.error} retry={() => setRevision((value) => value + 1)} />}
@@ -247,7 +303,13 @@ export default function SeatBookingPage() {
     {search && !booking && <PredictionPanel key={`${search.zoneId}-${search.start}-${search.duration}-${revision}`} search={search} zones={availableZones} disabled={write.pending} accept={acceptSuggestion} />}
     {booking && <section className="sw-card sw-confirm" role="status">
       <h2 className="sw-title flex items-center gap-2"><CircleCheck aria-hidden="true" className="text-blue-500" />预约已提交</h2>
-      <p>{booking.zone.name} · {booking.seat.label} · {displayDate(booking.slot.start)} {displayClock(booking.slot.start)} – {displayDate(booking.slot.start) !== displayDate(booking.slot.end) && `${displayDate(booking.slot.end)} `}{displayClock(booking.slot.end)}</p>
+      <dl className="sw-summary">
+        <dt>区域</dt><dd>{booking.zone.name}</dd>
+        <dt>座位</dt><dd>{booking.seat.label}</dd>
+        <dt>日期</dt><dd>{displayDate(booking.slot.start)}</dd>
+        <dt>开始时间</dt><dd>{displayClock(booking.slot.start)}</dd>
+        <dt>结束时间</dt><dd>{displayDate(booking.slot.start) !== displayDate(booking.slot.end) && `${displayDate(booking.slot.end)} `}{displayClock(booking.slot.end)}</dd>
+      </dl>
       <p>{deadlineText
         ? `请于 ${deadlineText} 前到达座位完成签到（窗口 ${displayClock(booking.slot.start)}–${deadlineText}）。`
         : `请在${graceText}到达座位完成签到。`}在“我的预约”输入现场座位码即可签到。逾期未签到将自动释放座位并{noShowText}。</p>
