@@ -11,12 +11,12 @@ export default function AppealDetails({ appeal }: { appeal: components['schemas'
     <details>
       <summary>查看扣分事实与历史规则</summary>
       {evidence ? <>
-        <p>事件：{displayTime(evidence.occurred_at)} · {creditReasons[evidence.reason_code] ?? '计分记录'} · 政策版本 {evidence.policy_version ?? '未知'}</p>
-        <p>实际记账值：{evidence.delta} 分{evidence.description && ` · ${evidence.description}`}</p>
+        <p>事件：{displayTime(evidence.occurred_at)} · {creditReasons[evidence.reason_code] ?? '计分记录'}</p>
+        <p>本次分值：{evidence.delta} 分{evidence.description && ` · ${evidence.description}`}</p>
         {evidence.rule_snapshot
           ? <p>事件时规则：{evidence.rule_snapshot.description} · 规则分值 {evidence.rule_snapshot.delta} 分</p>
-          : <p>历史规则快照缺失</p>}
-      </> : <p>历史扣分记录缺失</p>}
+          : <p>未找到当时的计分规则</p>}
+      </> : <p>未找到对应扣分记录</p>}
     </details>
     {appeal.reply && <p className="whitespace-pre-wrap">处理结果：{appeal.reply}</p>}
     {appeal.decided_by && <p>处理人：{appeal.decided_by}</p>}

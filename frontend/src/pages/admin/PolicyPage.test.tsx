@@ -14,11 +14,11 @@ test('八项政策表单与五条动态规则，草稿不生效，显式激活�
   writeSession(session)
   const opts = { token: session.access_token }
   render(<MemoryRouter><PolicyPage /></MemoryRouter>)
-  const delta = await screen.findByRole('spinbutton', { name: /R_NO_SHOW/ })
-  for (const label of ['签到宽限期（分钟）', '单次时长上限（分钟）', '当日时长上限（分钟）', '信用阈值', '超额比例上限', '单时段候补容量', '候补确认时限（分钟）', '第 1 档最低分', '高峰轮换间隔（分钟）']) {
+  const delta = await screen.findByRole('spinbutton', { name: /超过宽限期未签到/ })
+  for (const label of ['签到宽限期（分钟）', '单次时长上限（分钟）', '当日时长上限（分钟）', '预约所需最低信用分', '超额预约比例上限（%）', '每个时段最多候补人数', '候补获位后确认时限（分钟）', '第 1 档：信用达到（分）', '高峰期轮换间隔（分钟）']) {
     expect(screen.getByRole('spinbutton', { name: label })).toBeTruthy()
   }
-  expect(screen.getAllByRole('spinbutton', { name: /分值/ })).toHaveLength(5)
+  expect(screen.getByText('计分规则').closest('fieldset')?.querySelectorAll('input')).toHaveLength(5)
   fireEvent.change(delta, { target: { value: '-7' } })
   fireEvent.change(screen.getByRole('textbox', { name: '草稿变更理由' }), { target: { value: '调整演示扣分' } })
   fireEvent.click(screen.getByRole('button', { name: '保存为草稿' }))

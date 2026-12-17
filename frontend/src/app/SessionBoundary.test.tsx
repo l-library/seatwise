@@ -14,7 +14,7 @@ const panes = () => {
   render(<RouterProvider router={router} />)
   return router
 }
-const data = () => Response.json({ window: { from: '2030-03-01', to: '2030-03-02' }, metric_version: '保护数据', metrics: [] })
+const data = () => Response.json({ window: { from: '2030-03-01', to: '2030-03-02' }, metric_version: 'm2', metrics: [{ key: 'effective_utilization', value: 0.374, unit: 'ratio', coverage: 1 }] })
 
 afterEach(() => { cleanup(); clearSession(); window.history.replaceState(null, '', '/'); vi.unstubAllEnvs(); vi.useRealTimers() })
 
@@ -80,12 +80,12 @@ test('活动路由收到当前 bearer 401 后移除保护数据并替换而非�
   vi.stubGlobal('fetch', (url: string, init: RequestInit) => url.startsWith('/api/v1/admin/overview')
     ? Promise.resolve(++overviewCalls === 1 ? data() : unauthorized()) : mockFetch(url, init))
   const router = panes()
-  await screen.findByText(/保护数据/)
+  await screen.findByText(/37\.4%/)
   fireEvent.click(screen.getByRole('button', { name: '应用筛选' }))
   await screen.findByRole('button', { name: '登录' })
   expect(router.state.location.pathname).toBe('/login')
   expect(router.state.historyAction).toBe('REPLACE')
-  expect(screen.queryByText(/保护数据/)).toBeNull()
+  expect(screen.queryByText(/37\.4%/)).toBeNull()
   expect(readSession()).toBeNull()
   expect(screen.getByText('登录状态已失效，请重新登录。')).toBeTruthy()
   expect(window.sessionStorage.getItem('seatwise.auth.return_to')).toBe('/admin')
@@ -117,7 +117,7 @@ test('旧会话迟到的 401 不会清空后来在登录表单创建的新会话
   expect(readSession()?.access_token).toBe('old')
   fireEvent.change(screen.getByLabelText('密码'), { target: { value: 'new' } })
   fireEvent.click(screen.getByRole('button', { name: '登录' }))
-  await screen.findByText(/保护数据/)
+  await screen.findByText(/37\.4%/)
   await act(async () => endOld(unauthorized()))
   expect(router.state.location.pathname).toBe('/admin')
   expect(readSession()?.access_token).toBe('new')
@@ -152,7 +152,7 @@ test('活动会话超时自动回登录页并保留当前路径及筛选', async
   writeSession({ ...issue('short'), expires_at: new Date(Date.now() + 1_000).toISOString() })
   const router = createMemoryRouter(routes, { initialEntries: ['/admin?from=test#overview'] })
   render(<RouterProvider router={router} />)
-  await screen.findByText(/保护数据/)
+  await screen.findByText(/37\.4%/)
   await screen.findByText('登录状态已失效，请重新登录。', {}, { timeout: 2_000 })
   expect(router.state.location.pathname).toBe('/login')
   expect(window.sessionStorage.getItem('seatwise.auth.return_to')).toBe('/admin?from=test#overview')

@@ -12,7 +12,7 @@ import { displayTime } from '../time'
 
 type Appeal = components['schemas']['Appeal']
 const templates = {
-  REVERSE: '已核实申诉事实，撤销该次扣分并追加冲正记录。',
+  REVERSE: '已核实申诉事实，撤销该次扣分并退还分值。',
   REJECT: '已核对原始事实及当时适用规则，维持本次计分。',
 }
 
@@ -37,10 +37,10 @@ function Decision({ appeal, closed }: { appeal: Appeal; closed: (result: Appeal)
       <fieldset className="space-y-2" disabled={write.pending}>
         <label className="sw-field">裁决<select value={decision} onChange={(event) => {
           setDecision(event.target.value === 'REJECT' ? 'REJECT' : 'REVERSE'); setConfirmed(false); edit()
-        }}><option value="REVERSE">撤销扣分（追加冲正）</option><option value="REJECT">驳回申诉</option></select></label>
+        }}><option value="REVERSE">纠正扣分</option><option value="REJECT">驳回申诉</option></select></label>
         <button type="button" className="sw-button" onClick={() => { setReply(templates[decision]); setConfirmed(false); edit() }}>填入回复模板</button>
         <label className="sw-field">裁决回复<textarea rows={3} required value={reply} onChange={(event) => { setReply(event.target.value); setConfirmed(false); edit() }} /></label>
-        <label className="flex items-start gap-2"><input type="checkbox" className="mt-1" required checked={confirmed} onChange={(event) => { setConfirmed(event.target.checked); edit() }} />确认{decision === 'REVERSE' ? '撤销扣分并追加冲正记录' : '驳回申诉'}</label>
+        <label className="flex items-start gap-2"><input type="checkbox" className="mt-1" required checked={confirmed} onChange={(event) => { setConfirmed(event.target.checked); edit() }} />确认{decision === 'REVERSE' ? '纠正扣分并退还分值' : '驳回申诉'}</label>
         <button className="sw-primary">{write.pending ? '提交中…' : '提交裁决'}</button>
       </fieldset>
       {validation && <p className="sw-error" role="alert">{validation}</p>}
@@ -61,15 +61,15 @@ export default function AdminAppealsPage() {
   const result = useQuery(load, revision)
   return <section className="space-y-3">
     <h2 className="sw-title">申诉处理</h2>
-    <label className="sw-field max-w-xs">工单状态<select value={status} onChange={(event) => {
+    <label className="sw-field max-w-xs">申诉状态<select value={status} onChange={(event) => {
       setStatus(event.target.value); setPage(0); setSelected(''); setReceipt(undefined)
     }}><option value="">全部</option>{Object.entries(appealStatuses).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label>
     {receipt && <section className="sw-card"><p role="status">裁决已提交并留痕。</p><AppealDetails appeal={receipt} /></section>}
-    {result.loading ? <p role="status">正在读取工单…</p> : 'error' in result ?
+    {result.loading ? <p role="status">正在读取申诉…</p> : 'error' in result ?
       <RequestError error={result.error} retry={() => setRevision((value) => value + 1)} /> : <>
-        {!result.data.items.length && <p>暂无符合筛选条件的工单。</p>}
+        {!result.data.items.length && <p>暂无符合筛选条件的申诉。</p>}
         {result.data.items.map((appeal) => <article key={appeal.id} className="sw-card">
-          <p>{appeal.id} · {appealStatuses[appeal.status]} · {displayTime(appeal.created_at)}</p>
+          <p>申诉编号 {appeal.id} · {appealStatuses[appeal.status]} · {displayTime(appeal.created_at)}</p>
           <button type="button" className="sw-button" aria-expanded={selected === appeal.id} onClick={() => {
             setSelected(selected === appeal.id ? '' : appeal.id); setReceipt(undefined)
           }}>处理详情 {appeal.id}</button>

@@ -12,12 +12,12 @@ type Rule = components['schemas']['CreditRule']
 type Policy = components['schemas']['Policy']
 type Tier = components['schemas']['CreditPriorityTier']
 const numericFields = [
-  { key: 'grace_period_minutes', label: '签到宽限期（分钟）', min: 5, max: 30 },
-  { key: 'credit_threshold', label: '信用阈值' },
-  { key: 'oversell_ratio_max', label: '超额比例上限', min: 0, max: 1, step: 'any' },
-  { key: 'waitlist_capacity_per_slot', label: '单时段候补容量', min: 0 },
-  { key: 'waitlist_confirm_timeout_minutes', label: '候补确认时限（分钟）', min: 1 },
-  { key: 'peak_rotation_interval_minutes', label: '高峰轮换间隔（分钟）', min: 1 },
+  { key: 'grace_period_minutes', label: '签到宽限期（分钟）', min: 5, max: 60, help: '例如30分钟：预约10:00开始，须在10:30前签到。' },
+  { key: 'credit_threshold', label: '预约所需最低信用分', min: 0, max: 100, help: '例如60分：低于60分暂停预约。' },
+  { key: 'oversell_ratio_max', label: '超额预约比例上限（%）', min: 0, max: 100, step: 'any', help: '例如5%：100个座位最多增加5个预约名额。' },
+  { key: 'waitlist_capacity_per_slot', label: '每个时段最多候补人数', min: 0, help: '例如20人：候补队列满20人后停止接收。' },
+  { key: 'waitlist_confirm_timeout_minutes', label: '候补获位后确认时限（分钟）', min: 1, help: '例如10分钟：获位通知发出后，10分钟内确认预约。' },
+  { key: 'peak_rotation_interval_minutes', label: '高峰期轮换间隔（分钟）', min: 1, help: '例如120分钟：高峰期每2小时安排一轮使用。' },
 ] as const
 const loadCurrent = (signal: AbortSignal) => apiGet('/policies/current', authOptions(signal))
 const loadRules = (signal: AbortSignal) => apiGet('/credit/rules', authOptions(signal))
@@ -44,7 +44,8 @@ function PolicyForm({ policy, params: initialParams, rules, saved }: { policy: P
       const ratio = field.key === 'oversell_ratio_max'
       if (!(ratio ? Number.isFinite(value) : integer(value)) ||
           ('min' in field && value < field.min) || ('max' in field && value > field.max)) return setValidation(`${field.label}超出允许范围。`)
-      if (value !== initialParams[field.key]) params[field.key] = value
+      const stored = ratio ? value / 100 : value
+      if (stored !== initialParams[field.key]) params[field.key] = stored
     }
     const single = readNumber('single')
     const daily = readNumber('daily')
@@ -59,7 +60,7 @@ function PolicyForm({ policy, params: initialParams, rules, saved }: { policy: P
     const deltas: [string, number][] = []
     for (const [index, rule] of rules.entries()) {
       const value = readNumber(`rule-${index}`)
-      if (!integer(value)) return setValidation(`${rule.code} 的分值须为整数。`)
+      if (!integer(value)) return setValidation(`${rule.description}的分值须为整数。`)
       if (value !== rule.delta) deltas.push([rule.code, value])
     }
     if (deltas.length) params.credit_rule_deltas = Object.fromEntries(deltas)
@@ -71,17 +72,19 @@ function PolicyForm({ policy, params: initialParams, rules, saved }: { policy: P
     <h3 className="font-semibold text-heading">从生效版本 {policy.policy_version} 新建草稿</h3>
     <fieldset className="space-y-4" disabled={write.pending}>
       <div className="grid gap-2 sm:grid-cols-2">
-        {numericFields.map((field) => <label className="sw-field" key={field.key}>{field.label}
-          <input name={field.key} type="number" defaultValue={initialParams[field.key]} required min={'min' in field ? field.min : undefined}
-            max={'max' in field ? field.max : undefined} step={'step' in field ? field.step : 1} /></label>)}
+        {numericFields.map((field) => <div key={field.key}><label className="sw-field">{field.label}
+          <input name={field.key} type="number" defaultValue={field.key === 'oversell_ratio_max' ? (initialParams[field.key] ?? 0) * 100 : initialParams[field.key]} required min={'min' in field ? field.min : undefined}
+            max={'max' in field ? field.max : undefined} step={'step' in field ? field.step : 1} aria-describedby={`hint-${field.key}`} /></label>
+          <p id={`hint-${field.key}`} className="sw-muted text-xs">{field.help}</p></div>)}
         <label className="sw-field">单次时长上限（分钟）<input name="single" type="number" min="30" step="30" required defaultValue={initialParams.max_booking_minutes?.single} /></label>
         <label className="sw-field">当日时长上限（分钟）<input name="daily" type="number" min="30" step="30" required defaultValue={initialParams.max_booking_minutes?.daily} /></label>
       </div>
       <fieldset className="space-y-2 rounded-lg border border-line p-3">
-        <legend>信用优先级</legend>
+        <legend>信用优先预约</legend>
+        <p className="sw-muted text-sm">例如信用达到95分，可提前72小时预约。</p>
         {tierRows.map(({ id, min_score, advance_booking_hours }, index) => <div key={id} className="grid gap-2 sm:grid-cols-3">
-          <label className="sw-field">第 {index + 1} 档最低分<input name={`score-${id}`} type="number" required step="1" defaultValue={min_score} /></label>
-          <label className="sw-field">第 {index + 1} 档提前预约小时<input name={`hours-${id}`} type="number" min="0" required step="1" defaultValue={advance_booking_hours} /></label>
+          <label className="sw-field">第 {index + 1} 档：信用达到（分）<input name={`score-${id}`} type="number" min="0" max="100" required step="1" defaultValue={min_score} /></label>
+          <label className="sw-field">第 {index + 1} 档：可提前预约（小时）<input name={`hours-${id}`} type="number" min="0" required step="1" defaultValue={advance_booking_hours} /></label>
           <button className="sw-button w-fit self-end" type="button" onClick={() => { setTierRows((rows) => rows.filter((row) => row.id !== id)); edit() }}>移除第 {index + 1} 档</button>
         </div>)}
         <button className="sw-button" type="button" onClick={() => { setTierRows((rows) => [...rows, { id: crypto.randomUUID(), min_score: 0, advance_booking_hours: 0 }]); edit() }}>添加优先级</button>
@@ -89,7 +92,8 @@ function PolicyForm({ policy, params: initialParams, rules, saved }: { policy: P
       <fieldset className="space-y-2 rounded-lg border border-line p-3">
         <legend>计分规则</legend>
         {!rules.length && <p>服务未返回可配置计分规则。</p>}
-        {rules.map((rule, index) => <label className="sw-field" key={rule.code}>{rule.description}（{rule.code}）分值
+        <p className="sw-muted text-sm">负数扣分，正数加分，0表示不计分。</p>
+        {rules.map((rule, index) => <label className="sw-field" key={rule.code}>{rule.description}（分）
           <input name={`rule-${index}`} type="number" step="1" required defaultValue={rule.delta} /></label>)}
       </fieldset>
       <label className="sw-field">草稿变更理由<input name="reason" required /></label>
@@ -115,7 +119,6 @@ function ActivateForm({ version, activated }: { version: number; activated: () =
   }
   return <form className="sw-card" onChange={() => { write.edited(); setValidation('') }} onSubmit={submit}>
     <h3 className="font-semibold text-heading">生效确认：版本 {version}</h3>
-    <p>选择历史版本会回滚生效指针，不修改历史记录。</p>
     <fieldset className="space-y-2" disabled={write.pending}>
       <label className="sw-field">生效理由<input name="reason" required /></label>
       <label className="flex items-center gap-2"><input type="checkbox" name="confirm" required />确认切换生效版本</label>
