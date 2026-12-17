@@ -8,7 +8,14 @@ import RequestError from './RequestError'
 import { useQuery, useWrite } from './requestState'
 
 type Model = components['schemas']['ModelInfo']
-const families = { DAILY_DEMAND: '日需求', OCCUPANCY: '区域占用', FIND_SEAT: '找座概率' }
+const families = {
+  DAILY_DEMAND: '日需求',
+  OCCUPANCY: '区域占用',
+  FIND_SEAT: '找座概率',
+  STAY_DURATION: '停留时长',
+  NO_SHOW: '爽约',
+  WASTE: '期望浪费',
+}
 const statuses = { ACTIVE: '生效中', CANDIDATE: '候选', ROLLED_BACK: '已回滚' }
 const object = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value)
 const nonempty = (value: unknown): value is string => typeof value === 'string' && value.trim().length > 0
@@ -36,7 +43,11 @@ function metrics(model: Model) {
     if (typeof value !== 'number' || !Number.isFinite(value) || (key !== 'relative_gain' && value < 0) || (max !== undefined && value > max)) return '格式无效'
     return `${Number((value * (percent ? 100 : 1)).toFixed(4))}${unit}`
   }
-  const unit = model.family === 'DAILY_DEMAND' ? ' 人次' : model.family === 'OCCUPANCY' ? '（比例）' : '（概率误差）'
+  const unit = model.family === 'DAILY_DEMAND' ? ' 人次'
+    : model.family === 'OCCUPANCY' ? '（比例）'
+      : model.family === 'STAY_DURATION' ? '（分钟）'
+        : model.family === 'NO_SHOW' ? '（概率）'
+          : model.family === 'WASTE' ? '（座·分钟）' : '（概率误差）'
   return <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-sm">
     <dt>MAE</dt><dd className="break-words text-right">{format('mae', unit)}</dd>
     <dt>Persistence MAE</dt><dd className="break-words text-right">{format('persistence_mae', unit)}</dd>

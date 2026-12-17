@@ -1,5 +1,6 @@
 package com.seatwise.prediction;
 
+import com.seatwise.ops.FeatureFlagService;
 import java.sql.Timestamp;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
@@ -33,17 +34,19 @@ public class PredictionBatchService {
     private final PredictionCalendar calendar;
     private final ModelRepository modelRepository;
     private final ModelGatePolicy gatePolicy;
+    private final FeatureFlagService featureFlags;
     private final JdbcTemplate readOnly;
     private final TransactionTemplate transactions;
     private final boolean enabled;
 
     public PredictionBatchService(PredictionScorer scorer, PredictionCalendar calendar,
             ModelRepository modelRepository, ModelGatePolicy gatePolicy,
-            PredictionProperties properties) {
+            PredictionProperties properties, FeatureFlagService featureFlags) {
         this.scorer = scorer;
         this.calendar = calendar;
         this.modelRepository = modelRepository;
         this.gatePolicy = gatePolicy;
+        this.featureFlags = featureFlags;
         this.enabled = properties.isEnabled() && !properties.getReadonlyPassword().isBlank();
         if (!enabled) {
             readOnly = null;
@@ -78,7 +81,7 @@ public class PredictionBatchService {
     }
 
     public int runBatch() {
-        if (!enabled || readOnly == null) {
+        if (!enabled || readOnly == null || !featureFlags.enabled("prediction")) {
             return 0;
         }
         ModelRepository.Row d1 = modelRepository.active("OCCUPANCY").orElse(null);

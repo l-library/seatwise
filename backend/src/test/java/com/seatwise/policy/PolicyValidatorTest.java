@@ -35,12 +35,20 @@ class PolicyValidatorTest {
     @Test
     void gracePeriodOutsideRangeIsRejected() {
         Map<String, Object> params = baseline();
-        params.put("grace_period_minutes", 45);
+        params.put("grace_period_minutes", 61);
 
         List<Map<String, String>> errors = PolicyValidator.validate(params);
 
         assertEquals(List.of(Map.of("field", "grace_period_minutes",
-                "message", "必须在 5 到 30 之间")), errors);
+                "message", "必须在 5 到 60 之间")), errors);
+    }
+
+    @Test
+    void sixtyMinuteGraceIsAccepted() {
+        Map<String, Object> params = baseline();
+        params.put("grace_period_minutes", 60);
+
+        assertTrue(PolicyValidator.validate(params).isEmpty());
     }
 
     @Test

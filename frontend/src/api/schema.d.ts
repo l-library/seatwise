@@ -933,9 +933,12 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * 发起政策模拟（未验证）
-         * @description 状态：未验证（契约未与实现联调）。
-         *     异步执行，202 返回 simulation_id 与轮询间隔；同一参数组合已在跑返回 409 SIMULATION_RUNNING。
+         * 发起政策模拟
+         * @description 当前已实现 KTH 30→60 离线演示路径：baseline=current、candidate_params.grace_period_minutes=60、
+         *     window=2025-05-05..2025-06-02 时返回预置 simulation_id=sim_demo_30_60 与 status=DONE；
+         *     当前仅支持当前政策宽限期 30 → 候选 60 的在线路径；该路径使用 simulation_history_log
+         *     中的 KTH 假日志重放，有数据时写入 DONE 报告，无数据时写入 FAILED 任务。
+         *     不支持的候选参数或宽限值返回 400。执行是同步的，成功受理返回 202、simulation_id 与轮询间隔。
          *     模拟结果只写 simulation_report，不生效；生效只能走 activate（DESIGN 4.2）。
          */
         post: operations["createSimulation"];
@@ -953,8 +956,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * 模拟结果（未验证）
-         * @description 状态：未验证（契约未与实现联调）。direction_only=true 表示数据不足，只给方向不给数值。
+         * 模拟结果
+         * @description direction_only=true 表示数据不足，只给方向不给数值；当前 demo 报告为 KTH 合成行为层的 MEDIUM 置信度场景。
          */
         get: operations["getSimulation"];
         put?: never;
@@ -973,11 +976,33 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * 上线前后归因（未验证）
-         * @description 状态：未验证（契约未与实现联调）。
-         *     只做上线前后对比，不做 DID 的平行趋势检验，结论标注为方向性（method=before_after, causal_claim=false）。
+         * 上线前后归因
+         * @description 只做上线前后对比，不做 DID 的平行趋势检验，结论标注为方向性（method=before_after, causal_claim=false）。当前实现读取已存 KTH 演示模拟报告的前后对比，不代表上线后实测； from/to 必须成对出现且 from < to，都不传时取该政策版本最新 DONE 报告。
          */
         get: operations["attribution"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/quota-advice": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * C1 配额与超发建议
+         * @description C1 只输出建议值，不自动修改 policy_version 或 quota。使用 D3 expected waste 与 D1 P90；
+         *     只使用 coverage 均达到 0.90 且 p90 非空的时段，并按 slot 的平均 waste/duration 归一化。
+         *     prediction 关闭时不输出建议；G4 未通过时 applied=false、g4_passed=false，
+         *     feature_flag.oversell 必须保持 false。
+         */
+        get: operations["getQuotaAdvice"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1054,8 +1079,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * 三元开关（未验证）
-         * @description 状态：未验证（契约未与实现联调）。policy_version、model_version、feature_flag 三个开关。
+         * 三元开关
+         * @description policy_version、model_version、feature_flag 三个开关；响应带 ETag=版本号。只读开关缓存最长 10 秒。
          */
         get: operations["getFlags"];
         put?: never;
@@ -1064,9 +1089,9 @@ export interface paths {
         options?: never;
         head?: never;
         /**
-         * 修改开关（未验证）
-         * @description 状态：未验证（契约未与实现联调）。
-         *     只带要改的键，需要 reason，改完 1 分钟内生效（SRS 7.5.2）；G4 未通过时 oversell 保持 false。
+         * 修改开关
+         * @description 只允许修改 feature_flag，需要 reason；改完在缓存 TTL 内生效。支持可选 If-Match 版本校验；
+         *     不带时服务端仍使用行锁与版本更新。G4 未通过时 oversell 不能开启，LLM 本轮不能开启。
          */
         patch: operations["updateFlags"];
         trace?: never;
@@ -1079,8 +1104,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * 健康检查（未验证）
-         * @description 状态：未验证（契约未与实现联调）。degraded 列出当前降级项与原因，供演练与监控取。
+         * 健康检查
+         * @description degraded 列出当前降级项与原因；prediction/waitlist 关闭时返回 DEGRADED。
          */
         get: operations["health"];
         put?: never;
@@ -1123,7 +1148,7 @@ export interface components {
             suggested_slots?: components["schemas"]["Slot"][];
         };
         /** @enum {string} */
-        ErrorCode: "VALIDATION_FAILED" | "POLICY_PARAM_OUT_OF_RANGE" | "CONFIRMATION_REQUIRED" | "UNAUTHENTICATED" | "FORBIDDEN" | "NOT_FOUND" | "SEAT_TAKEN" | "WAITLIST_ALREADY_JOINED" | "BOOKING_STATE_CONFLICT" | "LAYOUT_CONFLICT" | "CHECK_IN_TOO_EARLY" | "IDEMPOTENCY_RESULT_UNAVAILABLE" | "RULE_VIOLATION" | "SEAT_CODE_INVALID" | "WAITLIST_FULL" | "APPEAL_ALREADY_OPEN" | "SIMULATION_RUNNING" | "ACCOUNT_LOCKED" | "RATE_LIMITED" | "INTERNAL" | "SERVICE_UNAVAILABLE";
+        ErrorCode: "VALIDATION_FAILED" | "POLICY_PARAM_OUT_OF_RANGE" | "CONFIRMATION_REQUIRED" | "UNAUTHENTICATED" | "FORBIDDEN" | "NOT_FOUND" | "SEAT_TAKEN" | "WAITLIST_ALREADY_JOINED" | "BOOKING_STATE_CONFLICT" | "LAYOUT_CONFLICT" | "CHECK_IN_TOO_EARLY" | "IDEMPOTENCY_RESULT_UNAVAILABLE" | "RULE_VIOLATION" | "SEAT_CODE_INVALID" | "WAITLIST_FULL" | "APPEAL_ALREADY_OPEN" | "ACCOUNT_LOCKED" | "RATE_LIMITED" | "INTERNAL" | "SERVICE_UNAVAILABLE";
         FieldError: {
             /** @example duration_minutes */
             field: string;
@@ -1353,11 +1378,11 @@ export interface components {
             settle_reason?: components["schemas"]["SettleReason"] | null;
             /** @description 仅 settle_reason=FORCED_RELEASE 时保存管理员提交的理由；其余情况为 null。 */
             release_reason?: string | null;
-            /** @example 15 */
+            /** @example 30 */
             grace_period_minutes?: number;
             /**
              * Format: date-time
-             * @example 2026-11-23T10:15:00+08:00
+             * @example 2026-11-23T10:30:00+08:00
              */
             check_in_deadline?: string;
             /** @example 12 */
@@ -1466,7 +1491,7 @@ export interface components {
             booking_id?: string | null;
             /** @example 12 */
             policy_version?: number;
-            /** @example 超过宽限期 15 分钟未签到 */
+            /** @example 超过宽限期 30 分钟未签到 */
             description?: string;
             /** @description 冲正条目指向被冲正的账本条目；更正只追加，不修改原条目（SRS 7.2.6）。 */
             reversal_of?: string | null;
@@ -1586,7 +1611,7 @@ export interface components {
         };
         /** @description UC-12 的 9 项参数（R9、R13）；保存时只带要改的键，其余继承当前生效版本。 */
         PolicyParams: {
-            /** @example 15 */
+            /** @example 30 */
             grace_period_minutes?: number;
             /** @example 30 */
             away_timeout_minutes?: number;
@@ -1867,6 +1892,10 @@ export interface components {
             /** @example false */
             causal_claim: boolean;
             policy_version?: number;
+            simulation_id?: string;
+            /** @enum {string} */
+            source?: "simulation_report";
+            data_notes?: string[];
             window?: {
                 /** Format: date */
                 from?: string;
@@ -1877,8 +1906,43 @@ export interface components {
                 [key: string]: unknown;
             }[];
         };
+        QuotaAdvice: {
+            /** @example true */
+            advisory_only: boolean;
+            /** @example false */
+            applied: boolean;
+            /** @example false */
+            g4_passed: boolean;
+            feature_flag_oversell?: boolean;
+            policy_version?: number;
+            occupancy_model_version?: string | null;
+            waste_model_version?: string | null;
+            window?: {
+                /** Format: date */
+                from?: string;
+                /** Format: date */
+                to?: string;
+            };
+            items: {
+                zone_id?: string;
+                duration_minutes?: number;
+                slot_count?: number;
+                expected_waste_seat_minutes?: number;
+                d1_p90?: number;
+                waste_coverage?: number;
+                d1_coverage?: number;
+                capacity?: number;
+                policy_oversell_ratio_max?: number;
+                suggested_extra_seats?: number;
+                suggested_oversell_ratio?: number;
+                assumption_only?: boolean;
+                /** @enum {string} */
+                confidence?: "HIGH" | "MEDIUM" | "LOW";
+            }[];
+            data_notes?: string[];
+        };
         /** @enum {string} */
-        ModelFamily: "DAILY_DEMAND" | "OCCUPANCY" | "FIND_SEAT";
+        ModelFamily: "DAILY_DEMAND" | "OCCUPANCY" | "FIND_SEAT" | "STAY_DURATION" | "NO_SHOW" | "WASTE";
         /** @description 缺失指标不填零。日需求 MAE 单位为人次，占用 MAE 为比例，找座 MAE 为概率误差；不同族不可混比。 */
         ModelMetrics: {
             /** @description true 表示可切换的 persistence 对比版本，不是发布候选；即使切换，查询和批处理仍按 gates 降级。 */
@@ -1910,7 +1974,7 @@ export interface components {
             };
             status: components["schemas"]["ModelStatus"];
             metrics: components["schemas"]["ModelMetrics"];
-            /** @description 服务端发布判定。DAILY_DEMAND 必须含 g1；OCCUPANCY 和 FIND_SEAT 必须含 g2、g3。缺失或任一 FAIL 均不可发布；metrics.baseline=true 的 persistence 对比版本可按基线验收策略切换，但只用于对照，查询/批处理仍按 gates 降级。 */
+            /** @description 服务端发布判定。DAILY_DEMAND 必须含 g1；OCCUPANCY 和 FIND_SEAT 必须含 g2、g3。缺失或任一 FAIL 均不可发布；metrics.baseline=true 的 persistence 对比版本可按基线验收策略切换，但只用于对照，查询/批处理仍按 gates 降级。metrics.assumption_only=true 的 mock 版本只能用于 B1/B2/D3 内部计算，不能生成用户可见的正式数字。 */
             gates: {
                 [key: string]: "PASS" | "FAIL";
             };
@@ -3843,15 +3907,6 @@ export interface operations {
             401: components["responses"]["Unauthenticated"];
             /** @description 角色不够或访问他人资源（FORBIDDEN），并写审计 */
             403: components["responses"]["Forbidden"];
-            /** @description 同一参数组合的模拟正在跑（SIMULATION_RUNNING） */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
         };
     };
     getSimulation: {
@@ -3917,6 +3972,34 @@ export interface operations {
             /** @description 无令牌或令牌过期（UNAUTHENTICATED） */
             401: components["responses"]["Unauthenticated"];
             /** @description 角色不够或访问他人资源（FORBIDDEN），并写审计 */
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    getQuotaAdvice: {
+        parameters: {
+            query?: {
+                /** @description 区间起点（含），ISO 日期；默认今天。 */
+                from?: string;
+                /** @description 区间终点（不含），ISO 日期；默认 from 的次日。 */
+                to?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description C1 建议 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuotaAdvice"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
             403: components["responses"]["Forbidden"];
         };
     };
@@ -4033,7 +4116,10 @@ export interface operations {
     updateFlags: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description 可选开关版本；响应 ETag 为 v<version>。 */
+                "If-Match"?: string;
+            };
             path?: never;
             cookie?: never;
         };
@@ -4058,6 +4144,15 @@ export interface operations {
             401: components["responses"]["Unauthenticated"];
             /** @description 角色不够或访问他人资源（FORBIDDEN），并写审计 */
             403: components["responses"]["Forbidden"];
+            /** @description If-Match 版本冲突（VALIDATION_FAILED），本次未修改 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
         };
     };
     health: {

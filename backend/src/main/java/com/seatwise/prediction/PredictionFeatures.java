@@ -7,7 +7,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-/** Builds the exact named D1/D2 input heads from the exported feature contract. */
+/** Builds the named B1/B2/D1/D2/D3 input heads from the exported feature contract. */
 public final class PredictionFeatures {
 
     private static final int LOOKBACK = 24;
@@ -91,10 +91,104 @@ public final class PredictionFeatures {
         return inputs;
     }
 
+    public Map<String, float[]> b1Inputs(LocalDateTime targetSlot, String zoneId,
+            double capacity, float[] stayHistory, float[] stayHistoryMask) {
+        if (stayHistory.length != 8 || stayHistoryMask.length != 8) {
+            throw new IllegalArgumentException("B1 requires 8 stay-history values and 8 mask flags.");
+        }
+        float[] targetFeatures = targetFeatures(targetSlot);
+        float[] zoneFeatures = new float[7];
+        writeZoneFeatures(zoneFeatures, zoneId);
+        zoneFeatures[6] = (float) Math.max(0.0, capacity / 100.0);
+        Map<String, float[]> inputs = new LinkedHashMap<>();
+        inputs.put("target_features", targetFeatures);
+        inputs.put("zone_features", zoneFeatures);
+        inputs.put("stay_history", stayHistory.clone());
+        inputs.put("stay_history_mask", stayHistoryMask.clone());
+        inputs.put("external_context", externalContext(targetSlot));
+        return inputs;
+    }
+
+    public Map<String, float[]> b2Inputs(LocalDateTime targetSlot, String zoneId,
+            float advanceHours, float durationMinutes, float[] historyFeatures,
+            float[] historyMask) {
+        if (historyFeatures.length != 4 || historyMask.length != 4) {
+            throw new IllegalArgumentException("B2 requires 4 history values and 4 mask flags.");
+        }
+        float[] zoneFeatures = new float[6];
+        int zoneIndex = zoneCategories.indexOf(zoneId);
+        if (zoneIndex >= 0 && zoneIndex < 6) {
+            zoneFeatures[zoneIndex] = 1.0f;
+        }
+        Map<String, float[]> inputs = new LinkedHashMap<>();
+        inputs.put("target_features", targetFeatures(targetSlot));
+        inputs.put("zone_features", zoneFeatures);
+        inputs.put("booking_features", new float[]{advanceHours, durationMinutes});
+        inputs.put("history_features", historyFeatures.clone());
+        inputs.put("history_mask", historyMask.clone());
+        inputs.put("external_context", externalContext(targetSlot));
+        return inputs;
+    }
+
+    public Map<String, float[]> d3Inputs(float[] stayQuantiles, float meanStayMinutes,
+            float[] noShowProbabilities, double capacity, double bookedSeats,
+            double bookedMinutes, LocalDateTime targetSlot, String zoneId,
+            float[] d1Quantiles) {
+        if (stayQuantiles.length != 3 || noShowProbabilities.length != 2
+                || d1Quantiles.length != 2) {
+            throw new IllegalArgumentException("D3 requires B1/B2 outputs and 2 D1 quantiles.");
+        }
+        float[] zoneFeatures = new float[6];
+        int zoneIndex = zoneCategories.indexOf(zoneId);
+        if (zoneIndex >= 0 && zoneIndex < 6) {
+            zoneFeatures[zoneIndex] = 1.0f;
+        }
+        float[] seatContext = {
+            (float) Math.max(0.0, capacity),
+            (float) Math.max(0.0, bookedSeats),
+            (float) Math.max(0.0, bookedMinutes)
+        };
+        Map<String, float[]> inputs = new LinkedHashMap<>();
+        inputs.put("stay_quantiles", stayQuantiles.clone());
+        inputs.put("mean_stay_minutes", new float[]{meanStayMinutes});
+        inputs.put("no_show_probabilities", noShowProbabilities.clone());
+        inputs.put("seat_context", seatContext);
+        inputs.put("target_features", targetFeatures(targetSlot));
+        inputs.put("zone_features", zoneFeatures);
+        inputs.put("d1_quantiles", d1Quantiles.clone());
+        inputs.put("external_context", externalContext(targetSlot));
+        return inputs;
+    }
+
     public double availability(LocalDateTime slotUtc) {
         ZonedDateTime local = slotUtc.atOffset(ZoneOffset.UTC)
                 .atZoneSameInstant(PredictionScorer.shanghai());
         return calendar.available(local.toLocalDate()) ? 1.0 : 0.0;
+    }
+
+    private float[] targetFeatures(LocalDateTime targetSlot) {
+        float[] target = new float[9];
+        writeTimeFeatures(target, 0, targetSlot);
+        return target;
+    }
+
+    private float[] externalContext(LocalDateTime slotUtc) {
+        float[] external = new float[3];
+        ZonedDateTime local = PredictionScorer.local(slotUtc);
+        double[] values = calendar.features(local.toLocalDate()).orElse(null);
+        if (values != null) {
+            external[0] = (float) values[0];
+            external[1] = (float) values[1];
+            external[2] = (float) values[2];
+        }
+        return external;
+    }
+
+    private void writeZoneFeatures(float[] target, String zoneId) {
+        int zoneIndex = zoneCategories.indexOf(zoneId);
+        if (zoneIndex >= 0 && zoneIndex < 6) {
+            target[zoneIndex] = 1.0f;
+        }
     }
 
     private static void writeTimeFeatures(float[] target, int offset, LocalDateTime slotUtc) {

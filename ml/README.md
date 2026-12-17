@@ -21,6 +21,9 @@ uv sync
 uv run python main.py --task quality    # 6 quality gates -> artifacts/quality.json
 uv run python main.py --task backtest   # fixed-time backtest -> artifacts/backtest.json
 uv run python main.py --task train      # passing gates -> ONNX + feature_contract.json
+uv run python export_mock_models.py     # regenerate B1/B2/B3/D1/D2/D3 mock ONNX
+uv run python export_mock_models.py --publish   # add all six mocks to a new release
+uv run python kth_grace_simulation.py   # offline KTH 30->60 demo simulation report
 uv run pytest -q
 ```
 
@@ -49,11 +52,11 @@ sampling completeness. Current measured coverage is ~96.5%.
 ## Artifacts
 
 `ml/artifacts/` tracks the active immutable release under `releases/<release-id>/`
-(six ONNX files, `feature_contract.json`, `backtest.json`), the `CURRENT_RELEASE`
-pointer, the contract template `feature_contract.json`, the latest evaluation
-`backtest.json`, `quality.json`, and `b1_b2_assumptions.json`. Raw data is ignored;
-artifacts are small and are used by the Java `PredictionParityTest` through the
-`CURRENT_RELEASE` pointer.
+(six candidate/persistence ONNX files, six mock ONNX files, `feature_contract.json`,
+`backtest.json`), the `CURRENT_RELEASE` pointer, the contract template
+`feature_contract.json`, the latest evaluation `backtest.json`, `quality.json`,
+and `b1_b2_assumptions.json`. Raw data is ignored; artifacts are small and are
+used by the Java `PredictionParityTest` through the `CURRENT_RELEASE` pointer.
 
 The current active versions are the tuned candidates:
 
@@ -61,6 +64,14 @@ The current active versions are the tuned candidates:
 b3-2026w51
 d1-2026w51
 d2-2026w51
+```
+
+The B1/B2/D3 families currently point at mock versions:
+
+```text
+b1-stay-2026w51-mock
+b2-noshow-2026w51-mock
+d3-waste-2026w51-mock
 ```
 
 The matching persistence comparison versions are:
@@ -76,7 +87,29 @@ carry `metrics.baseline=true` and are intended for version-switch acceptance, no
 release-gate comparison.
 
 B1/B2 have no observed booking/check-in labels; their artifact is
-`ASSUMPTION_ONLY`, not a trained model. Do not present it as measured behaviour.
+`ASSUMPTION_ONLY`, not a trained model. D3 likewise has no real waste labels and
+starts as a formula mock. The six mock versions all use the same named inputs and
+outputs as future trained versions; they are internal-only and must not be
+presented as measured behaviour.
+
+`kth_grace_simulation.py` writes `artifacts/kth_30_60_simulation.json`. It
+uses the KTH 2025-05-05..2025-06-02 window as aggregate occupancy background
+and a disclosed synthetic booking/check-in/no-show layer. The same record is
+seeded into `simulation_report` and served by the demo path of
+`/admin/simulations`. It is a scenario report, not a real-log policy effect.
+Confidence is the pre-registered simulation-statistical confidence, capped at
+MEDIUM for assumption-only evidence.
+
+Other C3 requests replay `simulation_history_log` rows with source `KTH_FAKE`.
+Seed those fake logs after MySQL migrations with:
+
+```sh
+uv run python ../scripts/seed-kth-simulation-log.py --from 2025-05-05 --to 2025-06-02
+```
+
+This table is an explicitly disclosed fake log input, not the real Seatwise
+booking log. C1/C3 waste semantics use D3 expected waste, not historical actual
+waste.
 
 ## Final 2026w51 model export
 
@@ -84,8 +117,9 @@ The official `main.py` tasks now use the 2026w51 pipeline:
 
 - `quality` runs the six data-quality gates;
 - `train` trains in a temporary directory, evaluates all gates, and publishes the six
-  candidate/persistence ONNX files, `feature_contract.json` and `backtest.json` only
-  when every model passes; a failed gate leaves the old artifacts untouched;
+  candidate/persistence ONNX files, preserves the six mock ONNX files, and publishes
+  `feature_contract.json` and `backtest.json` only when every model passes; a failed
+  gate leaves the old artifacts untouched;
 - `backtest` trains in a temporary directory, evaluates the latest models, and writes
   `backtest.json` without overwriting production artifacts.
 

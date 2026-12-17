@@ -5,11 +5,11 @@ import { routes } from '../../app/router'
 import { clearSession, writeSession } from '../../auth/session'
 import SimulationPage from './SimulationPage'
 
-const policy = { policy_version: 12, params: { grace_period_minutes: 15 }, public_params: {}, effective_at: '2026-11-01T00:00:00Z' }
-const accepted = { simulation_id: 'sim-15-20', status: 'QUEUED', poll_after_seconds: 1 }
+const policy = { policy_version: 12, params: { grace_period_minutes: 30 }, public_params: {}, effective_at: '2026-11-01T00:00:00Z' }
+const accepted = { simulation_id: 'sim-30-60', status: 'QUEUED', poll_after_seconds: 1 }
 const report = {
-  simulation_id: accepted.simulation_id, status: 'DONE', baseline: { policy_version: 12, params: { grace_period_minutes: 15 } },
-  candidate: { params: { grace_period_minutes: 20 } }, window: { from: '2026-11-01', to: '2026-11-29' },
+  simulation_id: accepted.simulation_id, status: 'DONE', baseline: { policy_version: 12, params: { grace_period_minutes: 30 } },
+  candidate: { params: { grace_period_minutes: 60 } }, window: { from: '2026-11-01', to: '2026-11-29' },
   direction_only: false, coverage: 0.95, model_version: 'd2-release', data_notes: ['爽约率与停留时长来自假设，不是实测。'],
   results: [
     { key: 'effective_utilization', baseline: 0.6, candidate: 0.65, delta: 0.05, unit: 'ratio', confidence: 'MEDIUM' },
@@ -23,10 +23,10 @@ function session(role: 'ADMIN' | 'OPERATOR' | 'STUDENT' = 'ADMIN') {
   vi.stubEnv('VITE_SEATWISE_MOCK', 'false')
   writeSession({ role, access_token: 'simulation-tests', expires_at: new Date(Date.now() + 3_600_000).toISOString(), user: { id: role, display_name: role, credit_score: 100 } })
 }
-function setup(result: unknown = report) {
+function setup(result: unknown = report, currentPolicy = policy) {
   session()
   const fetcher = vi.fn(async (url: string, init: RequestInit = {}) => {
-    if (url.endsWith('/policies/current')) return Response.json(policy)
+    if (url.endsWith('/policies/current')) return Response.json(currentPolicy)
     if (url.endsWith('/admin/simulations')) return Response.json(accepted, { status: 202 })
     if (url.endsWith('/policies') && init?.method === 'POST') return Response.json({ ...policy, policy_version: 13 }, { status: 201 })
     return Response.json(result)
@@ -42,14 +42,19 @@ async function start() {
   fireEvent.click(screen.getByRole('button', { name: '发起模拟' }))
 }
 function save() {
-  fireEvent.change(screen.getByLabelText('新版本变更理由'), { target: { value: '比较 15 与 20 分钟后保存待审核' } })
+  fireEvent.change(screen.getByLabelText('新版本变更理由'), { target: { value: '比较 30 与 60 分钟后保存待审核' } })
   fireEvent.click(screen.getByRole('button', { name: '保存为新版本' }))
 }
-test('四项对比、百分点、置信和假设；只保存为新草稿，不调用生效接口', async () => {
+test('默认提交 30→60 并展示四项指标；只保存为新草稿，不调用生效接口', async () => {
   const fetcher = setup()
+  await screen.findByRole('button', { name: '发起模拟' })
+  const candidate = screen.getByLabelText<HTMLInputElement>('候选签到宽限期（分钟）')
+  expect(candidate.value).toBe('60')
+  expect(candidate.max).toBe('60')
+  expect(candidate.checkValidity()).toBe(true)
   await start()
   await screen.findByRole('table')
-  expect(screen.getByText('签到宽限期 15 分钟与 20 分钟对比')).toBeTruthy()
+  expect(screen.getByText('签到宽限期 30 分钟与 60 分钟对比')).toBeTruthy()
   expect(screen.getByText('增加 5 pp')).toBeTruthy()
   expect(screen.getByText('减少 100 座·分钟')).toBeTruthy()
   expect(screen.getAllByText('中', { selector: 'td' })).toHaveLength(2)
@@ -60,8 +65,8 @@ test('四项对比、百分点、置信和假设；只保存为新草稿，不�
   expect(document.activeElement?.textContent).toContain('版本 13 已保存为草稿，未生效')
   const posts = fetcher.mock.calls.filter(([, init]) => init?.method === 'POST')
   expect(posts).toHaveLength(2)
-  expect(JSON.parse(String(posts[0][1]?.body))).toEqual({ baseline: 'current', candidate_params: { grace_period_minutes: 20 }, window: { from: '2026-11-01', to: '2026-11-29' } })
-  expect(JSON.parse(String(posts[1][1]?.body))).toEqual({ params: { grace_period_minutes: 20 }, reason: '比较 15 与 20 分钟后保存待审核' })
+  expect(JSON.parse(String(posts[0][1]?.body))).toEqual({ baseline: 'current', candidate_params: { grace_period_minutes: 60 }, window: { from: '2026-11-01', to: '2026-11-29' } })
+  expect(JSON.parse(String(posts[1][1]?.body))).toEqual({ params: { grace_period_minutes: 60 }, reason: '比较 30 与 60 分钟后保存待审核' })
   expect(new Headers(posts[1][1]?.headers).get('Idempotency-Key')).toBeTruthy()
   expect(fetcher.mock.calls.some(([url]) => url.includes('activate'))).toBe(false)
 })
@@ -200,8 +205,32 @@ test('日期反向、未来区间及与基线相同的候选不会发送模拟',
   expect(screen.getByRole('alert')).toBeTruthy()
   fireEvent.change(from, { target: { value: '2026-11-01' } })
   fireEvent.change(to, { target: { value: '2026-11-29' } })
-  fireEvent.change(screen.getByLabelText('候选签到宽限期（分钟）'), { target: { value: '15' } })
+  fireEvent.change(screen.getByLabelText('候选签到宽限期（分钟）'), { target: { value: '30' } })
   fireEvent.submit(form)
   expect(screen.getByRole('alert').textContent).toContain('与当前不同')
+  expect(fetcher.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(0)
+})
+
+test.each([4, 61, 45.9, 45])('非法或不支持的候选 %s 不发送模拟', async (grace) => {
+  const fetcher = setup()
+  await screen.findByRole('button', { name: '发起模拟' })
+  fireEvent.change(screen.getByLabelText('历史开始日期'), { target: { value: '2026-11-01' } })
+  fireEvent.change(screen.getByLabelText('历史结束日期（不含）'), { target: { value: '2026-11-29' } })
+  const candidate = screen.getByLabelText('候选签到宽限期（分钟）')
+  fireEvent.change(candidate, { target: { value: String(grace) } })
+  fireEvent.submit(candidate.closest('form')!)
+  expect(screen.getByRole('alert')).toBeTruthy()
+  expect(fetcher.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(0)
+})
+
+test('60 分钟生效政策可读取，但不支持的基线不发送模拟', async () => {
+  const fetcher = setup(report, { ...policy, params: { grace_period_minutes: 60 } })
+  await screen.findByText('基线：版本 12 · 宽限期 60 分钟')
+  fireEvent.change(screen.getByLabelText('历史开始日期'), { target: { value: '2026-11-01' } })
+  fireEvent.change(screen.getByLabelText('历史结束日期（不含）'), { target: { value: '2026-11-29' } })
+  const candidate = screen.getByLabelText('候选签到宽限期（分钟）')
+  fireEvent.change(candidate, { target: { value: '30' } })
+  fireEvent.submit(candidate.closest('form')!)
+  expect(screen.getByRole('alert').textContent).toContain('当前模拟仅支持当前 30 分钟与候选 60 分钟的对比')
   expect(fetcher.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(0)
 })

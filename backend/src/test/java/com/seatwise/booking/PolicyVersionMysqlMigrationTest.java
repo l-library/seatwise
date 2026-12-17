@@ -127,6 +127,8 @@ class PolicyVersionMysqlMigrationTest {
         adminJdbc.update("DELETE FROM waiting_list_entry");
         adminJdbc.update("DELETE FROM booking");
         adminJdbc.update("DELETE FROM policy_version WHERE version <> ?", POLICY_VERSION);
+        adminJdbc.update("UPDATE policy_version SET status = 'ACTIVE' WHERE version = ?",
+                POLICY_VERSION);
     }
 
     @Test

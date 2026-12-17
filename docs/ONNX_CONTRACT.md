@@ -1,6 +1,6 @@
 # ONNX 输入输出契约
 
-本文档冻结 2026w51 运行时 B3 / D1 / D2 的 ONNX 输入头、输出头与版本切换方式。
+本文档冻结 2026w51 运行时 B1 / B2 / B3 / D1 / D2 / D3 的 ONNX 输入头、输出头与版本切换方式。
 机器可读契约模板见 [`ml/artifacts/feature_contract.json`](../ml/artifacts/feature_contract.json)；
 当前运行 release 中的快照由 `ml/artifacts/CURRENT_RELEASE` 指针解析。
 
@@ -12,8 +12,11 @@
 - 加载：后端按 active `model_version.artifact_file` 加载 ONNX，不使用硬编码模型路径。
 - 输入头：后端按输入头名称构造并传递，不按模型文件内部顺序猜测。
 - 输出头：按输出名称读取：
+  - B1：`stay_quantiles`、`mean_stay_minutes`
+  - B2：`probabilities`
   - B3 / D1：`quantiles`
   - D2：`probabilities`
+  - D3：`expected_waste_seat_minutes`
 - 当前 candidate 版本：
 
 ```text
@@ -30,13 +33,27 @@ d1-2026w51-persistence
 d2-2026w51-persistence
 ```
 
+- 当前 mock / assumption 版本（六个模型族各一份）：
+
+```text
+b1-stay-2026w51-mock
+b2-noshow-2026w51-mock
+b3-2026w51-mock
+d1-2026w51-mock
+d2-2026w51-mock
+d3-waste-2026w51-mock
+```
+
 当前 artifact 文件：
 
-| 模型族 | candidate | persistence |
-|---|---|---|
-| B3 | `b3-demand-2026w51.onnx` | `b3-demand-persistence.onnx` |
-| D1 | `d1-occupancy-2026w51.onnx` | `d1-occupancy-persistence.onnx` |
-| D2 | `d2-find-seat-2026w51.onnx` | `d2-find-seat-persistence.onnx` |
+| 模型族 | candidate | persistence | mock |
+|---|---|---|---|
+| B1 | — | — | `b1-stay-2026w51-mock.onnx` |
+| B2 | — | — | `b2-noshow-2026w51-mock.onnx` |
+| B3 | `b3-demand-2026w51.onnx` | `b3-demand-persistence.onnx` | `b3-demand-2026w51-mock.onnx` |
+| D1 | `d1-occupancy-2026w51.onnx` | `d1-occupancy-persistence.onnx` | `d1-occupancy-2026w51-mock.onnx` |
+| D2 | `d2-find-seat-2026w51.onnx` | `d2-find-seat-persistence.onnx` | `d2-find-seat-2026w51-mock.onnx` |
+| D3 | — | — | `d3-waste-2026w51-mock.onnx` |
 
 - `feature_contract.json` 是输入头与特征语义的说明源；`model_version` 行的 `artifact_file` 指向具体 ONNX。
 
@@ -44,12 +61,18 @@ d2-2026w51-persistence
 
 ```text
 ml/artifacts/releases/<release-id>/
+  b1-stay-2026w51-mock.onnx
+  b2-noshow-2026w51-mock.onnx
+  b3-demand-2026w51-mock.onnx
   b3-demand-2026w51.onnx
   b3-demand-persistence.onnx
+  d1-occupancy-2026w51-mock.onnx
   d1-occupancy-2026w51.onnx
   d1-occupancy-persistence.onnx
+  d2-find-seat-2026w51-mock.onnx
   d2-find-seat-2026w51.onnx
   d2-find-seat-persistence.onnx
+  d3-waste-2026w51-mock.onnx
   feature_contract.json
   backtest.json
 ml/artifacts/CURRENT_RELEASE   # 内容：releases/<release-id>
@@ -59,7 +82,70 @@ ml/artifacts/CURRENT_RELEASE   # 内容：releases/<release-id>
 `CURRENT_RELEASE`。后端 `PredictionScorer` 启动时解析该指针并固定使用同一 release；
 发布中断最多留下未被指针引用的 staging/release，不会混用新旧批次。
 
-## 2. B3：日需求分位数
+## 2. B1：停留时长模型
+
+### 输入头
+
+| 名称 | 形状 | 语义 | 当前模型 |
+|---|---|---|---|
+| `target_features` | `[batch, 9]` | 目标时段小时/星期 | mock 忽略 |
+| `zone_features` | `[batch, 7]` | 6 个区域 one-hot + 容量/100 | mock 忽略 |
+| `stay_history` | `[batch, 8]` | 最近 8 次已完成停留时长，缺失补 0 | mock 忽略，预留 |
+| `stay_history_mask` | `[batch, 8]` | 历史停留是否有效 | mock 忽略，预留 |
+| `external_context` | `[batch, 3]` | 外部日历预留输入头 | mock 忽略 |
+
+### 输出头
+
+```text
+名称：stay_quantiles
+形状：[batch, 3]
+位置 0..2：P05 / P50 / P95 停留分钟
+
+名称：mean_stay_minutes
+形状：[batch, 1]
+含义：平均停留分钟
+```
+
+当前 mock 输出：
+
+```text
+stay_quantiles    = [45.0, 73.5, 120.0]
+mean_stay_minutes = [76.8]
+```
+
+B1 没有真实签到/签退标签，当前是 `ASSUMPTION_ONLY`；mock 是常量函数，但输入头已经按未来训练模型冻结。
+
+## 3. B2：签到/爽约模型
+
+### 输入头
+
+| 名称 | 形状 | 语义 | 当前模型 |
+|---|---|---|---|
+| `target_features` | `[batch, 9]` | 目标时段小时/星期 | mock 忽略 |
+| `zone_features` | `[batch, 6]` | 6 个区域 one-hot | mock 忽略 |
+| `booking_features` | `[batch, 2]` | `advance_hours`、`duration_minutes` | mock 忽略 |
+| `history_features` | `[batch, 4]` | 历史爽约率、取消率、签到率、预约量 | mock 忽略，预留 |
+| `history_mask` | `[batch, 4]` | 历史行为是否有效 | mock 忽略，预留 |
+| `external_context` | `[batch, 3]` | 外部日历预留输入头 | mock 忽略 |
+
+### 输出头
+
+```text
+名称：probabilities
+形状：[batch, 2]
+位置 0：P(正常签到)
+位置 1：P(爽约)
+```
+
+当前 mock 输出：
+
+```text
+probabilities = [0.88, 0.12]
+```
+
+B2 是 `ASSUMPTION_ONLY`，没有真实预约结果标签。D3 读取位置 1 作为爽约概率。
+
+## 4. B3：日需求分位数
 
 ### 输入头
 
@@ -110,7 +196,7 @@ in_term / exam / week_norm
 
 B3 当前没有后端生产消费端。`timetable_context` 和 `holiday_context` 尚无后端特征来源；未来若要让新架构使用这两个头，仍需要补数据源和特征填充代码。
 
-## 3. D1：区域占用 P50/P90
+## 5. D1：区域占用 P50/P90
 
 ### 输入头
 
@@ -165,7 +251,7 @@ D1 是自回归模型：先预测 30 分钟，再把预测的 P50 追加进历�
 
 D1 不使用 B1、B3；`external_context` 已由后端填入当前日历数据，但当前模型不使用它，未来新 D1 架构可以直接使用这个输入头。
 
-## 4. D2：到场时点找座成功概率
+## 6. D2：到场时点找座成功概率
 
 ### 输入头
 
@@ -209,7 +295,62 @@ uncertainty = p90 - p50
 
 `d1_path` 已由后端填入 D1 的四步路径，当前 D2 不使用它；未来 path-aware D2 可以直接使用该输入头。
 
-## 5. 后续只换 ONNX 的流程
+## 7. D3：期望浪费
+
+### 输入头
+
+| 名称 | 形状 | 语义 | 当前模型 |
+|---|---|---|---|
+| `stay_quantiles` | `[batch, 3]` | B1 的 P05/P50/P95 | mock 公式使用 |
+| `mean_stay_minutes` | `[batch, 1]` | B1 平均停留 | mock 公式使用 |
+| `no_show_probabilities` | `[batch, 2]` | B2 的 [签到, 爽约] | mock 公式使用 |
+| `seat_context` | `[batch, 3]` | 容量、已预约座位数、预约时长 | mock 公式使用 |
+| `target_features` | `[batch, 9]` | 目标时段小时/星期 | 预留 |
+| `zone_features` | `[batch, 6]` | 6 个区域 one-hot | 预留 |
+| `d1_quantiles` | `[batch, 2]` | D1 的 P50/P90 | 预留 |
+| `external_context` | `[batch, 3]` | 外部日历预留 | 预留 |
+
+`seat_context`：
+
+```text
+capacity
+booked_seats
+booked_minutes
+```
+
+### 输出头
+
+```text
+名称：expected_waste_seat_minutes
+形状：[batch, 1]
+单位：座·分钟
+```
+
+### 语义和 mock 公式
+
+D3 只计算**预约行为导致的空置**，不包括未被预约的自然空闲座位：
+
+```text
+expected_waste =
+    booked_seats * p_no_show * booked_minutes
+    + booked_seats * p_show * max(booked_minutes - mean_stay_minutes, 0)
+```
+
+第一项是爽约浪费，第二项是提前离座后剩余时段浪费。D3 结果写入 `waste_estimate`；它不直接改变配额、政策或预约。
+
+D3 当前没有真实浪费标签，mock 版本是公式函数而不是训练模型；用户可见展示必须标注 `ASSUMPTION_ONLY / mock`。
+
+## 8. C1/C2/C3：不是 ONNX 模型
+
+C1 配额建议、C2 引导排序、C3 政策模拟不冻结为 ONNX：
+
+- C1 消费 D3 和 D1 上分位，输出建议值；G4、`feature_flag.oversell`、人工采纳仍在后端；
+- C2 消费 D2、步行距离和可用区域，做过滤/排序/解释，输出最多 3 个候选；
+- C3 重放历史事件，输出利用率、浪费、找座失败率、拒绝率与置信，并写 `simulation_report`。
+
+它们仍需要输入输出契约，但不是模型 artifact，不支持用常量 ONNX 冒充真实模拟。
+
+## 9. 后续只换 ONNX 的流程
 
 满足以下条件时，后端不需要改代码：
 
@@ -230,7 +371,9 @@ uncertainty = p90 - p50
 
 新版本不应修改已有版本的 `artifact_file`，而是新增版本行。persistence 版本使用 `metrics.baseline=true` 作为对比验收材料；候选版本仍必须通过 `gates`。
 
-## 6. 哪些变化会需要改后端
+mock / assumption 版本用 `metrics.assumption_only=true` 标记；B1/B2/D3 的 mock 可以参与内部批量计算，但不能生成用户可见的正式数字。当前六个 mock 文件由 `ml/export_mock_models.py` 按本契约生成，未来替换训练模型时同样只新增 ONNX 和 `model_version`。
+
+## 10. 哪些变化会需要改后端
 
 以下情况不属于“只换 ONNX”：
 
@@ -242,9 +385,11 @@ uncertainty = p90 - p50
 
 如果确实是其中一种变化，应同时更新 `feature_contract.json`、Java 特征构造/解析代码和测试。
 
-## 7. 验证入口
+## 11. 验证入口
 
 - `backend/src/test/java/com/seatwise/prediction/PredictionParityTest.java`：检查 ONNX 输入输出形状和样例输出；
+- `backend/src/test/java/com/seatwise/prediction/WasteBatchServiceTest.java`：检查 B1/B2/D3 mock 链和 `waste_estimate` 写入；
+- `ml/test_mock_models.py`：检查六个 mock ONNX 的输入输出契约、常量值和 D3 公式；
 - `scripts/accept-prediction.ps1`：运行时候选/结果检查；
 - `ml/main.py --task train` / `backtest`：离线训练、导出和回测入口；
 - `ml/artifacts/feature_contract.json`：机器可读输入头契约。

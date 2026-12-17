@@ -28,6 +28,12 @@ public class ModelGatePolicy {
                 && gates.values().stream().allMatch(value -> "PASS".equals(value));
     }
 
+    /** Mocks and assumption-only models can feed internal batches but never public numbers. */
+    public boolean assumptionOnly(ModelRepository.Row row) {
+        Map<String, Object> metrics = parse(row.metrics());
+        return Boolean.TRUE.equals(metrics.get("assumption_only"));
+    }
+
     @SuppressWarnings("unchecked")
     private Map<String, Object> parse(String json) {
         return (Map<String, Object>) objectMapper.readValue(json, Map.class);

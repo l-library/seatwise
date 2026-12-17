@@ -61,7 +61,7 @@
 | code | HTTP | 触发 | 额外字段 |
 |---|---|---|---|
 | `VALIDATION_FAILED` | 400 | 字段缺失、格式错、未知枚举 | `errors[]`：`{field, message}` |
-| `POLICY_PARAM_OUT_OF_RANGE` | 400 | 政策参数越界（5～30 分钟这类取值域） | `errors[]` |
+| `POLICY_PARAM_OUT_OF_RANGE` | 400 | 政策参数越界（宽限期 5～60 分钟这类取值域） | `errors[]` |
 | `CONFIRMATION_REQUIRED` | 400 | 高风险变更没带二次确认 | — |
 | `UNAUTHENTICATED` | 401 | 无令牌或令牌过期 | — |
 | `FORBIDDEN` | 403 | 角色不够、访问他人资源 | — |
@@ -75,7 +75,6 @@
 | `WAITLIST_FULL` | 409 | 候补队列已满 | — |
 | `WAITLIST_ALREADY_JOINED` | 409 | 已加入该区域时段的候补队列 | — |
 | `APPEAL_ALREADY_OPEN` | 409 | 同一账本条目已有未结申诉 | `appeal_id` |
-| `SIMULATION_RUNNING` | 409 | 同一参数组合的模拟正在跑 | `simulation_id` |
 | `ACCOUNT_LOCKED` | 423 | 连续登录失败被锁定 | `retry_after_seconds` |
 | `RATE_LIMITED` | 429 | 触发限流 | `Retry-After` 响应头（整数秒） |
 | `INTERNAL` | 500 | 未预期错误 | — |
@@ -201,6 +200,7 @@
 | POST | `/admin/simulations` | 管理员 | UC-14 | 4 |
 | GET | `/admin/simulations/{simulation_id}` | 管理员 | UC-14 | 4 |
 | GET | `/admin/attribution` | 管理员 | UC-14 | 4 |
+| GET | `/admin/quota-advice` | 管理员、运维 | UC-12 | 4 |
 | GET | `/admin/models` | 运维、管理员 | UC-15 | 3 |
 | POST | `/admin/models/{model_version}/activate` | 运维 | UC-15 | 3 |
 | GET | `/admin/drift` | 运维 | UC-15 | 4 |
@@ -310,9 +310,9 @@
   "state": "PENDING_CHECKIN",
   "settle_reason": null,
   "release_reason": null,
-  "grace_period_minutes": 15,
-  "check_in_deadline": "2026-11-23T10:15:00+08:00",
-  "policy_version": 12,
+  "grace_period_minutes": 30,
+  "check_in_deadline": "2026-11-23T10:30:00+08:00",
+  "policy_version": 2,
   "created_at": "2026-11-23T09:41:12+08:00",
   "actions": { "can_check_in": true, "can_away": false, "can_release": false, "can_cancel": true }
 }
@@ -363,7 +363,7 @@
       "score_after": 87,
       "booking_id": "bkg_2",
       "policy_version": 12,
-      "description": "超过宽限期 15 分钟未签到",
+"description": "超过宽限期 30 分钟未签到",
       "reversal_of": null,
       "appealable": true
     }
@@ -388,7 +388,7 @@
   "effective_at": "2026-11-20T00:00:00+08:00",
   "effective_by": "us_2001",
   "params": {
-    "grace_period_minutes": 15,
+    "grace_period_minutes": 30,
     "away_timeout_minutes": 30,
     "max_booking_minutes": { "single": 240, "daily": 480 },
     "credit_threshold": 60,
@@ -402,7 +402,7 @@
     "peak_rotation_interval_minutes": 120
   },
   "public_params": {
-    "grace_period_minutes": 15,
+    "grace_period_minutes": 30,
     "max_booking_minutes": { "single": 240, "daily": 480 },
     "credit_threshold": 60,
     "credit_rule_deltas": {
@@ -453,42 +453,89 @@
 
 ### 3.8 政策模拟
 
-`POST /admin/simulations` 异步执行，请求：
+`POST /admin/simulations` 当前同步执行。当前已接入固定的 KTH 30→60 离线演示报告；请求以下 demo 参数时直接返回该报告，不执行在线重放：
 
 ```json
 {
-  "candidate_params": { "grace_period_minutes": 20 },
+  "candidate_params": { "grace_period_minutes": 60 },
   "baseline": "current",
-  "window": { "from": "2026-10-01", "to": "2026-10-29" }
+  "window": { "from": "2025-05-05", "to": "2025-06-02" }
 }
 ```
 
-只传要改的参数，其余继承基线。202 返回 `{"simulation_id": "sim_2c1", "status": "RUNNING", "poll_after_seconds": 2}`，`Location` 指向结果。`GET /admin/simulations/{sim_id}` 完成后返回：
+当前生效政策宽限期为 30 分钟。demo 请求返回 `202`，`simulation_id` 为 `sim_demo_30_60`，`status` 为 `DONE`。在线路径当前只支持当前宽限期 30 → 候选 60；其他候选宽限期、其他候选参数或非整数宽限期返回 400 `VALIDATION_FAILED`。有效在线请求从 `simulation_history_log` 读取 KTH 假日志做同步重放，有日志时写入 `DONE` 报告，无日志时创建 `FAILED` 任务。日志表当前由 `scripts/seed-kth-simulation-log.py` 导入，来源标记为 `KTH_FAKE`，不是实际预约日志。只传要改的参数，其余继承基线。
+
+`GET /admin/simulations/sim_demo_30_60` 返回：
 
 ```json
 {
-  "simulation_id": "sim_2c1",
+  "simulation_id": "sim_demo_30_60",
   "status": "DONE",
-  "baseline": { "policy_version": 12, "params": { "grace_period_minutes": 15 } },
-  "candidate": { "params": { "grace_period_minutes": 20 } },
-  "window": { "from": "2026-10-01", "to": "2026-10-29", "weeks": 4 },
+  "baseline": { "policy_version": 2, "params": { "grace_period_minutes": 30 } },
+  "candidate": { "params": { "grace_period_minutes": 60 } },
+  "window": { "from": "2025-05-05", "to": "2025-06-02", "weeks": 4 },
   "results": [
-    { "key": "effective_utilization", "baseline": 0.712, "candidate": 0.749, "delta": 0.037, "unit": "ratio", "confidence": "HIGH" },
-    { "key": "waste_seat_minutes", "baseline": 41230, "candidate": 33010, "delta": -8220, "unit": "seat_minutes", "confidence": "HIGH" },
-    { "key": "find_seat_failure_rate", "baseline": 0.0129, "candidate": 0.0121, "delta": -0.0008, "unit": "ratio", "confidence": "LOW" },
-    { "key": "reject_rate", "baseline": 0.041, "candidate": 0.044, "delta": 0.003, "unit": "ratio", "confidence": "LOW" }
+    { "key": "effective_utilization", "baseline": 0.220293, "candidate": 0.220707, "delta": 0.000414, "unit": "ratio", "confidence": "MEDIUM" },
+    { "key": "waste_seat_minutes", "baseline": 571252.059721, "candidate": 526408.759808, "delta": -44843.299913, "unit": "seat_minutes", "confidence": "MEDIUM" },
+    { "key": "find_seat_failure_rate", "baseline": 0.134733, "candidate": 0.142272, "delta": 0.007539, "unit": "ratio", "confidence": "MEDIUM" },
+    { "key": "reject_rate", "baseline": 0.192434, "candidate": 0.203393, "delta": 0.010959, "unit": "ratio", "confidence": "MEDIUM" }
   ],
   "direction_only": false,
-  "coverage": 0.94,
-  "data_notes": ["2026-10-03 闭馆，已剔除"],
-  "model_version": "d2-2026w51",
+  "coverage": 0.999256,
+  "data_notes": ["离线 KTH 演示报告：2025-05-05 至 2025-06-02；KTH 只提供占用背景，预约/签到/爽约行为为合成假设，置信度不代表真实用户验证。"],
+  "model_version": "kth-demo-2026w51",
   "created_at": "2026-11-23T14:02:10+08:00"
 }
 ```
 
-`direction_only: true` 表示数据不足，只给方向不给数值（UC-14、DESIGN 8.5）。模拟结果只写 `simulation_report`，不生效；生效只能走 `POST /policies/{version}/activate`。
+`direction_only: true` 表示数据不足，只给方向不给数值（UC-14、DESIGN 8.5）。演示报告的置信度规则先于运行固定：窗口不足 4 周、窗口完整度 <95%、coverage <95%、KTH 样本量 <2000 或模拟事件数 <2000 时只给方向且置信度 LOW；`ASSUMPTION_ONLY` 报告最高为 MEDIUM。模拟结果只写 `simulation_report`，不生效；生效只能走 `POST /policies/{version}/activate`。
 
-`GET /admin/attribution?policy_version=12&from=...&to=...` 返回上线前后的分区域对比，字段有 `method: "before_after"` 与 `causal_claim: false`，这是本轮的方法边界（只做前后对比，不做 DID 的平行趋势检验）。
+`GET /admin/attribution?policy_version=2&from=2025-05-05&to=2025-06-02` 当前返回已存 KTH 演示模拟报告的前后对比，字段有 `method: "before_after"` 与 `causal_claim: false`，并带 `source: "simulation_report"`；这是本轮的方法边界（只做前后对比，不做 DID 的平行趋势检验），也不是上线后实测。`from`/`to` 必须成对出现且 `from < to`，只传一个或顺序错误返回 400；都不传时取该政策版本最新 DONE 报告。
+
+### 3.8.1 C1 配额与超发建议
+
+`GET /admin/quota-advice?from=2026-11-23&to=2026-11-24` 返回仅建议的配额值，不修改政策或 `quota`：
+
+- 输入为当前生效政策的 `oversell_ratio_max`、D3 的 `waste_estimate` expected waste 与 D1 的 P90；
+- 只使用 waste coverage 与 D1 coverage 均达到 0.90、且 p90 非空的时段；每区域按 slot 的平均 `expected_waste_seat_minutes / duration_minutes` 得到浪费座位等价量，再以 `capacity * (1 - P90)` 作为 P90 下的余量和 `capacity * oversell_ratio_max` 作为政策上限，三者取最小值并向下取整；
+- 响应固定 `advisory_only=true`、`applied=false`、`g4_passed=false`；G4 未通过，`feature_flag.oversell` 必须保持 false；
+- prediction 开关关闭时不输出建议；D3 为 assumption-only 时该项 `assumption_only=true`，`confidence=MEDIUM`；
+- C1/C3 都使用 D3 expected waste，不读取历史实际 waste。
+
+```json
+{
+  "advisory_only": true,
+  "applied": false,
+  "g4_passed": false,
+  "feature_flag_oversell": false,
+  "policy_version": 2,
+  "occupancy_model_version": "d1-2026w51",
+  "waste_model_version": "d3-waste-2026w51-mock",
+  "window": { "from": "2026-11-23", "to": "2026-11-24" },
+  "items": [
+    {
+      "zone_id": "KTH Library",
+      "duration_minutes": 30,
+      "slot_count": 1,
+      "expected_waste_seat_minutes": 600.0,
+      "d1_p90": 0.5,
+      "waste_coverage": 0.99,
+      "d1_coverage": 0.99,
+      "capacity": 100,
+      "policy_oversell_ratio_max": 0.05,
+      "suggested_extra_seats": 5,
+      "suggested_oversell_ratio": 0.05,
+      "assumption_only": true,
+      "confidence": "MEDIUM"
+    }
+  ],
+  "data_notes": [
+    "C1 只给建议，不自动修改配额；G4 未通过，feature_flag.oversell 保持关闭。",
+    "建议值使用 D3 expected waste 与 D1 P90 计算；当前 D3/D1 可使用 mock/assumption 工件。",
+    "C1 不读取历史实际 waste。"
+  ]
+}
+```
 
 ### 3.9 运维
 
@@ -519,11 +566,11 @@
 
 日粒度看 `relative_gain ≥ 0.20`，30 分钟前瞻看相对 persistence 不劣 10% 与校准偏差，两条闸门不共用口径（R8）。
 
-模型按 `family`（`DAILY_DEMAND` / `OCCUPANCY` / `FIND_SEAT`）各有一个生效指针。`metrics` 字段单位：`relative_gain`、`coverage` 为比例；`calibration_gap_pp` 为百分点（`3.1` = 3.1 pp，G2 上限 5 pp）；日需求 MAE 为人次，占用 MAE 为比例，找座 MAE 为概率误差。缺失指标显示未提供，不填零。发布资格由服务端 `gates` 决定，日粒度需 g1，另外两族需 g2、g3，缺失或任一 FAIL 均不可发布；`metrics.baseline=true` 标识 persistence 对比版本，可由服务端按基线验收策略切换，但只作对照，批处理与查询仍按 `ModelGatePolicy` 校验，gates 未通过时不生成数字/返回 `MODEL_UNAVAILABLE`。模型列表同时返回服务端计算的 `release_eligible` 字段。
+模型按 `family`（`DAILY_DEMAND` / `OCCUPANCY` / `FIND_SEAT` / `STAY_DURATION` / `NO_SHOW` / `WASTE`）各有一个生效指针。`metrics` 字段单位：`relative_gain`、`coverage` 为比例；`calibration_gap_pp` 为百分点（`3.1` = 3.1 pp，G2 上限 5 pp）；日需求 MAE 为人次，占用 MAE 为比例，找座 MAE 为概率误差。缺失指标显示未提供，不填零。发布资格由服务端 `gates` 决定，日粒度需 g1，另外两族需 g2、g3，缺失或任一 FAIL 均不可发布；`metrics.baseline=true` 标识 persistence 对比版本，可由服务端按基线验收策略切换，但只作对照，批处理与查询仍按 `ModelGatePolicy` 校验，gates 未通过时不生成数字/返回 `MODEL_UNAVAILABLE`。`metrics.assumption_only=true` 的 B1/B2/D3 mock 仅用于内部批量计算和演示，不生成用户可见的正式数字。模型列表同时返回服务端计算的 `release_eligible` 字段。
 
-`POST /admin/models/{model_version}/activate` 带 `{"reason": "...", "confirm": true}` 和必填 UUID v7 `Idempotency-Key`，仅运维可切换目标模型所属族的生效指针，不影响其他族。理由拒绝纯空白，并去除首尾空白后入指纹；服务端校验发布闸门，未通过返回 400 `VALIDATION_FAILED`；带 `metrics.baseline=true` 的 persistence 对比版本可按基线验收策略切换，但仅用于对照，批处理与查询仍按 gates 降级。同一逻辑操作失败重试复用 key，返回首次 snapshot；同 key 异 actor 403，改目标、reason 或 confirm 为 400，无副作用。新切换或回滚使用新 key，回滚同样校验闸门，≤ 10 分钟（7.3.5）。`GET /admin/drift` 返回滚动 MAE、份额位移与端口健康，触发条件写在 7.3.6。
+`POST /admin/models/{model_version}/activate` 带 `{"reason": "...", "confirm": true}` 和必填 UUID v7 `Idempotency-Key`，仅运维可切换目标模型所属族的生效指针，不影响其他族。理由拒绝纯空白，并去除首尾空白后入指纹；服务端校验发布闸门，未通过返回 400 `VALIDATION_FAILED`；带 `metrics.baseline=true` 的 persistence 对比版本可按基线验收策略切换，但仅用于对照，批处理与查询仍按 gates 降级。同一逻辑操作失败重试复用 key，返回首次 snapshot；同 key 异 actor 403，改目标、reason 或 confirm 为 400，无副作用。新切换或回滚使用新 key，回滚同样校验闸门，≤ 10 分钟（7.3.5）。`GET /admin/drift` 的滚动 MAE、份额位移与端口健康本轮不实现，保留契约供后续接入（7.3.6）。
 
-`GET /admin/flags` 与 `PATCH /admin/flags` 管三元开关：
+`GET /admin/flags` 与 `PATCH /admin/flags` 管三元开关；开关落在 `feature_flag` 表，读取缓存 TTL 为 10 秒，响应带 `ETag: v<version>`，PATCH 可选带 `If-Match` 做乐观版本校验。`PATCH` 当前只接受 `feature_flag` 和 `reason`；G4 未通过时 `oversell` 不能开启，LLM 本轮不能开启，`prediction/waitlist` 可开关。
 
 ```json
 {
@@ -537,7 +584,7 @@
 
 训练本身由 `ml` 侧命令行执行，不走 HTTP：训练、回测、导出 ONNX 都在离线侧完成后，再由 `activate` 把工件挂上。这样契约里只有一个生效入口。ONNX 输入输出头与版本切换边界见 [ONNX_CONTRACT.md](ONNX_CONTRACT.md)。
 
-`GET /health` 公开，返回 `{"status": "UP", "degraded": [], "flags": {...}}`，`degraded` 列出当前降级项与原因，供演练与监控取。
+`GET /health` 公开，返回 `{"status": "UP", "degraded": [], "flags": {...}}`；`prediction` 或 `waitlist` 关闭时返回 `DEGRADED` 并列出 `PREDICTION_DISABLED`/`WAITLIST_DISABLED`。`degraded` 只表示当前降级项与原因，不把 LLM 或 G4 禁止的 `oversell` 当作故障。
 
 ## 4 数据结构与枚举
 
