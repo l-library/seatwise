@@ -43,6 +43,10 @@ public class AppealController {
 
     @GetMapping("/{appealId}")
     public Appeal get(@PathVariable String appealId, HttpServletRequest request) {
+        Auth.CurrentUser user = Auth.require(request);
+        if (user.role() == Auth.Role.ADMIN) {
+            return service.getForAdmin(PublicIds.parseAppeal(appealId));
+        }
         return service.getForUser(Auth.requireRole(request, Auth.Role.STUDENT).id(),
                 PublicIds.parseAppeal(appealId));
     }

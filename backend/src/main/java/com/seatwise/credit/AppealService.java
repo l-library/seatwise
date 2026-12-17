@@ -111,6 +111,10 @@ public class AppealService {
         return toAppeal(row, true);
     }
 
+    public Appeal getForAdmin(long appealId) {
+        return toAppeal(findRow(appealId), true);
+    }
+
     public PageResponse<Appeal> listForAdmin(String status, int page, int size) {
         int safeSize = Math.min(Math.max(size, 1), MAX_PAGE_SIZE);
         int safePage = Math.max(page, 0);
