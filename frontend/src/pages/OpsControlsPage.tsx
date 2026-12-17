@@ -23,7 +23,7 @@ const rollingStatuses = ['TRIGGERED', 'OK', 'INSUFFICIENT_DATA', 'MODEL_UNAVAILA
 const shareStatuses = ['TRIGGERED', 'OK', 'INSUFFICIENT_DATA', 'SOURCE_UNAVAILABLE'] as const
 const portStatuses = ['OK', 'TRIGGERED', 'UNAVAILABLE'] as const
 const statusLabels: Record<string, string> = { TRIGGERED: '已触发', OK: '正常', INSUFFICIENT_DATA: '数据不足', MODEL_UNAVAILABLE: '模型不可用', SOURCE_UNAVAILABLE: '数据源不可用', UNAVAILABLE: '不可用' }
-const triggerLabels: Record<string, string> = { ROLLING_MAE_EXCEEDED: '滚动 MAE 连续超阈', SHARE_SHIFT_EXCEEDED: '区域份额位移超阈', CALENDAR_PORT_UNAVAILABLE: '校历端口超过 7 天未刷新' }
+const triggerLabels: Record<string, string> = { ROLLING_MAE_EXCEEDED: '滚动 MAE 连续超阈', SHARE_SHIFT_EXCEEDED: '区域份额位移超阈', CALENDAR_PORT_UNAVAILABLE: '校历过期满 7 天未更新' }
 const options = (signal: AbortSignal) => authOptions(AbortSignal.any([signal, AbortSignal.timeout(5_000)]))
 function readFlags(value: unknown): Flags {
   if (!object(value) || typeof value.policy_version !== 'number' || !Number.isSafeInteger(value.policy_version) || value.policy_version < 1 || !(value.model_version === null || (typeof value.model_version === 'string' && value.model_version.trim())) ||
@@ -50,7 +50,7 @@ function readShareShift(value: unknown) {
 }
 function readPortHealth(value: unknown) {
   return object(value) && typeof value.port === 'string' && oneOf(portStatuses, value.status) && typeof value.available === 'boolean' &&
-    nullableString(value.as_of) && nullableString(value.valid_until) && nullableInteger(value.age_days) && integer(value.threshold_days) &&
+    nullableString(value.as_of) && nullableString(value.valid_until) && nullableInteger(value.expired_days) && integer(value.threshold_days) &&
     typeof value.exceeded === 'boolean' && nullableString(value.reason)
 }
 function readDrift(value: unknown): Drift {
@@ -85,7 +85,7 @@ function PortHealthDetails({ checks }: { checks: Drift['port_health'] }) {
   if (!checks.length) return <p>未提供端口健康明细。</p>
   return <>{checks.map((check, index) => <div key={`${check.port}-${index}`} className="space-y-1">
     <p>{check.port} · {statusLabels[check.status]} · {check.available ? '在有效期内' : '当前不可用'}</p>
-    <p>as_of：{check.as_of ?? '未提供'} · valid_until：{check.valid_until ?? '未提供'} · 清单年龄：{check.age_days === null ? '未提供' : `${check.age_days} 天`}（阈值 {check.threshold_days} 天）</p>
+    <p>as_of：{check.as_of ?? '未提供'} · valid_until：{check.valid_until ?? '未提供'} · 已过期：{check.expired_days === null ? '未提供' : `${check.expired_days} 天`}（阈值 {check.threshold_days} 天）</p>
     {check.reason && <p>原因：{check.reason}</p>}
   </div>)}</>
 }
@@ -153,7 +153,7 @@ function Controls() {
     </section>
     <section className="sw-card" aria-labelledby="drift-title">
       <h3 id="drift-title" className="font-semibold text-heading">漂移与端口健康</h3>
-      <p className="text-sm">滚动 MAE 连续 5 天超阈、区域份额位移、校历清单超过 7 天未刷新等告警由服务端判定；份额当前仅到区域级代理指标，不含楼层或用户群体拆分，前端不推算或自动回滚。</p>
+      <p className="text-sm">滚动 MAE 连续 5 天超阈、区域份额位移、校历过期满 7 天未更新等告警由服务端判定；份额当前仅到区域级代理指标，不含楼层或用户群体拆分，前端不推算或自动回滚。</p>
       {drift.loading ? <p role="status">正在读取漂移报告…</p> : 'error' in drift ? <RequestError error={drift.error} retry={write.pending ? undefined : reload} /> : <>
         <p className="text-xs sw-muted">报告生成时间：{drift.data.generated_at}</p>
         <h4 className="font-semibold">服务端触发项</h4>

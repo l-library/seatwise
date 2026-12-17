@@ -13,15 +13,15 @@ const drift = {
     days: [{ date: '2026-12-12', status: 'OBSERVED', observations: 10, mae: 0.3, exceeded: true }],
   }],
   share_shift: [{
-    group_type: 'zone', status: 'OK', proxy_metric: true, window_from: '2026-12-10', window_to: '2026-12-17',
-    baseline_from: '2026-12-03', baseline_to: '2026-12-10', threshold_pp: 10, max_shift_pp: 3,
-    items: [{ zone_id: 'KTH Library', recent_share: 0.55, baseline_share: 0.52, shift_pp: 3, exceeded: false }], reason: null,
+    group_type: 'zone', status: 'TRIGGERED', proxy_metric: true, window_from: '2026-12-10', window_to: '2026-12-17',
+    baseline_from: '2026-12-03', baseline_to: '2026-12-10', threshold_pp: 10, max_shift_pp: 60,
+    items: [{ zone_id: 'KTH Library', recent_share: 0.2, baseline_share: 0.8, shift_pp: 60, exceeded: true }], reason: null,
   }],
   port_health: [{
-    port: 'kth_term_calendar', status: 'TRIGGERED', available: true, as_of: '2026-12-01', valid_until: '2027-12-31',
-    age_days: 16, threshold_days: 7, exceeded: true, reason: 'CALENDAR_REFRESH_OVERDUE',
+    port: 'kth_term_calendar', status: 'TRIGGERED', available: false, as_of: '2026-11-01', valid_until: '2026-12-03',
+    expired_days: 14, threshold_days: 7, exceeded: true, reason: 'CALENDAR_EXPIRED',
   }],
-  triggered: ['ROLLING_MAE_EXCEEDED', 'CALENDAR_PORT_UNAVAILABLE'],
+  triggered: ['ROLLING_MAE_EXCEEDED', 'SHARE_SHIFT_EXCEEDED', 'CALENDAR_PORT_UNAVAILABLE'],
 }
 afterEach(() => { cleanup(); clearSession(); vi.unstubAllGlobals(); vi.unstubAllEnvs() })
 function setup(role: 'OPERATOR' | 'ADMIN' | 'STUDENT' = 'OPERATOR', flags: unknown = initial) {
@@ -47,12 +47,14 @@ test('读指针和告警，结构化展示漂移且不补默认数值', async ()
   expect((await screen.findByRole<HTMLInputElement>('checkbox', { name: '超额准入：关闭' })).disabled).toBe(true)
   expect(screen.getByRole<HTMLInputElement>('checkbox', { name: 'LLM（本轮占位）：关闭' }).disabled).toBe(true)
   expect(screen.getByText('告警：滚动 MAE 连续超阈（ROLLING_MAE_EXCEEDED）')).toBeTruthy()
-  expect(screen.getByText('告警：校历端口超过 7 天未刷新（CALENDAR_PORT_UNAVAILABLE）')).toBeTruthy()
+  expect(screen.getByText('告警：区域份额位移超阈（SHARE_SHIFT_EXCEEDED）')).toBeTruthy()
+  expect(screen.getByText('告警：校历过期满 7 天未更新（CALENDAR_PORT_UNAVAILABLE）')).toBeTruthy()
   expect(screen.getByText(/模型：d1-2026w51/)).toBeTruthy()
   expect(screen.getByText(/窗口 MAE：0.3/)).toBeTruthy()
   expect(screen.getByText(/分组：区域级/)).toBeTruthy()
-  expect(screen.getByText(/KTH Library：最近 55.0%/)).toBeTruthy()
-  expect(screen.getByText(/as_of：2026-12-01/)).toBeTruthy()
+  expect(screen.getByText(/KTH Library：最近 20.0%/)).toBeTruthy()
+  expect(screen.getByText(/as_of：2026-11-01/)).toBeTruthy()
+  expect(screen.getByText(/已过期：14 天/)).toBeTruthy()
   expect(screen.queryByText(/"rolling_mae"/)).toBeNull()
 })
 test('确认后 PATCH 只提交功能开关和理由，不覆盖政策/模型指针，成功重读', async () => {

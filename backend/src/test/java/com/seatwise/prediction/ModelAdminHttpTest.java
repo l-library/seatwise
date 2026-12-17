@@ -1,5 +1,6 @@
 package com.seatwise.prediction;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -143,6 +144,26 @@ class ModelAdminHttpTest {
                 .andExpect(status().isOk())
                 .andExpect(header().string("Idempotent-Replay", "true"))
                 .andExpect(jsonPath("$.model_version").value("d2-2026w49"));
+    }
+
+    @Test
+    void operatorCanRollbackModelPointerToPreviousVersion() throws Exception {
+        mockMvc.perform(post("/api/v1/admin/models/d2-2026w51-persistence/activate")
+                        .header("Authorization", OPERATOR)
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"reason\":\"demo switch\",\"confirm\":true}"))
+                .andExpect(status().isOk());
+        mockMvc.perform(post("/api/v1/admin/models/d2-2026w51/activate")
+                        .header("Authorization", OPERATOR)
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"reason\":\"rollback demo\",\"confirm\":true}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.model_version").value("d2-2026w51"));
+        assertEquals("d2-2026w51", jdbc.queryForObject(
+                "SELECT model_version FROM model_version WHERE family = 'FIND_SEAT'"
+                        + " AND status = 'ACTIVE'", String.class));
     }
 
     @Test

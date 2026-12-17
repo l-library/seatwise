@@ -118,25 +118,68 @@ class DriftServiceTest {
     }
 
     @Test
-    void portHealthTriggersAtSevenDayManifestAge() throws IOException {
-        writeCalendar(TODAY.minusDays(7), TODAY.plusDays(20));
+    void portHealthUsesCalendarValidityInsteadOfManifestAge() throws IOException {
+        writeCalendar(TODAY.minusDays(30), TODAY.plusDays(20));
         service = newService();
 
+        Map<String, Object> valid = first(service.report(TODAY), "port_health");
+
+        assertEquals("OK", valid.get("status"));
+        assertEquals(true, valid.get("available"));
+        assertEquals(false, valid.get("exceeded"));
+        assertEquals(0L, number(valid.get("expired_days")));
+        assertNull(valid.get("reason"));
+        assertFalse(triggers(service.report(TODAY)).contains(DriftService.TRIGGER_PORT));
+    }
+
+    @Test
+    void portHealthTriggersAtSevenDaysPastCalendarExpiry() throws IOException {
+        writeCalendar(TODAY.minusDays(30), TODAY.minusDays(6));
+        service = newService();
+
+        Map<String, Object> expired = first(service.report(TODAY), "port_health");
+
+        assertEquals("UNAVAILABLE", expired.get("status"));
+        assertEquals(false, expired.get("available"));
+        assertEquals(false, expired.get("exceeded"));
+        assertEquals(6L, number(expired.get("expired_days")));
+        assertEquals("CALENDAR_EXPIRED", expired.get("reason"));
+        assertFalse(triggers(service.report(TODAY)).contains(DriftService.TRIGGER_PORT));
+
+        writeCalendar(TODAY.minusDays(30), TODAY.minusDays(7));
+        service = newService();
         Map<String, Object> report = service.report(TODAY);
         Map<String, Object> port = first(report, "port_health");
 
         assertEquals("TRIGGERED", port.get("status"));
-        assertEquals(true, port.get("available"));
+        assertEquals(false, port.get("available"));
         assertEquals(true, port.get("exceeded"));
-        assertEquals(7L, number(port.get("age_days")));
-        assertEquals("CALENDAR_REFRESH_OVERDUE", port.get("reason"));
+        assertEquals(7L, number(port.get("expired_days")));
+        assertEquals("CALENDAR_EXPIRED", port.get("reason"));
         assertTrue(triggers(report).contains(DriftService.TRIGGER_PORT));
+    }
 
-        writeCalendar(TODAY.minusDays(6), TODAY.plusDays(20));
+    @Test
+    void allThreeDriftTriggersCanBeDemonstratedTogether() throws IOException {
+        jdbc.update("INSERT INTO zone_capacity (zone_id, active_seat_count) VALUES (?, ?)",
+                "A", 10);
+        for (int index = 0; index < 5; index++) {
+            LocalDate baseline = TODAY.minusDays(14).plusDays(index);
+            insertActivity(baseline, "A", 2, 0, 0);
+            insertActivity(baseline, "B", 8, 0, 0);
+        }
+        for (int daysAgo = 5; daysAgo >= 1; daysAgo--) {
+            LocalDate day = TODAY.minusDays(daysAgo);
+            insertPrediction(day, 0.2, 0.95);
+            insertActivity(day, "A", 5, 0, 0);
+        }
+        writeCalendar(TODAY.minusDays(30), TODAY.minusDays(7));
         service = newService();
-        Map<String, Object> fresh = first(service.report(TODAY), "port_health");
-        assertEquals("OK", fresh.get("status"));
-        assertFalse((Boolean) fresh.get("exceeded"));
+
+        Map<String, Object> report = service.report(TODAY);
+
+        assertEquals(List.of(DriftService.TRIGGER_MAE, DriftService.TRIGGER_SHARE,
+                DriftService.TRIGGER_PORT), triggers(report));
     }
 
     @Test

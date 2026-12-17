@@ -320,7 +320,7 @@ public class DriftService {
         result.put("available", false);
         result.put("as_of", null);
         result.put("valid_until", null);
-        result.put("age_days", null);
+        result.put("expired_days", null);
         result.put("threshold_days", thresholdDays);
         result.put("exceeded", false);
         result.put("reason", "CALENDAR_MANIFEST_UNAVAILABLE");
@@ -331,26 +331,24 @@ public class DriftService {
         }
         result.put("as_of", asOf.toString());
         result.put("valid_until", validUntil.toString());
-        long ageDays = ChronoUnit.DAYS.between(asOf, today);
-        if (ageDays < 0) {
+        if (today.isBefore(asOf)) {
             result.put("reason", "CALENDAR_AS_OF_IN_FUTURE");
             return result;
         }
-        boolean available = !today.isBefore(asOf) && !today.isAfter(validUntil);
-        boolean exceeded = ageDays >= thresholdDays;
-        result.put("available", available);
-        result.put("age_days", ageDays);
-        result.put("exceeded", exceeded);
-        if (exceeded) {
-            result.put("status", "TRIGGERED");
-            result.put("reason", available ? "CALENDAR_REFRESH_OVERDUE" : "CALENDAR_EXPIRED");
-        } else if (available) {
+        if (!today.isAfter(validUntil)) {
             result.put("status", "OK");
+            result.put("available", true);
+            result.put("expired_days", 0L);
             result.put("reason", null);
-        } else {
-            result.put("status", "UNAVAILABLE");
-            result.put("reason", "CALENDAR_EXPIRED");
+            return result;
         }
+        long expiredDays = ChronoUnit.DAYS.between(validUntil, today);
+        boolean exceeded = expiredDays >= thresholdDays;
+        result.put("available", false);
+        result.put("expired_days", expiredDays);
+        result.put("exceeded", exceeded);
+        result.put("status", exceeded ? "TRIGGERED" : "UNAVAILABLE");
+        result.put("reason", "CALENDAR_EXPIRED");
         return result;
     }
 

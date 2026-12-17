@@ -4600,7 +4600,7 @@ components:
         - available
         - as_of
         - valid_until
-        - age_days
+        - expired_days
         - threshold_days
         - exceeded
         - reason
@@ -4621,11 +4621,13 @@ components:
           type: string
           format: date
           nullable: true
-        age_days:
+        expired_days:
           type: integer
           nullable: true
+          description: valid_until 到期后的天数；有效期内为 0，清单缺失或尚未生效时为 null
         threshold_days:
           type: integer
+          description: 校历有效期满后连续不可用达到该天数触发告警
         exceeded:
           type: boolean
         reason:

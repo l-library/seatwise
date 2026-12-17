@@ -2071,7 +2071,9 @@ export interface components {
             as_of: string | null;
             /** Format: date */
             valid_until: string | null;
-            age_days: number | null;
+            /** @description valid_until 到期后的天数；有效期内为 0，清单缺失或尚未生效时为 null */
+            expired_days: number | null;
+            /** @description 校历有效期满后连续不可用达到该天数触发告警 */
             threshold_days: number;
             exceeded: boolean;
             reason: string | null;
