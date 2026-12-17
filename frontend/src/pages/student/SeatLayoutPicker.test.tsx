@@ -44,11 +44,11 @@ test('默认平面图按 ID 合并时段状态，未定位保留可约，支持�
 
 test('图片请求或解码失败均降级到原预约列表，不阻断预约', async () => {
   setup(true)
-  await screen.findByText('平面图加载失败，仍可通过列表预约。')
+  await screen.findByText('平面图加载失败。')
   expect(screen.getByText('完整列表可预约')).toBeTruthy()
   cleanup()
   setup()
   fireEvent.error(await screen.findByAltText('区域平面图'))
-  await screen.findByText('平面图加载失败，仍可通过列表预约。')
+  await screen.findByText('平面图加载失败。')
   expect(screen.getByText('完整列表可预约')).toBeTruthy()
 })

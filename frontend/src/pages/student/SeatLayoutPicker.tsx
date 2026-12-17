@@ -47,11 +47,11 @@ export default function SeatLayoutPicker({ zoneId, seats, selected, disabled, se
         </li>)}</ul>
       </div>}
     </> : <>
-      {result.loading && <p className="sw-muted text-xs" role="status">正在读取平面图；可先通过列表选座。</p>}
-      {('error' in result || Boolean(src && src === brokenSrc)) && <p className="sw-muted text-xs" role="status">平面图加载失败，仍可通过列表预约。
+      {result.loading && <p className="sw-muted text-xs" role="status">正在读取平面图…</p>}
+      {('error' in result || Boolean(src && src === brokenSrc)) && <p className="sw-muted text-xs" role="status">平面图加载失败。
         <button type="button" className="sw-link" onClick={() => { setBrokenSrc(''); setRevision((value) => value + 1) }}>重试平面图</button>
       </p>}
-      {data && !data.layout.image && <p className="sw-muted text-xs">此区域尚未配置平面图，以下为座位列表，不代表空间位置。</p>}
+      {data && !data.layout.image && <p className="sw-muted text-xs">列表选座</p>}
       {list}
     </>}
   </div>

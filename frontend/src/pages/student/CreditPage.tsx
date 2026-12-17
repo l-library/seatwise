@@ -39,7 +39,13 @@ function AppealForm({ entry, created }: { entry: Entry; created: (id: string) =>
 }
 
 const loadAccount = (signal: AbortSignal) => apiGet('/credit/account', authOptions(signal))
-const loadPolicy = (signal: AbortSignal) => apiGet('/policies/current', authOptions(signal))
+const loadRules = (signal: AbortSignal) => apiGet('/credit/rules', authOptions(signal))
+async function loadPolicy(signal: AbortSignal) {
+  const policy = await apiGet('/policies/current', authOptions(signal))
+  const threshold = policy.public_params?.credit_threshold
+  if (threshold === undefined || !Number.isSafeInteger(threshold) || threshold < 0 || threshold > 100) throw new Error('预约规则读取失败，请重试。')
+  return policy
+}
 export default function CreditPage() {
   const [ledgerPage, setLedgerPage] = useState(0)
   const [appealPage, setAppealPage] = useState(0)
@@ -52,8 +58,7 @@ export default function CreditPage() {
   const policy = useQuery(loadPolicy, revision)
   const params = 'data' in policy ? policy.data.public_params : undefined
   const threshold = params?.credit_threshold
-  const noShowDelta = params?.credit_rule_deltas?.R_NO_SHOW
-  const awayDelta = params?.credit_rule_deltas?.R_AWAY_TIMEOUT
+  const rules = useQuery(loadRules, revision)
   const loadLedger = useCallback((signal: AbortSignal) => apiGet('/credit/ledger', { ...authOptions(signal), query: { page: String(ledgerPage) } }), [ledgerPage])
   const loadAppeals = useCallback((signal: AbortSignal) => apiGet('/appeals', { ...authOptions(signal), query: { page: String(appealPage) } }), [appealPage])
   const ledger = useQuery(loadLedger, revision)
@@ -62,22 +67,29 @@ export default function CreditPage() {
     <section className="sw-card">
       <h2 className="sw-title">信用账户</h2>
       {account.loading ? <p role="status">正在读取信用分…</p> : 'error' in account ? <RequestError error={account.error} retry={reload} /> :
-        <p>信用分：<strong>{account.data.score}</strong> / 100 · 统计窗口 {account.data.window_days} 天 · 更新于 {displayTime(account.data.updated_at)}</p>}
+        <><p className="text-2xl text-heading">信用分：<strong>{account.data.score}</strong> / 100</p>
+          <p className="sw-muted text-sm">更新于 {displayTime(account.data.updated_at)}</p></>}
       {policy.loading ? <p role="status">正在读取预约门槛与计分规则…</p> : 'error' in policy ? <RequestError error={policy.error} retry={reload} /> : <>
         {threshold != null && <p>当前预约门槛：{threshold} 分（低于 {threshold} 分将暂停预约资格）</p>}
-        <p>按时签到和主动离座有助于保持信用；{noShowDelta != null && awayDelta != null
-          ? `每次爽约（${noShowDelta} 分）或暂离超时（${awayDelta} 分）${noShowDelta < 0 && awayDelta < 0 ? '都会扣减信用分' : '都会按当前规则计分'}`
-          : '每次爽约或暂离超时都会按当时生效的规则计分'}{threshold != null ? `，低于 ${threshold} 分将限制预约。` : '，预约资格以当前政策为准。'}</p>
       </>}
     </section>
-    <section className="sw-card">
+    <section className="sw-card" id="credit-rules">
+      <h2 className="sw-title">计分规则与申诉</h2>
+      <p>初始100分，加上最近180天的加减分，显示范围为0–100分。满分时奖励仍入账，可抵扣窗口内后续扣分。</p>
+      {rules.loading ? <p role="status">正在读取计分规则…</p> : 'error' in rules ? <RequestError error={rules.error} retry={reload} /> :
+        <ul className="space-y-2">{rules.data.items.map((rule) => <li key={rule.code}>{rule.description}：{rule.delta > 0 ? '+' : ''}{rule.delta} 分</li>)}</ul>}
+      <h3 className="font-semibold text-heading">如何申诉</h3>
+      <p>对扣分有疑问？在下方找到对应记录，点击“对此记录申诉”，填写原因和情况说明；处理进度在“我的申诉”查看。</p>
+      <a className="sw-link" href="#credit-ledger">查看扣分记录并申诉</a>
+    </section>
+    <section className="sw-card" id="credit-ledger">
       <h2 className="sw-title">计分记录</h2>
-      {ledger.loading ? <p role="status">正在读取账本…</p> : 'error' in ledger ? <RequestError error={ledger.error} retry={reload} /> : <>
+      {ledger.loading ? <p role="status">正在读取计分记录…</p> : 'error' in ledger ? <RequestError error={ledger.error} retry={reload} /> : <>
         {!ledger.data.items.length && <p>暂无计分记录。</p>}
         {ledger.data.items.map((entry) => <article className="space-y-2 border-t border-line py-3" key={entry.id}>
           <h3 className="font-semibold text-heading">{entry.reversal_of ? creditReasons.APPEAL_REVERSAL : creditReasons[entry.reason_code] || '信用分调整'} · {entry.delta > 0 ? '+' : ''}{entry.delta} 分</h3>
           {entry.description && <p className="sw-muted text-sm">{entry.description}</p>}
-          <p className="sw-muted text-sm">{displayTime(entry.occurred_at)} · 结算后 {entry.score_after} 分{entry.policy_version != null && ` · 政策版本：${entry.policy_version}`}</p>
+          <p className="sw-muted text-sm">{displayTime(entry.occurred_at)} · 结算后 {entry.score_after} 分</p>
           {entry.reversal_of && <p className="sw-muted text-sm">本次为申诉通过后退还的分值。</p>}
           {entry.appealable && (editing === entry.id ? <AppealForm entry={entry} created={(id) => {
             setEditing(''); setAppealPage(0); setSelected(id); setNotice('申诉已提交，可在我的申诉查看处理结果。'); reload()
