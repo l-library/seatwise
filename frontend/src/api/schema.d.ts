@@ -66,6 +66,70 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/device/auth/login": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 签到设备登录
+         * @description 签到终端使用设备代码与设备密钥登录，签发 12 小时不透明设备令牌；令牌只存哈希。
+         *     设备令牌只通过 X-Device-Token 使用，与用户会话完全隔离。
+         *     限流 5 次/分钟/IP，连续失败 5 次锁 15 分钟；错误不区分设备是否存在或已停用。
+         */
+        post: operations["deviceLogin"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/device/auth/logout": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 签到设备登出
+         * @description 使当前设备令牌失效；重复登出返回 401。
+         */
+        post: operations["deviceLogout"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/device/qr-token": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 签发当前区域签到二维码
+         * @description 仅为设备绑定的区域签发短时（60 秒）带签名二维码令牌，含随机 nonce 与独立类型前缀。
+         *     令牌在有效期内可由该区域内多名学生重复扫描；设备不能指定其他区域。
+         *     限流 30 次/分钟/设备。
+         */
+        post: operations["issueDeviceQrToken"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/zones": {
         parameters: {
             query?: never;
@@ -226,7 +290,8 @@ export interface paths {
         put?: never;
         /**
          * 签到
-         * @description PENDING_CHECKIN → IN_USE；服务端校验座位码签名、有效期与座位一致（SRS 7.2.2）。
+         * @description PENDING_CHECKIN → IN_USE；请求体必须且只能提供 seat_code 或 qr_token 之一。
+         *     服务端校验座位码签名、有效期与座位一致，或校验签到设备二维码的类型、签名、有效期与预约所属区域一致（SRS 7.2.2）。
          *     幂等键 (booking_id, CHECK_IN, policy_version)。
          */
         post: operations["checkIn"];
@@ -1165,7 +1230,7 @@ export interface components {
             suggested_slots?: components["schemas"]["Slot"][];
         };
         /** @enum {string} */
-        ErrorCode: "VALIDATION_FAILED" | "POLICY_PARAM_OUT_OF_RANGE" | "CONFIRMATION_REQUIRED" | "UNAUTHENTICATED" | "FORBIDDEN" | "NOT_FOUND" | "SEAT_TAKEN" | "WAITLIST_ALREADY_JOINED" | "BOOKING_STATE_CONFLICT" | "LAYOUT_CONFLICT" | "CHECK_IN_TOO_EARLY" | "IDEMPOTENCY_RESULT_UNAVAILABLE" | "RULE_VIOLATION" | "SEAT_CODE_INVALID" | "WAITLIST_FULL" | "APPEAL_ALREADY_OPEN" | "ACCOUNT_LOCKED" | "RATE_LIMITED" | "INTERNAL" | "SERVICE_UNAVAILABLE";
+        ErrorCode: "VALIDATION_FAILED" | "POLICY_PARAM_OUT_OF_RANGE" | "CONFIRMATION_REQUIRED" | "UNAUTHENTICATED" | "FORBIDDEN" | "NOT_FOUND" | "SEAT_TAKEN" | "WAITLIST_ALREADY_JOINED" | "BOOKING_STATE_CONFLICT" | "LAYOUT_CONFLICT" | "CHECK_IN_TOO_EARLY" | "IDEMPOTENCY_RESULT_UNAVAILABLE" | "RULE_VIOLATION" | "SEAT_CODE_INVALID" | "QR_TOKEN_INVALID" | "QR_TOKEN_EXPIRED" | "QR_TOKEN_ZONE_MISMATCH" | "WAITLIST_FULL" | "APPEAL_ALREADY_OPEN" | "ACCOUNT_LOCKED" | "RATE_LIMITED" | "INTERNAL" | "SERVICE_UNAVAILABLE";
         FieldError: {
             /** @example duration_minutes */
             field: string;
@@ -1205,6 +1270,38 @@ export interface components {
             expires_at: string;
             role: components["schemas"]["Role"];
             user: components["schemas"]["User"];
+        };
+        DeviceLoginRequest: {
+            /** @example terminal-zone-1 */
+            device_code: string;
+            /** Format: password */
+            secret: string;
+        };
+        DeviceSummary: {
+            /** @example dev_zone_1 */
+            id: string;
+            /** @example terminal-zone-1 */
+            device_code: string;
+            zone: components["schemas"]["ZoneRef"];
+        };
+        DeviceSession: {
+            device_token: string;
+            /**
+             * Format: date-time
+             * @example 2026-11-24T02:00:00+08:00
+             */
+            expires_at: string;
+            device: components["schemas"]["DeviceSummary"];
+        };
+        DeviceQrToken: {
+            qr_token: string;
+            /** Format: date-time */
+            issued_at: string;
+            /** Format: date-time */
+            expires_at: string;
+            /** @example 60 */
+            ttl_seconds: number;
+            zone: components["schemas"]["ZoneRef"];
         };
         MeResponse: {
             user: components["schemas"]["User"];
@@ -1445,13 +1542,19 @@ export interface components {
             /** @example 120 */
             duration_minutes: number;
         };
+        /** @description seat_code 与 qr_token 必须且只能提供一个；同时提供或都不提供返回 400 VALIDATION_FAILED。 */
         CheckInRequest: {
             /**
              * @description 含签名与有效期的座位码，服务端校验签名、有效期与座位一致（SRS 7.2.2）。
              * @example eyJ...sig
              */
-            seat_code: string;
-        };
+            seat_code?: string;
+            /**
+             * @description 签到设备签发的短时区域二维码令牌；服务端校验类型、签名、有效期与预约所属区域一致（SRS 7.2.2）。
+             * @example SWQR1...
+             */
+            qr_token?: string;
+        } & (unknown | unknown);
         ForceReleaseRequest: {
             /** @example 设备维修 */
             reason: string;
@@ -2379,6 +2482,82 @@ export interface operations {
             401: components["responses"]["Unauthenticated"];
         };
     };
+    deviceLogin: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeviceLoginRequest"];
+            };
+        };
+        responses: {
+            /** @description 设备登录成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeviceSession"];
+                };
+            };
+            /** @description 设备代码或密钥缺失（VALIDATION_FAILED） */
+            400: components["responses"]["BadRequest"];
+            /** @description 设备代码或密钥错误，或设备已停用（UNAUTHENTICATED） */
+            401: components["responses"]["Unauthenticated"];
+            /** @description 设备连续登录失败被锁定（ACCOUNT_LOCKED） */
+            423: components["responses"]["AccountLocked"];
+            /** @description 触发限流（RATE_LIMITED） */
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    deviceLogout: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已登出 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 设备令牌缺失、过期、无效或设备已停用（UNAUTHENTICATED） */
+            401: components["responses"]["Unauthenticated"];
+        };
+    };
+    issueDeviceQrToken: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 签到二维码令牌 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeviceQrToken"];
+                };
+            };
+            /** @description 设备令牌缺失、过期、无效、设备已停用或携带了用户会话（UNAUTHENTICATED） */
+            401: components["responses"]["Unauthenticated"];
+            /** @description 触发限流（RATE_LIMITED） */
+            429: components["responses"]["RateLimited"];
+        };
+    };
     listZones: {
         parameters: {
             query?: {
@@ -2719,7 +2898,7 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             /** @description 资源不存在（NOT_FOUND） */
             404: components["responses"]["NotFound"];
-            /** @description 尚未到预约开始时间（CHECK_IN_TOO_EARLY）、当前状态不允许该迁移（BOOKING_STATE_CONFLICT）、座位码无效（SEAT_CODE_INVALID）或历史首次结果不可恢复（IDEMPOTENCY_RESULT_UNAVAILABLE） */
+            /** @description 尚未到预约开始时间（CHECK_IN_TOO_EARLY）、当前状态不允许该迁移（BOOKING_STATE_CONFLICT）、座位码无效（SEAT_CODE_INVALID）、二维码无效（QR_TOKEN_INVALID）、二维码已过期（QR_TOKEN_EXPIRED）、二维码不属于预约区域（QR_TOKEN_ZONE_MISMATCH）或历史首次结果不可恢复（IDEMPOTENCY_RESULT_UNAVAILABLE） */
             409: components["responses"]["BookingConflict"];
             /** @description 触发限流（RATE_LIMITED） */
             429: components["responses"]["RateLimited"];

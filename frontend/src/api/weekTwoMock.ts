@@ -48,6 +48,61 @@ const zones = new Map<string, Facility>([
     { id: 'seat_n1', label: 'N-01', status: 'ACTIVE' },
   ] }],
 ])
+type DemoDevice = { id: string; code: string; zoneId: string; secret: string }
+const devices = new Map<string, DemoDevice>([
+  ['terminal-demo', { id: 'dev_demo_east', code: 'terminal-demo', zoneId: 'zn_east', secret: 'demo-device-secret' }],
+  ['terminal-north', { id: 'dev_demo_north', code: 'terminal-north', zoneId: 'zn_north', secret: 'demo-device-secret' }],
+])
+const revokedDeviceTokens = new Set<string>()
+function deviceView(device: DemoDevice): Schema['DeviceSummary'] {
+  return { id: device.id, device_code: device.code, zone: { id: device.zoneId, name: zones.get(device.zoneId)?.zone.name ?? device.zoneId } }
+}
+function deviceFromRequest(headers: Headers): { device: DemoDevice } | { response: Response } {
+  if (headers.get('Authorization')?.trim()) return { response: problem(401, 'UNAUTHENTICATED', '设备接口不接受用户登录态。') }
+  const token = headers.get('X-Device-Token')?.trim()
+  if (!token || revokedDeviceTokens.has(token)) return { response: problem(401, 'UNAUTHENTICATED', '设备认证失败，请重新登录。') }
+  const [prefix, codePart, expiresPart] = token.split('.')
+  const device = prefix === 'demo-device' && codePart ? devices.get(decodeURIComponent(codePart)) : undefined
+  const expires = Number(expiresPart)
+  if (!device || !Number.isFinite(expires) || expires <= Date.now()) return { response: problem(401, 'UNAUTHENTICATED', '设备认证失败，请重新登录。') }
+  return { device }
+}
+function deviceMock(path: string, method: string, headers: Headers, payload: Record<string, unknown>): Response {
+  if (method === 'POST' && path === '/device/auth/login') {
+    if (headers.get('Authorization')?.trim()) return problem(401, 'UNAUTHENTICATED', '设备接口不接受用户登录态。')
+    const code = payload.device_code
+    const secret = payload.secret
+    if (!text(code) || typeof secret !== 'string' || !secret || code.trim().length > 64 || secret.length > 200) {
+      return invalid('设备代码和密钥不能为空，且长度不能超限。')
+    }
+    const device = devices.get(code.trim())
+    if (!device || device.secret !== secret) return problem(401, 'UNAUTHENTICATED', '设备代码或密钥错误。')
+    const expiresAt = Date.now() + 12 * 3_600_000
+    const token = `demo-device.${encodeURIComponent(device.code)}.${expiresAt}.${crypto.randomUUID()}`
+    return json<Schema['DeviceSession']>({ device_token: token, expires_at: new Date(expiresAt).toISOString(), device: deviceView(device) })
+  }
+  const auth = deviceFromRequest(headers)
+  if ('response' in auth) return auth.response
+  if (method === 'POST' && path === '/device/auth/logout') {
+    const token = headers.get('X-Device-Token')?.trim()
+    if (token) revokedDeviceTokens.add(token)
+    return new Response(null, { status: 204 })
+  }
+  if (method === 'POST' && path === '/device/qr-token') {
+    const issuedAt = Date.now()
+    const expiresAt = issuedAt + 60_000
+    const qrToken = `SWQR1.mock.${auth.device.zoneId}.${expiresAt}.${crypto.randomUUID()}`
+    return json<Schema['DeviceQrToken']>({ qr_token: qrToken, issued_at: new Date(issuedAt).toISOString(), expires_at: new Date(expiresAt).toISOString(), ttl_seconds: 60, zone: deviceView(auth.device).zone })
+  }
+  return missing()
+}
+function mockQrToken(token: string): { zoneId: string; expiresAt: number } | undefined {
+  const [prefix, kind, zoneId, expiresPart] = token.split('.')
+  const expiresAt = Number(expiresPart)
+  if (prefix !== 'SWQR1' || kind !== 'mock' || !zoneId || !Number.isFinite(expiresAt) || token.split('.').length !== 5) return undefined
+  return { zoneId, expiresAt }
+}
+
 const rules: Rule[] = [
   { code: 'R_NO_SHOW', description: '超过宽限期未签到', delta: -5, window_days: 180, appealable: true },
   { code: 'R_AWAY_TIMEOUT', description: '暂离超时未返回', delta: -2, window_days: 180, appealable: true },
@@ -93,6 +148,7 @@ function problem(status: number, code: Schema['ErrorCode'], detail: string, extr
     UNAUTHENTICATED: '身份验证失败', FORBIDDEN: '无权操作', NOT_FOUND: '未找到资源', SEAT_TAKEN: '座位已被占用',
     RULE_VIOLATION: '未通过预约规则', SEAT_CODE_INVALID: '座位码无效', BOOKING_STATE_CONFLICT: '预约状态已变化',
     APPEAL_ALREADY_OPEN: '已有未处理申诉', CONFIRMATION_REQUIRED: '需要二次确认',
+    QR_TOKEN_INVALID: '签到二维码无效', QR_TOKEN_EXPIRED: '签到二维码已过期', QR_TOKEN_ZONE_MISMATCH: '签到二维码不属于该区域',
   }
   const value: Schema['Problem'] = { type: `https://seatwise.local/problems/${code.toLowerCase().replaceAll('_', '-')}`,
     title: title[code] ?? '请求未通过校验', status, code, detail, trace_id: id('demo'), ...extras }
@@ -237,7 +293,17 @@ function bookingWrite(owner: string, path: string, payload: Record<string, unkno
       const detail = timestamp < Date.parse(value.slot.start) ? '尚未到预约开始时间，请于开始后在宽限期内签到。' : '已超过该预约的签到宽限期，不能签到。请重新找座。'
       return problem(409, 'BOOKING_STATE_CONFLICT', detail, { current_state: value.state })
     }
-    if (payload.seat_code !== `demo-${value.seat.label}`) return problem(409, 'SEAT_CODE_INVALID', '座位码不正确，请核对后重试。')
+    const hasSeatCode = typeof payload.seat_code === 'string' && payload.seat_code.trim() !== ''
+    const hasQrToken = typeof payload.qr_token === 'string' && payload.qr_token.trim() !== ''
+    if (hasSeatCode === hasQrToken) return invalid(hasSeatCode ? 'seat_code and qr_token cannot both be provided' : 'seat_code or qr_token is required')
+    if (hasSeatCode) {
+      if (payload.seat_code !== `demo-${value.seat.label}`) return problem(409, 'SEAT_CODE_INVALID', '座位码不正确，请核对后重试。')
+    } else {
+      const qr = mockQrToken(String(payload.qr_token).trim())
+      if (!qr) return problem(409, 'QR_TOKEN_INVALID', '签到二维码无效。')
+      if (qr.expiresAt <= timestamp) return problem(409, 'QR_TOKEN_EXPIRED', '签到二维码已过期，请重新扫码。')
+      if (qr.zoneId !== value.zone.id) return problem(409, 'QR_TOKEN_ZONE_MISMATCH', '签到二维码不属于该预约区域。')
+    }
     next = { ...value, state: 'IN_USE' }
   } else if (action === 'release' && value.actions.can_release) {
     ledgerBooking(value, owner)
@@ -686,6 +752,7 @@ export async function mockFetch(url: string, init: RequestInit = {}): Promise<Re
     try { payload = JSON.parse(raw) } catch { return invalid('请求体不是有效 JSON。') }
   }
   if (!record(payload)) return invalid('请求体必须为 JSON 对象。')
+  if (path.startsWith('/device/')) return deviceMock(path, method, headers, payload)
   if (method === 'POST' && path === '/auth/login') {
     const username = payload.username
     if (!text(username) || !text(payload.password)) return invalid('请输入账号和密码。')
@@ -737,7 +804,7 @@ export async function mockFetch(url: string, init: RequestInit = {}): Promise<Re
   const key = idempotency ?? ''
   const intent = isBooking ? path === '/bookings'
     ? [payload.seat_id, slotFrom(payload.slot_start, payload.duration_minutes)?.start, payload.duration_minutes]
-    : path.endsWith('/check-in') ? [payload.seat_code] : []
+    : path.endsWith('/check-in') ? [payload.seat_code ?? null, payload.qr_token ?? null] : []
     : isModel ? [payload.confirm, typeof payload.reason === 'string' ? payload.reason.trim() : payload.reason]
     : isPolicy && path.endsWith('/activate') ? [payload.confirm, payload.reason] : raw
   const fingerprint = JSON.stringify([method, path, intent])

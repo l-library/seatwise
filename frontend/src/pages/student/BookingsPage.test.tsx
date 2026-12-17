@@ -16,7 +16,11 @@ function session() {
   writeSession({ access_token: 'booking-test', role: 'STUDENT', expires_at: new Date(Date.now() + 3_600_000).toISOString(), user: { id: 'student', display_name: '学生', credit_score: 100 } })
 }
 
-afterEach(() => { cleanup(); clearSession(); vi.useRealTimers(); vi.unstubAllEnvs() })
+afterEach(() => {
+  cleanup(); clearSession(); vi.useRealTimers(); vi.unstubAllEnvs(); vi.unstubAllGlobals()
+  Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: undefined })
+  Object.defineProperty(globalThis, 'BarcodeDetector', { configurable: true, writable: true, value: undefined })
+})
 
 test('未来签到不能提交，到时自动开放；服务端错误紧邻签到表单', async () => {
   vi.useFakeTimers()
@@ -172,4 +176,116 @@ test('离座后刷新预约卡片，显示新生成的计分结果', async () =>
   fireEvent.click(within(card).getByRole('button', { name: '主动离座' }))
   expect(await within(card).findByText('本次计分：按时主动离座 +1 分')).toBeTruthy()
   expect(fetcher.mock.calls.some(([url, init]) => url === '/api/v1/bookings/active-booking' && init.method === 'GET')).toBe(true)
+})
+
+function stubScannerCameraAndDetector(state: { token: string }) {
+  const stop = vi.fn()
+  const stream = { getTracks: () => [{ stop }] } as unknown as MediaStream
+  Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia: vi.fn(async () => stream) } })
+  Object.defineProperty(HTMLMediaElement.prototype, 'play', { configurable: true, value: vi.fn(async () => undefined) })
+  Object.defineProperty(HTMLMediaElement.prototype, 'readyState', { configurable: true, get: () => 4 })
+  Object.defineProperty(HTMLMediaElement.prototype, 'srcObject', { configurable: true, writable: true, value: null })
+  Object.defineProperty(HTMLVideoElement.prototype, 'videoWidth', { configurable: true, get: () => 320 })
+  Object.defineProperty(HTMLVideoElement.prototype, 'videoHeight', { configurable: true, get: () => 240 })
+  vi.stubGlobal('BarcodeDetector', class { detect = vi.fn(async () => state.token ? [{ rawValue: state.token }] : []) })
+  return { stop }
+}
+
+function checkInProblem(code: string, detail: string) {
+  return Response.json({ type: 'about:blank', title: '签到失败', status: 409, code, detail, trace_id: 'qr-test' },
+    { status: 409, headers: { 'Content-Type': 'application/problem+json' } })
+}
+
+test('扫码签到通过预约接口提交二维码，重复帧只提交一次并在成功后刷新预约卡片', async () => {
+  vi.useFakeTimers()
+  vi.setSystemTime(new Date('2030-03-28T10:00:00+08:00'))
+  vi.stubEnv('VITE_SEATWISE_MOCK', 'false')
+  session()
+  const detectorState = { token: 'SWQR1.fresh.first' }
+  const { stop } = stubScannerCameraAndDetector(detectorState)
+  const checkedIn: components['schemas']['Booking'] = {
+    ...booking, state: 'IN_USE', actions: { can_check_in: false, can_away: true, can_release: true, can_cancel: false },
+  }
+  let resolveCheckIn!: (response: Response) => void
+  const checkInBodies: Record<string, unknown>[] = []
+  const checkInHeaders: Headers[] = []
+  const fetcher = vi.fn((url: string, init: RequestInit) => {
+    if (init.method === 'POST' && url === '/api/v1/bookings/future-booking/check-in') {
+      checkInBodies.push(JSON.parse(String(init.body)))
+      checkInHeaders.push(new Headers(init.headers))
+      return new Promise<Response>((resolve) => { resolveCheckIn = resolve })
+    }
+    if (url === '/api/v1/bookings/future-booking') return Promise.resolve(Response.json(checkedIn))
+    if (url.startsWith('/api/v1/bookings')) return Promise.resolve(Response.json({ items: [booking], page: 0, size: 20, total: 1 }))
+    return Promise.resolve(Response.json({ items: [], page: 0, size: 20, total: 0 }))
+  })
+  vi.stubGlobal('fetch', fetcher)
+  await act(async () => { render(<MemoryRouter><BookingsPage /></MemoryRouter>) })
+  const card = screen.getByRole('heading', { name: '东区 E-01' }).closest('article')!
+  const scanButton = within(card).getByRole<HTMLButtonElement>('button', { name: '扫码签到' })
+  expect(scanButton.className).toContain('min-h-12')
+  expect(within(card).getByRole<HTMLButtonElement>('button', { name: '签到' }).className).toContain('min-h-11')
+  expect(screen.getByRole<HTMLInputElement>('textbox', { name: '现场座位码' }).disabled).toBe(false)
+  await act(async () => { fireEvent.click(scanButton) })
+  expect(screen.getByRole('dialog', { name: '扫码签到' })).toBeTruthy()
+  expect(screen.getByRole('button', { name: '上传二维码图片' }).className).toContain('min-h-12')
+  const scanDialog = screen.getByRole('dialog', { name: '扫码签到' })
+  expect(scanDialog.className).toContain('fixed inset-0')
+  await act(async () => { await vi.advanceTimersByTimeAsync(250) })
+  expect(checkInBodies).toHaveLength(1)
+  expect(checkInBodies[0]).toEqual({ qr_token: 'SWQR1.fresh.first' })
+  expect(checkInBodies[0]).not.toHaveProperty('seat_code')
+  expect(checkInHeaders[0].get('Idempotency-Key')).toMatch(/^[0-9a-f-]{36}$/)
+  expect(checkInHeaders[0].get('Authorization')).toBe('Bearer booking-test')
+  await act(async () => { await vi.advanceTimersByTimeAsync(1_000) })
+  expect(checkInBodies).toHaveLength(1)
+  expect(screen.getByText('正在签到…')).toBeTruthy()
+  await act(async () => { resolveCheckIn(Response.json(checkedIn)); await vi.advanceTimersByTimeAsync(0) })
+  expect(screen.queryByRole('dialog', { name: '扫码签到' })).toBeNull()
+  expect(within(card).getByRole('status').textContent).toContain('使用中')
+  expect(fetcher.mock.calls.some(([url, init]) => url === '/api/v1/bookings/future-booking' && init.method === 'GET')).toBe(true)
+  expect(stop).toHaveBeenCalled()
+})
+
+test('二维码过期显示可操作中文提示，设备刷新二维码后重试成功', async () => {
+  vi.useFakeTimers()
+  vi.setSystemTime(new Date('2030-03-28T10:00:00+08:00'))
+  vi.stubEnv('VITE_SEATWISE_MOCK', 'false')
+  session()
+  const detectorState = { token: 'SWQR1.expired.first' }
+  stubScannerCameraAndDetector(detectorState)
+  const checkedIn: components['schemas']['Booking'] = {
+    ...booking, state: 'IN_USE', actions: { can_check_in: false, can_away: true, can_release: true, can_cancel: false },
+  }
+  const bodies: Record<string, unknown>[] = []
+  const keys: string[] = []
+  const fetcher = vi.fn(async (url: string, init: RequestInit) => {
+    if (init.method === 'POST' && url === '/api/v1/bookings/future-booking/check-in') {
+      const body = JSON.parse(String(init.body)) as Record<string, unknown>
+      bodies.push(body)
+      keys.push(new Headers(init.headers).get('Idempotency-Key') ?? '')
+      return body.qr_token === 'SWQR1.expired.first'
+        ? checkInProblem('QR_TOKEN_EXPIRED', 'QR token expired at 10:00:00Z')
+        : Response.json(checkedIn)
+    }
+    if (url === '/api/v1/bookings/future-booking') return Response.json(checkedIn)
+    if (url.startsWith('/api/v1/bookings')) return Response.json({ items: [booking], page: 0, size: 20, total: 1 })
+    return Response.json({ items: [], page: 0, size: 20, total: 0 })
+  })
+  vi.stubGlobal('fetch', fetcher)
+  await act(async () => { render(<MemoryRouter><BookingsPage /></MemoryRouter>) })
+  const card = screen.getByRole('heading', { name: '东区 E-01' }).closest('article')!
+  await act(async () => { fireEvent.click(within(card).getByRole('button', { name: '扫码签到' })) })
+  await act(async () => { await vi.advanceTimersByTimeAsync(250) })
+  const dialog = screen.getByRole('dialog', { name: '扫码签到' })
+  expect(within(dialog).getByText('二维码已过期，请扫描设备刷新后的二维码。')).toBeTruthy()
+  expect(dialog.textContent).not.toMatch(/expired at|QR_TOKEN_EXPIRED|qr-test/)
+  expect(within(dialog).getByRole('button', { name: '重新扫描' })).toBeTruthy()
+  expect(bodies).toEqual([{ qr_token: 'SWQR1.expired.first' }])
+  detectorState.token = 'SWQR1.refreshed.second'
+  await act(async () => { await vi.advanceTimersByTimeAsync(300) })
+  expect(bodies).toEqual([{ qr_token: 'SWQR1.expired.first' }, { qr_token: 'SWQR1.refreshed.second' }])
+  expect(keys[1]).not.toBe(keys[0])
+  expect(screen.queryByRole('dialog', { name: '扫码签到' })).toBeNull()
+  expect(within(card).getByRole('status').textContent).toContain('使用中')
 })

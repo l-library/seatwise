@@ -39,16 +39,36 @@ def database(sql, project=PROJECT, env_file=ENV_FILE):
                    project=project, env_file=env_file, sql=sql)
 
 
+def default_environment():
+    values = {key: secrets.token_hex(24) for key in (
+        "MYSQL_ROOT_PASSWORD", "SEATWISE_WRITE_PASSWORD", "SEATWISE_MIGRATOR_PASSWORD",
+        "SEATWISE_RO_PASSWORD", "SEATWISE_SEAT_CODE_SECRET",
+        "SEATWISE_DEVICE_QR_SECRET", "SEATWISE_DEMO_DEVICE_SECRET")}
+    values.update(WEB_PORT="8081", MYSQL_PORT="3307", SEATWISE_DEMO_ENVIRONMENT="true",
+                  SEATWISE_DEMO_DEVICE_CODE="terminal-demo")
+    return values
+
+
+def write_environment(values):
+    fd = os.open(ENV_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as file:
+        file.write("".join(f"{key}={value}\n" for key, value in values.items()))
+    os.chmod(ENV_FILE, 0o600)
+
+
 def environment():
-    if not ENV_FILE.exists():
-        values = {key: secrets.token_hex(24) for key in (
-            "MYSQL_ROOT_PASSWORD", "SEATWISE_WRITE_PASSWORD", "SEATWISE_MIGRATOR_PASSWORD",
-            "SEATWISE_RO_PASSWORD", "SEATWISE_SEAT_CODE_SECRET")}
-        values.update(WEB_PORT="8081", MYSQL_PORT="3307", SEATWISE_DEMO_ENVIRONMENT="true")
-        fd = os.open(ENV_FILE, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(fd, "w") as file:
-            file.write("".join(f"{key}={value}\n" for key, value in values.items()))
-    values = dict(line.split("=", 1) for line in ENV_FILE.read_text().splitlines() if line and not line.startswith("#"))
+    values = {}
+    if ENV_FILE.exists():
+        values = dict(line.split("=", 1) for line in ENV_FILE.read_text().splitlines()
+                      if line and not line.startswith("#"))
+    defaults = default_environment()
+    if not values:
+        values = defaults
+        write_environment(values)
+    elif any(key not in values for key in defaults):
+        for key, value in defaults.items():
+            values.setdefault(key, value)
+        write_environment(values)
     if values.get("SEATWISE_DEMO_ENVIRONMENT") != "true":
         raise SystemExit("Refusing to reset: .env.demo must declare SEATWISE_DEMO_ENVIRONMENT=true")
     return values
@@ -93,8 +113,18 @@ def floorplan():
             + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
 
 
-def seed_sql(now):
+def device_secret_hash(secret):
+    """PBKDF2-HMAC-SHA256 与后端 PasswordHasher 保持同一格式和迭代次数。"""
+    iterations = 210000
+    salt = os.urandom(16)
+    digest = hashlib.pbkdf2_hmac("sha256", secret.encode("utf-8"), salt, iterations, dklen=32)
+    return (f"pbkdf2${iterations}${base64.b64encode(salt).decode()}"
+            f"${base64.b64encode(digest).decode()}")
+
+
+def seed_sql(now, device_code="terminal-demo", device_secret=None):
     """Deterministic relative-date scenarios; simulation inputs come from the same events."""
+    device_secret = device_secret or secrets.token_hex(24)
     rng = random.Random(41)
     today = now.date()
     first = dt.datetime.combine(today - dt.timedelta(days=28), dt.time())
@@ -165,6 +195,7 @@ def seed_sql(now):
     yield "DELETE FROM simulation_report; DELETE FROM policy_version WHERE version = 1;"
     yield "UPDATE policy_version SET reason='本馆预约与信用规则', operator='system', effective_at=UTC_TIMESTAMP() WHERE version=2;"
     yield "DELETE FROM model_version WHERE model_version LIKE '%-test';"
+    yield "DELETE FROM device_session; DELETE FROM device;"
     yield "DELETE FROM seat; DELETE FROM zone;"
     image = floorplan().hex()
     for index, (zone, name) in enumerate(ZONES):
@@ -173,6 +204,8 @@ def seed_sql(now):
         yield from insert("seat", "id,zone_id,label,status,layout_x,layout_y", [
             (index * 100 + seat + 1, zone, f"{chr(65 + seat // 8)}-{seat % 8 + 1:02}", "ACTIVE",
              (88 + (seat % 8) * 88) / 800, (98 + (seat // 8) * 72) / 600) for seat in range(48)])
+    yield from insert("device", "id,device_code,zone_id,secret_hash,enabled", [
+        ("dev_demo_1", device_code, ZONES[0][0], device_secret_hash(device_secret), 1)])
     yield from insert("booking", "id,user_id,seat_id,slot_start,slot_end,state,settle_reason,policy_version,grace_period_minutes,check_in_deadline,created_at,updated_at", bookings)
     yield from insert("booking_event", "booking_id,event,actor,at", events)
     yield from insert("credit_ledger", "user_id,reason,rule_code,booking_id,policy_version,delta,description,idempotency_key,at", ledger)
@@ -188,12 +221,18 @@ def start(values):
     compose("up", "-d", "--build", "--wait")
     if int(database("SELECT COUNT(*) FROM booking;")) == 0:
         compose("stop", "api", "web")
-        database("\n".join(seed_sql(dt.datetime.now(dt.UTC).replace(tzinfo=None))))
+        database("\n".join(seed_sql(
+            dt.datetime.now(dt.UTC).replace(tzinfo=None),
+            values["SEATWISE_DEMO_DEVICE_CODE"],
+            values["SEATWISE_DEMO_DEVICE_SECRET"])))
         compose("up", "-d", "--wait")
     url = f"http://127.0.0.1:{values['WEB_PORT']}"
     print(f"Demo: {url} | student / student2 / admin / operator, password: demo")
     print("student: booking + credit appeal; student2: check-in, away, return and release")
     print("Use `python scripts/demo.py code bkg_ID` for the onsite check-in code.")
+    print(f"签到设备: {url}/device | 设备代码: {values['SEATWISE_DEMO_DEVICE_CODE']} | "
+          f"设备密钥: {values['SEATWISE_DEMO_DEVICE_SECRET']} (也保存在 .env.demo)")
+    print(f"该设备绑定首个区域「{ZONES[0][0]}」；学生登录后在“我的预约”扫码签到。")
     # Wait for normal aggregation/scoring jobs, not a separate fixture-response path.
     for _ in range(30):
         if int(database("SELECT COUNT(*) FROM occupancy_prediction;")) > 0:

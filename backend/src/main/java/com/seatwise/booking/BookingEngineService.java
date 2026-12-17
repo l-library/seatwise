@@ -10,6 +10,7 @@ import com.seatwise.credit.CreditLedgerService;
 import com.seatwise.credit.CreditRule;
 import com.seatwise.credit.CreditRules;
 import com.seatwise.credit.CreditService;
+import com.seatwise.device.DeviceQrTokenService;
 import com.seatwise.ops.FeatureFlagService;
 import com.seatwise.policy.PolicyService;
 import java.time.Clock;
@@ -66,6 +67,7 @@ public class BookingEngineService {
 
     private final JdbcTemplate jdbcTemplate;
     private final SeatCodeVerifier seatCodeVerifier;
+    private final DeviceQrTokenService deviceQrTokenService;
     private final ApplicationEventPublisher eventPublisher;
     private final IdempotencyService idempotencyService;
     private final CreditService creditService;
@@ -78,6 +80,7 @@ public class BookingEngineService {
     public BookingEngineService(
             JdbcTemplate jdbcTemplate,
             SeatCodeVerifier seatCodeVerifier,
+            DeviceQrTokenService deviceQrTokenService,
             ApplicationEventPublisher eventPublisher,
             CreditService creditService,
             CreditLedgerService creditLedgerService,
@@ -88,6 +91,7 @@ public class BookingEngineService {
             FeatureFlagService featureFlags) {
         this.jdbcTemplate = jdbcTemplate;
         this.seatCodeVerifier = seatCodeVerifier;
+        this.deviceQrTokenService = deviceQrTokenService;
         this.eventPublisher = eventPublisher;
         this.creditService = creditService;
         this.creditLedgerService = creditLedgerService;
@@ -249,7 +253,7 @@ public class BookingEngineService {
 
     @Transactional
     public BookingRecord checkIn(long bookingId, String userId, String seatCode, String idempotencyKey) {
-        return checkInWithReplay(bookingId, userId, seatCode, idempotencyKey).booking();
+        return checkInWithReplay(bookingId, userId, seatCode, null, idempotencyKey).booking();
     }
 
     @Transactional
@@ -258,6 +262,26 @@ public class BookingEngineService {
             String userId,
             String seatCode,
             String idempotencyKey) {
+        return checkInWithReplay(bookingId, userId, seatCode, null, idempotencyKey);
+    }
+
+    @Transactional
+    public BookingResult checkInWithReplay(
+            long bookingId,
+            String userId,
+            String seatCode,
+            String qrToken,
+            String idempotencyKey) {
+        boolean hasSeatCode = seatCode != null && !seatCode.isBlank();
+        boolean hasQrToken = qrToken != null && !qrToken.isBlank();
+        if (hasSeatCode == hasQrToken) {
+            throw new BookingEngineException(
+                    "VALIDATION_FAILED",
+                    hasSeatCode
+                            ? "seat_code and qr_token cannot both be provided"
+                            : "seat_code or qr_token is required");
+        }
+        String requestField = hasQrToken ? "qr_token:" + qrToken : seatCode;
         return transitionWithReplay(
                 bookingId,
                 userId,
@@ -274,7 +298,9 @@ public class BookingEngineService {
                     if (!now.isBefore(booking.checkInDeadline())) {
                         throw new BookingEngineException("BOOKING_STATE_CONFLICT", "Check-in deadline has passed");
                     }
-                    if (!seatCodeVerifier.isValid(
+                    if (hasQrToken) {
+                        verifyQrToken(booking, qrToken, now);
+                    } else if (!seatCodeVerifier.isValid(
                             seatCode,
                             booking.id(),
                             booking.seatId(),
@@ -286,7 +312,24 @@ public class BookingEngineService {
                             BookingAction.CHECK_IN), null, userId);
                 },
                 true,
-                seatCode);
+                requestField);
+    }
+
+    private void verifyQrToken(BookingRecord booking, String qrToken, LocalDateTime now) {
+        DeviceQrTokenService.Verification verification = deviceQrTokenService.verify(
+                qrToken, booking.zoneId(), now.toInstant(ZoneOffset.UTC));
+        switch (verification) {
+            case VALID -> {
+                return;
+            }
+            case EXPIRED -> throw new BookingEngineException(
+                    "QR_TOKEN_EXPIRED", "签到二维码已过期，请重新扫码");
+            case ZONE_MISMATCH -> throw new BookingEngineException(
+                    "QR_TOKEN_ZONE_MISMATCH", "签到二维码不属于该预约区域");
+            case INVALID -> throw new BookingEngineException(
+                    "QR_TOKEN_INVALID", "签到二维码无效");
+            default -> throw new BookingEngineException("QR_TOKEN_INVALID", "签到二维码无效");
+        }
     }
 
     @Transactional

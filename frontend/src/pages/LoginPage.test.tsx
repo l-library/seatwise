@@ -16,6 +16,13 @@ test('登录页不展示演示环境或演示账号提示', () => {
   expect(screen.queryByText('operator')).toBeNull()
 })
 
+test('登录页提供独立的签到设备入口', () => {
+  render(<MemoryRouter><LoginPage /></MemoryRouter>)
+  const deviceLink = screen.getByRole('link', { name: '签到设备' })
+  expect(deviceLink.getAttribute('href')).toBe('/device')
+  expect(deviceLink.className).toContain('min-h-11')
+})
+
 test('密码显示切换保留输入且不会提交表单', () => {
   const fetcher = vi.fn()
   vi.stubGlobal('fetch', fetcher)

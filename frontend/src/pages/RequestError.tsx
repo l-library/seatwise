@@ -16,6 +16,9 @@ const studentMessages: Record<string, string> = {
   IDEMPOTENCY_RESULT_UNAVAILABLE: '暂时无法确认原操作结果。',
   RULE_VIOLATION: '该操作不符合当前预约规则，请核对后重试。',
   SEAT_CODE_INVALID: '座位码不正确，请核对现场座位码后重新输入。',
+  QR_TOKEN_EXPIRED: '二维码已过期，请扫描设备刷新后的二维码。',
+  QR_TOKEN_INVALID: '二维码无效，请重新扫描设备上的二维码。',
+  QR_TOKEN_ZONE_MISMATCH: '该二维码不属于当前预约区域，请前往对应区域扫码。',
   APPEAL_ALREADY_OPEN: '该记录已有进行中的申诉，请在申诉记录中查看进展。',
   SIMULATION_RUNNING: '已有模拟正在运行，请稍后再试。',
   ACCOUNT_LOCKED: '账号已被锁定，请联系管理员。',
@@ -47,6 +50,9 @@ export default function RequestError({ error, retry }: { error: unknown; retry?:
   const next = api?.status === 401 ? '请重新登录。' : api?.status === 403 ? '请检查账号权限。'
     : api?.code === 'SEAT_TAKEN' ? '请选择备选时段或重新选座。'
     : api?.code === 'SEAT_CODE_INVALID' ? '请核对现场座位码后重新输入。'
+    : api?.code === 'QR_TOKEN_EXPIRED' ? '请扫描设备刷新后的二维码。'
+    : api?.code === 'QR_TOKEN_INVALID' ? '请重新扫描设备上的二维码。'
+    : api?.code === 'QR_TOKEN_ZONE_MISMATCH' ? '请前往预约区域对应的签到设备扫码。'
     : api?.status === 409 ? '请核对当前状态和规则后再操作。'
     : api && api.status < 500 ? '请核对信息后重试。' : '请稍后重试。'
   const staff = role === 'ADMIN' || role === 'OPERATOR'

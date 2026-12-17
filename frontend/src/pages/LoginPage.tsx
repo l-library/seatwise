@@ -1,6 +1,6 @@
-import { Armchair, Eye, EyeOff, IdCard, LockKeyhole, LogIn } from 'lucide-react'
+import { Armchair, Eye, EyeOff, IdCard, LockKeyhole, LogIn, QrCode } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
-import { useLocation, useNavigate } from 'react-router'
+import { Link, useLocation, useNavigate } from 'react-router'
 import { apiPost } from '../api/client'
 import { consumeLoginReturn, readLoginNotice, writeSession } from '../auth/session'
 import Brand from './Brand'
@@ -65,6 +65,9 @@ export default function LoginPage() {
               {validation && <p className="sw-error" role="alert">{validation}</p>}
               <RequestError error={login.error} />
             </form>
+            <div className="border-t border-line pt-4">
+              <Link to="/device" className="sw-button min-h-11 w-full"><QrCode aria-hidden="true" size={18} />签到设备</Link>
+            </div>
           </div>
         </div>
       </div>

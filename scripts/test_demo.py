@@ -42,6 +42,9 @@ class DemoTest(unittest.TestCase):
                 self.assertEqual(values["WEB_PORT"], "8081")
                 self.assertEqual(values, demo.environment())
                 self.assertGreaterEqual(len(values["SEATWISE_SEAT_CODE_SECRET"]), 32)
+                self.assertGreaterEqual(len(values["SEATWISE_DEVICE_QR_SECRET"]), 32)
+                self.assertGreaterEqual(len(values["SEATWISE_DEMO_DEVICE_SECRET"]), 32)
+                self.assertEqual(values["SEATWISE_DEMO_DEVICE_CODE"], "terminal-demo")
 
     def test_seed_contains_coherent_history_and_keeps_mock_models(self):
         now = dt.datetime(2026, 12, 17, 8, 20)
@@ -61,6 +64,39 @@ class DemoTest(unittest.TestCase):
         self.assertEqual(sum(line.count("'PENDING_CHECKIN'") for line in sql), 48)
         self.assertTrue(any("reserved_47" in line for line in sql))
         self.assertEqual(struct.unpack("!II", demo.floorplan()[16:24]), (800, 600))
+
+    def test_seed_creates_device_credential_with_backend_pbkdf2_and_deletes_before_zones(self):
+        now = dt.datetime(2026, 12, 17, 8, 20)
+        secret = "d" * 48
+        with contextlib.redirect_stdout(io.StringIO()):
+            sql = list(demo.seed_sql(now, "terminal-demo", secret))
+        device_delete = next(i for i, line in enumerate(sql) if line.startswith("DELETE FROM device_session"))
+        seat_delete = next(i for i, line in enumerate(sql) if line.startswith("DELETE FROM seat"))
+        self.assertLess(device_delete, seat_delete)
+        device_insert = next(line for line in sql if line.startswith("INSERT INTO device "))
+        self.assertIn("'terminal-demo'", device_insert)
+        self.assertIn(f"'{demo.ZONES[0][0]}'", device_insert)
+        encoded = device_insert.split("'")[7]
+        kind, rounds, salt, expected = encoded.split("$")
+        self.assertEqual((kind, rounds), ("pbkdf2", "210000"))
+        digest = hashlib.pbkdf2_hmac("sha256", secret.encode(), base64.b64decode(salt), int(rounds), dklen=32)
+        self.assertEqual(base64.b64decode(expected), digest)
+
+    def test_start_prints_device_simulator_credentials_and_url(self):
+        values = {
+            "WEB_PORT": "8081",
+            "SEATWISE_DEMO_DEVICE_CODE": "terminal-demo",
+            "SEATWISE_DEMO_DEVICE_SECRET": "demo-device-secret-value",
+        }
+        output = io.StringIO()
+        with patch.object(demo, "compose"), patch.object(demo, "database", return_value="1"):
+            with contextlib.redirect_stdout(output):
+                demo.start(values)
+        printed = output.getvalue()
+        self.assertIn("http://127.0.0.1:8081/device", printed)
+        self.assertIn("terminal-demo", printed)
+        self.assertIn("demo-device-secret-value", printed)
+        self.assertIn("我的预约", printed)
 
     def test_seat_code_uses_the_normal_signed_payload(self):
         secret = "s" * 48

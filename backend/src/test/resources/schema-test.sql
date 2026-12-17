@@ -376,6 +376,29 @@ CREATE TABLE auth_session (
 CREATE INDEX idx_test_session_user ON auth_session (user_id);
 CREATE INDEX idx_test_session_expires ON auth_session (expires_at);
 
+CREATE TABLE device (
+    id VARCHAR(64) PRIMARY KEY,
+    device_code VARCHAR(64) NOT NULL UNIQUE,
+    zone_id VARCHAR(32) NOT NULL,
+    secret_hash VARCHAR(255) NOT NULL,
+    enabled TINYINT NOT NULL DEFAULT 1,
+    failed_attempts INT NOT NULL DEFAULT 0,
+    locked_until TIMESTAMP,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT fk_test_device_zone FOREIGN KEY (zone_id) REFERENCES zone (id)
+);
+CREATE INDEX idx_test_device_zone ON device (zone_id);
+
+CREATE TABLE device_session (
+    token_hash CHAR(64) PRIMARY KEY,
+    device_id VARCHAR(64) NOT NULL,
+    expires_at TIMESTAMP NOT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT fk_test_device_session_device FOREIGN KEY (device_id) REFERENCES device (id)
+);
+CREATE INDEX idx_test_device_session_device ON device_session (device_id);
+CREATE INDEX idx_test_device_session_expires ON device_session (expires_at);
+
 INSERT INTO policy_version (version, params, status, operator, reason)
 VALUES (
     1,

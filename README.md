@@ -37,6 +37,8 @@ python scripts/demo.py up
 python scripts/demo.py code bkg_170435
 ```
 
+演示也提供签到设备模拟器：打开 <http://127.0.0.1:8081/device>，使用 `demo.py up` / `demo.py reset` 输出中打印的设备代码与设备密钥登录。设备绑定到首个演示区域（`Ångdomen`），登录后显示 60 秒有效的区域二维码；学生在“我的预约”点击“扫码签到”扫描该二维码提交本人签到。设备凭据由脚本随机生成并保存在本机 `.env.demo`（权限 0600），重置后重新写入并打印；仓库不提交固定密钥。
+
 重置演示场景与日期使用一条命令，只重建 `seatwise-demo` 的专用卷：
 
 ```bash
@@ -128,7 +130,7 @@ docker compose up -d mysql
 
 需要 Docker Engine / Desktop 和 Compose v2+，宿主机无需安装 Java、Node 或 pnpm。前端在 Node 24 + pnpm 12.18.0 中构建，由 Nginx 托管；后端在 JDK 25 中构建，用 JRE 25 运行。
 
-首次使用时复制 `.env.example` 为 `.env`（已有 `.env` 不要覆盖），替换四个数据库密码及签到密钥。数据库密码必须各自至少 32 位、仅含字母数字，签到密钥至少 32 个字符。示例值仅供占位。
+首次使用时复制 `.env.example` 为 `.env`（已有 `.env` 不要覆盖），替换四个数据库密码、签到密钥及设备二维码签名密钥 `SEATWISE_DEVICE_QR_SECRET`。数据库密码必须各自至少 32 位、仅含字母数字，签到密钥与设备二维码签名密钥均至少 32 个字符。示例值仅供占位。
 
 ```bash
 docker compose up -d --build --wait

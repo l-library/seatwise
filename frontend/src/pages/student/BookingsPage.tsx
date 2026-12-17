@@ -9,11 +9,13 @@ import Pagination from '../Pagination'
 import RequestError from '../RequestError'
 import { useQuery, useWrite } from '../requestState'
 import { displayClock, displayDate } from '../time'
+import QrScanner from './QrScanner'
 import WaitlistSection from './WaitlistSection'
 
 type Booking = components['schemas']['Booking']
 type CreditEntry = NonNullable<Booking['credit_entries']>[number]
 type Action = 'check-in' | 'away' | 'return' | 'release' | 'cancel'
+type CheckInCredential = { seat_code: string } | { qr_token: string }
 const states: Record<Booking['state'], string> = {
   PENDING_CHECKIN: '待签到', IN_USE: '使用中', AWAY: '暂离', FINISHED: '已结束', NO_SHOW: '爽约', CANCELLED: '已取消',
 }
@@ -42,15 +44,16 @@ function BookingCard({ initial, clock }: { initial: Booking; clock: number }) {
   const [invalid, setInvalid] = useState(false)
   const write = useWrite()
   const [lastAction, setLastAction] = useState<Action>()
+  const [scanning, setScanning] = useState(false)
   const creditEntries = booking.credit_entries ?? []
   const beforeStart = clock < Date.parse(booking.slot.start)
 
-  async function act(action: Action, seatCode?: string) {
-    if (write.pending) return
+  async function act(action: Action, credential?: CheckInCredential): Promise<boolean> {
+    if (write.pending) return false
     if (lastAction !== action) { setLastAction(action); write.edited() }
     const updated = await write.run((idempotencyKey, signal) => {
       const options = { ...authOptions(signal), pathParams: { booking_id: booking.id }, idempotencyKey }
-      return action === 'check-in' ? apiPost('/bookings/{booking_id}/check-in', { seat_code: seatCode ?? '' }, options)
+      return action === 'check-in' ? apiPost('/bookings/{booking_id}/check-in', credential ?? { seat_code: '' }, options)
         : apiPost(`/bookings/{booking_id}/${action}`, undefined, options)
     })
     if (updated) {
@@ -61,14 +64,36 @@ function BookingCard({ initial, clock }: { initial: Booking; clock: number }) {
       } catch {
         // 计分信息已随操作响应返回；刷新失败时保留当前卡片内容。
       }
+      return true
     }
+    return false
   }
 
   function checkIn(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (Date.now() < Date.parse(booking.slot.start)) return
     if (!code.trim()) return setInvalid(true)
-    void act('check-in', code.trim())
+    void act('check-in', { seat_code: code.trim() })
+  }
+
+  function openScanner() {
+    setInvalid(false)
+    write.edited()
+    if (lastAction === 'check-in') setLastAction(undefined)
+    setScanning(true)
+  }
+
+  function closeScanner() {
+    setScanning(false)
+    if (lastAction === 'check-in') { setLastAction(undefined); write.edited() }
+  }
+
+  async function scanCheckIn(token: string): Promise<boolean> {
+    write.edited()
+    setLastAction('check-in')
+    const ok = await act('check-in', { qr_token: token })
+    if (ok) setScanning(false)
+    return ok
   }
 
   const StateIcon = booking.state === 'PENDING_CHECKIN' ? Clock3 : booking.state === 'IN_USE' ? Circle
@@ -105,19 +130,31 @@ function BookingCard({ initial, clock }: { initial: Booking; clock: number }) {
       </div>
     </details>}
     {booking.state === 'PENDING_CHECKIN' && beforeStart && <p>将于 {displayDate(booking.slot.start) !== displayDate(new Date(clock).toISOString()) && `${displayDate(booking.slot.start)} `}{displayClock(booking.slot.start)} 开放签到</p>}
-    {booking.actions.can_check_in && <form className="sw-confirm space-y-3 rounded-lg border p-3 sm:p-4" onSubmit={checkIn}>
-      <div className="flex flex-col items-stretch gap-2 sm:flex-row sm:items-end">
-        <label className="sw-field flex-1"><span className="flex items-center gap-2 text-heading"><ScanLine aria-hidden="true" size={18} />现场座位码</span>
-          <input required placeholder="输入或粘贴现场座位码" value={code} autoComplete="off" disabled={write.pending || beforeStart} onChange={(event) => {
-            setCode(event.target.value); setInvalid(false); write.edited()
-          }} />
-        </label>
-        <button className="sw-primary" disabled={write.pending || beforeStart}><Check aria-hidden="true" size={18} />签到</button>
-      </div>
-      <p className="sw-muted text-xs">到达座位后输入现场座位码即可完成签到。</p>
-      {invalid && <p role="alert" className="sw-error">请输入现场座位码。</p>}
-      {lastAction === 'check-in' && <RequestError error={write.error} />}
-    </form>}
+    {booking.actions.can_check_in && <>
+      <section className="sw-confirm space-y-3 rounded-lg border p-3 sm:p-4" aria-labelledby={`check-in-scan-${booking.id}`}>
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="min-w-0 space-y-1">
+            <h4 id={`check-in-scan-${booking.id}`} className="flex items-center gap-2 font-semibold text-heading"><ScanLine aria-hidden="true" size={18} />扫码签到</h4>
+            <p className="sw-muted text-xs">扫描现场签到设备上的二维码，即可完成签到。</p>
+          </div>
+          <button type="button" className="sw-primary min-h-12 w-full shrink-0 sm:w-auto" disabled={write.pending || beforeStart} onClick={openScanner}><ScanLine aria-hidden="true" size={18} />扫码签到</button>
+        </div>
+        {scanning && <QrScanner pending={write.pending} error={lastAction === 'check-in' ? write.error : undefined} onDetected={scanCheckIn} onClose={closeScanner} zoneLabel={`${booking.zone.name} · ${booking.seat.label}`} />}
+      </section>
+      <form className="space-y-3 rounded-lg border border-line bg-code p-3 sm:p-4" onSubmit={checkIn}>
+        <div className="flex flex-col items-stretch gap-2 sm:flex-row sm:items-end">
+          <label className="sw-field flex-1"><span className="flex items-center gap-2 text-heading"><ScanLine aria-hidden="true" size={18} />现场座位码</span>
+            <input required placeholder="输入或粘贴现场座位码" value={code} autoComplete="off" disabled={write.pending || beforeStart} onChange={(event) => {
+              setCode(event.target.value); setInvalid(false); write.edited()
+            }} />
+          </label>
+          <button type="submit" className="sw-button min-h-11 shrink-0" disabled={write.pending || beforeStart}><Check aria-hidden="true" size={18} />签到</button>
+        </div>
+        <p className="sw-muted text-xs">到达座位后输入现场座位码即可完成签到。</p>
+        {invalid && <p role="alert" className="sw-error">请输入现场座位码。</p>}
+        {lastAction === 'check-in' && !scanning && <RequestError error={write.error} />}
+      </form>
+    </>}
     <div className="flex flex-wrap gap-2">
       {booking.actions.can_away && <button type="button" className="sw-button" disabled={write.pending} onClick={() => act('away')}><Pause aria-hidden="true" size={18} />暂离</button>}
       {booking.state === 'AWAY' && <button type="button" className="sw-button" disabled={write.pending} onClick={() => act('return')}><RotateCcw aria-hidden="true" size={18} />返回座位</button>}

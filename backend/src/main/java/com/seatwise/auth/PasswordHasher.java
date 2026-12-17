@@ -9,7 +9,7 @@ import javax.crypto.SecretKeyFactory;
 import javax.crypto.spec.PBEKeySpec;
 
 /** 本地账号密码摘要：PBKDF2-HMAC-SHA256，固定格式 {@code pbkdf2$iterations$salt$hash}。 */
-final class PasswordHasher {
+public final class PasswordHasher {
 
     private static final SecureRandom RANDOM = new SecureRandom();
     private static final int ITERATIONS = 210_000;
@@ -18,7 +18,7 @@ final class PasswordHasher {
     private PasswordHasher() {
     }
 
-    static String hash(String password) {
+    public static String hash(String password) {
         byte[] salt = new byte[16];
         RANDOM.nextBytes(salt);
         byte[] digest = derive(password, salt, ITERATIONS);
@@ -27,7 +27,7 @@ final class PasswordHasher {
                 + Base64.getEncoder().encodeToString(digest);
     }
 
-    static boolean verify(String password, String encoded) {
+    public static boolean verify(String password, String encoded) {
         if (password == null || encoded == null) {
             return false;
         }

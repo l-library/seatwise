@@ -36,7 +36,9 @@ public class BookingController {
             @JsonProperty("duration_minutes") int durationMinutes) {
     }
 
-    public record CheckInRequest(@JsonProperty("seat_code") String seatCode) {
+    public record CheckInRequest(
+            @JsonProperty("seat_code") String seatCode,
+            @JsonProperty("qr_token") String qrToken) {
     }
 
     public record ForceReleaseRequest(String reason, Boolean confirm) {
@@ -200,17 +202,22 @@ public class BookingController {
     @Transactional
     public ResponseEntity<BookingView> checkIn(
             @PathVariable String bookingId,
-            @RequestBody CheckInRequest body,
+            @RequestBody(required = false) CheckInRequest body,
             @RequestHeader("Idempotency-Key") String idempotencyKey,
             HttpServletRequest request) {
         String userId = Auth.requireRole(request, Auth.Role.STUDENT).id();
-        if (body.seatCode() == null || body.seatCode().isBlank()) {
-            throw validation("seat_code is required");
+        boolean hasSeatCode = body != null && body.seatCode() != null && !body.seatCode().isBlank();
+        boolean hasQrToken = body != null && body.qrToken() != null && !body.qrToken().isBlank();
+        if (hasSeatCode == hasQrToken) {
+            throw validation(hasSeatCode
+                    ? "seat_code and qr_token cannot both be provided"
+                    : "seat_code or qr_token is required");
         }
         BookingEngineService.BookingResult result = service.checkInWithReplay(
                 PublicIds.parseBooking(bookingId),
                 userId,
-                body.seatCode(),
+                hasSeatCode ? body.seatCode() : null,
+                hasQrToken ? body.qrToken() : null,
                 idempotencyKey);
         return responseWriter.respond(result, HttpStatus.OK, idempotencyKey);
     }
