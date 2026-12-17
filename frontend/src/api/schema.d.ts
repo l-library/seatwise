@@ -936,9 +936,9 @@ export interface paths {
          * 发起政策模拟
          * @description 当前已实现 KTH 30→60 离线演示路径：baseline=current、candidate_params.grace_period_minutes=60、
          *     window=2025-05-05..2025-06-02 时返回预置 simulation_id=sim_demo_30_60 与 status=DONE；
-         *     其他参数使用 simulation_history_log 中的 KTH 假日志在线重放，有数据时写入 DONE 报告，
-         *     无数据时写入 FAILED 任务。成功受理返回 202、simulation_id 与轮询间隔。
-         *     同一参数组合已在跑时返回 409 SIMULATION_RUNNING（在线真实日志路径保留）。
+         *     当前仅支持当前政策宽限期 30 → 候选 60 的在线路径；该路径使用 simulation_history_log
+         *     中的 KTH 假日志重放，有数据时写入 DONE 报告，无数据时写入 FAILED 任务。
+         *     不支持的候选参数或宽限值返回 400。执行是同步的，成功受理返回 202、simulation_id 与轮询间隔。
          *     模拟结果只写 simulation_report，不生效；生效只能走 activate（DESIGN 4.2）。
          */
         post: operations["createSimulation"];
@@ -977,7 +977,7 @@ export interface paths {
         };
         /**
          * 上线前后归因
-         * @description 只做上线前后对比，不做 DID 的平行趋势检验，结论标注为方向性（method=before_after, causal_claim=false）。当前实现读取已存 KTH 演示模拟报告的前后对比，不代表上线后实测。
+         * @description 只做上线前后对比，不做 DID 的平行趋势检验，结论标注为方向性（method=before_after, causal_claim=false）。当前实现读取已存 KTH 演示模拟报告的前后对比，不代表上线后实测； from/to 必须成对出现且 from < to，都不传时取该政策版本最新 DONE 报告。
          */
         get: operations["attribution"];
         put?: never;
@@ -998,7 +998,9 @@ export interface paths {
         /**
          * C1 配额与超发建议
          * @description C1 只输出建议值，不自动修改 policy_version 或 quota。使用 D3 expected waste 与 D1 P90；
-         *     G4 未通过时 applied=false、g4_passed=false，feature_flag.oversell 必须保持 false。
+         *     只使用 coverage 均达到 0.90 且 p90 非空的时段，并按 slot 的平均 waste/duration 归一化。
+         *     prediction 关闭时不输出建议；G4 未通过时 applied=false、g4_passed=false，
+         *     feature_flag.oversell 必须保持 false。
          */
         get: operations["getQuotaAdvice"];
         put?: never;
@@ -1146,7 +1148,7 @@ export interface components {
             suggested_slots?: components["schemas"]["Slot"][];
         };
         /** @enum {string} */
-        ErrorCode: "VALIDATION_FAILED" | "POLICY_PARAM_OUT_OF_RANGE" | "CONFIRMATION_REQUIRED" | "UNAUTHENTICATED" | "FORBIDDEN" | "NOT_FOUND" | "SEAT_TAKEN" | "WAITLIST_ALREADY_JOINED" | "BOOKING_STATE_CONFLICT" | "LAYOUT_CONFLICT" | "CHECK_IN_TOO_EARLY" | "IDEMPOTENCY_RESULT_UNAVAILABLE" | "RULE_VIOLATION" | "SEAT_CODE_INVALID" | "WAITLIST_FULL" | "APPEAL_ALREADY_OPEN" | "SIMULATION_RUNNING" | "ACCOUNT_LOCKED" | "RATE_LIMITED" | "INTERNAL" | "SERVICE_UNAVAILABLE";
+        ErrorCode: "VALIDATION_FAILED" | "POLICY_PARAM_OUT_OF_RANGE" | "CONFIRMATION_REQUIRED" | "UNAUTHENTICATED" | "FORBIDDEN" | "NOT_FOUND" | "SEAT_TAKEN" | "WAITLIST_ALREADY_JOINED" | "BOOKING_STATE_CONFLICT" | "LAYOUT_CONFLICT" | "CHECK_IN_TOO_EARLY" | "IDEMPOTENCY_RESULT_UNAVAILABLE" | "RULE_VIOLATION" | "SEAT_CODE_INVALID" | "WAITLIST_FULL" | "APPEAL_ALREADY_OPEN" | "ACCOUNT_LOCKED" | "RATE_LIMITED" | "INTERNAL" | "SERVICE_UNAVAILABLE";
         FieldError: {
             /** @example duration_minutes */
             field: string;
@@ -1924,8 +1926,11 @@ export interface components {
             items: {
                 zone_id?: string;
                 duration_minutes?: number;
+                slot_count?: number;
                 expected_waste_seat_minutes?: number;
                 d1_p90?: number;
+                waste_coverage?: number;
+                d1_coverage?: number;
                 capacity?: number;
                 policy_oversell_ratio_max?: number;
                 suggested_extra_seats?: number;
@@ -3902,15 +3907,6 @@ export interface operations {
             401: components["responses"]["Unauthenticated"];
             /** @description 角色不够或访问他人资源（FORBIDDEN），并写审计 */
             403: components["responses"]["Forbidden"];
-            /** @description 同一参数组合的模拟正在跑（SIMULATION_RUNNING） */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
         };
     };
     getSimulation: {

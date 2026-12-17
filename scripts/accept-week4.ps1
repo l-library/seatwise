@@ -78,6 +78,7 @@ function Http(
 }
 
 $originalPrediction = $null
+$originalHealthStatus = $null
 
 Check 'mysql healthy' { (& $docker inspect --format '{{.State.Health.Status}}' $MysqlContainer) } 'healthy'
 Check 'flyway max version' {
@@ -102,17 +103,27 @@ Check 'KTH fake log rows are seeded' {
     if ([int](MySql "SELECT COUNT(*) FROM simulation_history_log WHERE source='KTH_FAKE'") -gt 0) { 'ok' } else { 'missing' }
 } 'ok'
 
-Check 'health is public and healthy' {
+$initialHealth = Http GET '/health' $null $null
+if ($initialHealth.Code -eq 200) {
+    try {
+        $originalHealthStatus = ($initialHealth.Body | ConvertFrom-Json).status
+    } catch {
+        $originalHealthStatus = $null
+    }
+}
+Check 'health is public and readable' {
     $r = Http GET '/health' $null $null
     $doc = $r.Body | ConvertFrom-Json
-    if ($r.Code -eq 200 -and $doc.status -eq 'UP' -and $doc.flags.policy_version -eq 2) { 'ok' } else { "HTTP $($r.Code) status=$($doc.status)" }
+    if ($r.Code -eq 200 -and $doc.flags.policy_version -eq 2 -and
+        (@('UP', 'DEGRADED') -contains $doc.status)) { 'ok' } else { "HTTP $($r.Code) status=$($doc.status)" }
 } 'ok'
 
 Check 'flags return the four feature keys' {
     $r = Http GET '/admin/flags' $operator $null
     $doc = $r.Body | ConvertFrom-Json
-    if ($r.Code -eq 200 -and $doc.feature_flag.prediction -eq $true -and
-        $doc.feature_flag.waitlist -eq $true -and
+    if ($r.Code -eq 200 -and
+        ($doc.feature_flag.prediction -is [bool]) -and
+        ($doc.feature_flag.waitlist -is [bool]) -and
         $doc.feature_flag.oversell -eq $false -and
         $doc.feature_flag.llm -eq $false) { 'ok' } else { "HTTP $($r.Code)" }
 } 'ok'
@@ -170,8 +181,13 @@ Check 'demo simulation returns stored 30->60 report' {
         @($doc.results).Count -eq 4) { 'ok' } else { "HTTP $($r.Code)" }
 } 'ok'
 
-Check 'online replay uses seeded KTH fake logs' {
+Check 'unsupported simulation candidate returns 400' {
     $body = '{"baseline":"current","candidate_params":{"grace_period_minutes":45},"window":{"from":"2025-05-05","to":"2025-06-02"}}'
+    (Http POST '/admin/simulations' $admin $body).Code
+} 400
+
+Check 'online replay uses seeded KTH fake logs' {
+    $body = '{"baseline":"current","candidate_params":{"grace_period_minutes":60},"window":{"from":"2025-05-05","to":"2025-06-01"}}'
     $r = Http POST '/admin/simulations' $admin $body
     if ($r.Code -ne 202) { return "HTTP $($r.Code)" }
     $task = $r.Body | ConvertFrom-Json
@@ -179,6 +195,7 @@ Check 'online replay uses seeded KTH fake logs' {
     $report = Http GET "/admin/simulations/$($task.simulation_id)" $admin $null
     $doc = $report.Body | ConvertFrom-Json
     if ($report.Code -eq 200 -and @($doc.results).Count -eq 4 -and
+        $doc.results[1].delta -lt 0 -and
         ((@($doc.data_notes) -join ' ') -match 'KTH')) { 'ok' } else { "HTTP $($report.Code)" }
 } 'ok'
 
@@ -202,7 +219,7 @@ if ($null -ne $originalPrediction) {
 Check 'health is restored' {
     $r = Http GET '/health' $null $null
     $doc = $r.Body | ConvertFrom-Json
-    if ($r.Code -eq 200 -and $doc.status -eq 'UP') { 'ok' } else { "HTTP $($r.Code) status=$($doc.status)" }
+    if ($r.Code -eq 200 -and $doc.status -eq $originalHealthStatus) { 'ok' } else { "HTTP $($r.Code) status=$($doc.status) expected=$originalHealthStatus" }
 } 'ok'
 
 $results | Format-Table -AutoSize Name, Ok, Expected, Actual

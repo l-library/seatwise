@@ -38,7 +38,7 @@ public class FeatureFlagController {
         FeatureFlagService.Snapshot snapshot = service.snapshot();
         return ResponseEntity.ok()
                 .eTag("v" + snapshot.version())
-                .body(service.view());
+                .body(service.view(snapshot));
     }
 
     @PatchMapping
@@ -54,7 +54,7 @@ public class FeatureFlagController {
                 body.featureFlag(), body.reason(), user.id(), parseIfMatch(ifMatch));
         return ResponseEntity.ok()
                 .eTag("v" + updated.version())
-                .body(service.view());
+                .body(service.view(updated));
     }
 
     private static Long parseIfMatch(String value) {

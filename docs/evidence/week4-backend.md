@@ -24,7 +24,7 @@ Flyway: V1..V24 全部成功；base table=23；view=2
 当前政策: policy_version=2, status=ACTIVE, grace_period_minutes=30
 预置报告: sim_demo_30_60, status=DONE
 KTH 假日志: 8,058 行（2025-05-05..2025-06-02，source=KTH_FAKE）
-验证后 simulation_report: 3 行（预置报告 + 两次在线报告）
+验证后 simulation_report: 预置报告 + 多次在线验收报告（随重跑增加）
 feature_flag: 1 行，初始 prediction=true / waitlist=true / oversell=false / llm=false
 ```
 
@@ -35,8 +35,8 @@ feature_flag: 1 行，初始 prediction=true / waitlist=true / oversell=false / 
   `available=false`、`insufficient_reason="PREDICTION_DISABLED"`；恢复后回到 UP。
 - `GET /api/v1/policies/current`：`policy_version=2`，`grace_period_minutes=30`。
 - `GET /api/v1/admin/simulations/sim_demo_30_60`：返回预置四项指标报告。
-- `POST /api/v1/admin/simulations`（KTH 窗口、候选 45）：202，`status=DONE`；
-  在线重放结果写入 `simulation_report`。
+- `POST /api/v1/admin/simulations`（KTH 窗口、候选 45）：400 `VALIDATION_FAILED`；
+  不支持的候选宽限期不会生成 DONE 报告。
 - `POST /api/v1/admin/simulations`（候选 60、27 天窗口）：202，`status=DONE`；
   `direction_only=true`，在线重放得到 waste 下降 42,675.6 座·分钟。
 - `GET /api/v1/admin/attribution?policy_version=2&from=2025-05-05&to=2025-06-02`：
@@ -49,16 +49,17 @@ feature_flag: 1 行，初始 prediction=true / waitlist=true / oversell=false / 
 
 ```text
 scripts/accept-week4.ps1
-19/19 checks passed（本地验证环境使用 8081 端口和 seatwise-verify-mysql-1）
+20/20 checks passed（本地验证环境使用 8081 端口和 seatwise-verify-mysql-1；
+并验证了原始 prediction=false 时脚本仍能恢复并核对 DEGRADED）
 ```
 
 脚本检查迁移/表数量、政策 2/30 分钟、demo 报告、feature_flag、KTH 假日志在线重放、
-C1、归因；会临时关闭 `prediction` 并恢复。
+不支持的候选参数 400、C1、归因；会临时关闭 `prediction` 并恢复。
 
 ## 自动化检查
 
 ```text
-backend: 246 tests, 0 failures, 0 errors, 0 skipped
+backend: 250 tests, 0 failures, 0 errors, 1 skipped
 backend checkstyle:check: passed
 ML: 34 passed
 frontend: 251 passed; pnpm build passed; pnpm check:api passed

@@ -26,14 +26,21 @@ public class AttributionService {
     }
 
     public Map<String, Object> attribution(int policyVersion, LocalDate from, LocalDate to) {
+        if ((from == null) != (to == null)) {
+            throw new ProblemException(HttpStatus.BAD_REQUEST, "VALIDATION_FAILED",
+                    "from 和 to 必须同时提供");
+        }
+        if (from != null && !from.isBefore(to)) {
+            throw new ProblemException(HttpStatus.BAD_REQUEST, "VALIDATION_FAILED",
+                    "from 必须早于 to");
+        }
         if (policies.findByVersion(policyVersion).isEmpty()) {
             throw new ProblemException(HttpStatus.NOT_FOUND, "NOT_FOUND",
                     "政策版本不存在：" + policyVersion);
         }
         SimulationRepository.Row report = reports.findDoneByPolicyVersion(policyVersion).stream()
-                .filter(row -> (from == null && to == null)
-                        || (from != null && to != null
-                        && from.equals(row.windowFrom()) && to.equals(row.windowTo())))
+                .filter(row -> from == null || (from.equals(row.windowFrom())
+                        && to.equals(row.windowTo())))
                 .findFirst()
                 .orElse(null);
         List<Map<String, Object>> rows = new ArrayList<>();

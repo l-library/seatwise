@@ -2222,9 +2222,9 @@ paths:
       description: |
         当前已实现 KTH 30→60 离线演示路径：baseline=current、candidate_params.grace_period_minutes=60、
         window=2025-05-05..2025-06-02 时返回预置 simulation_id=sim_demo_30_60 与 status=DONE；
-        其他参数使用 simulation_history_log 中的 KTH 假日志在线重放，有数据时写入 DONE 报告，
-        无数据时写入 FAILED 任务。成功受理返回 202、simulation_id 与轮询间隔。
-        同一参数组合已在跑时返回 409 SIMULATION_RUNNING（在线真实日志路径保留）。
+        当前仅支持当前政策宽限期 30 → 候选 60 的在线路径；该路径使用 simulation_history_log
+        中的 KTH 假日志重放，有数据时写入 DONE 报告，无数据时写入 FAILED 任务。
+        不支持的候选参数或宽限值返回 400。执行是同步的，成功受理返回 202、simulation_id 与轮询间隔。
         模拟结果只写 simulation_report，不生效；生效只能走 activate（DESIGN 4.2）。
       operationId: createSimulation
       tags:
@@ -2258,13 +2258,6 @@ paths:
         '403':
           $ref: '#/components/responses/Forbidden'
           description: 角色不够或访问他人资源（FORBIDDEN），并写审计
-        '409':
-          description: 同一参数组合的模拟正在跑（SIMULATION_RUNNING）
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Problem'
-          headers: {}
       security:
         - bearerAuth: []
   /admin/simulations/{simulation_id}:
@@ -2309,7 +2302,8 @@ paths:
       deprecated: false
       description: >
         只做上线前后对比，不做 DID 的平行趋势检验，结论标注为方向性（method=before_after,
-        causal_claim=false）。当前实现读取已存 KTH 演示模拟报告的前后对比，不代表上线后实测。
+        causal_claim=false）。当前实现读取已存 KTH 演示模拟报告的前后对比，不代表上线后实测；
+        from/to 必须成对出现且 from < to，都不传时取该政策版本最新 DONE 报告。
       operationId: attribution
       tags:
         - 9 政策模拟
@@ -2362,7 +2356,9 @@ paths:
       deprecated: false
       description: |
         C1 只输出建议值，不自动修改 policy_version 或 quota。使用 D3 expected waste 与 D1 P90；
-        G4 未通过时 applied=false、g4_passed=false，feature_flag.oversell 必须保持 false。
+        只使用 coverage 均达到 0.90 且 p90 非空的时段，并按 slot 的平均 waste/duration 归一化。
+        prediction 关闭时不输出建议；G4 未通过时 applied=false、g4_passed=false，
+        feature_flag.oversell 必须保持 false。
       operationId: getQuotaAdvice
       tags:
         - 8 管理端
@@ -2670,7 +2666,6 @@ components:
         - SEAT_CODE_INVALID
         - WAITLIST_FULL
         - APPEAL_ALREADY_OPEN
-        - SIMULATION_RUNNING
         - ACCOUNT_LOCKED
         - RATE_LIMITED
         - INTERNAL
@@ -4286,9 +4281,15 @@ components:
                 type: string
               duration_minutes:
                 type: integer
+              slot_count:
+                type: integer
               expected_waste_seat_minutes:
                 type: number
               d1_p90:
+                type: number
+              waste_coverage:
+                type: number
+              d1_coverage:
                 type: number
               capacity:
                 type: number

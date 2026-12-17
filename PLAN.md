@@ -152,7 +152,7 @@ cd frontend && pnpm test && pnpm build
 后端 / AI 与数据
 
 - D3 期望浪费、C1 配额建议（只出建议，人采纳后生效）、UC-14 政策模拟：重放历史事件，输出利用率、浪费、找座失败率、拒绝率四列对比，结果只写 `simulation_report`。
-- C1 已提供 `GET /admin/quota-advice`，只读 D3 expected waste + D1 P90 并输出建议；`applied=false`，G4 未通过时 `oversell` 仍关闭。C3 `POST /admin/simulations` 固定 demo 返回预置报告，其他参数可从 `simulation_history_log` 的 KTH 假日志在线重放；无日志时为 FAILED。
+- C1 已提供 `GET /admin/quota-advice`，只读 D3 expected waste + D1 P90 并按 slot 归一化输出建议；`applied=false`，G4 未通过时 `oversell` 仍关闭。C3 `POST /admin/simulations` 固定 demo 返回预置报告，在线路径只接受当前 30 → 候选 60，其他参数返回 400；有效请求从 `simulation_history_log` 的 KTH 假日志在线重放，无日志时为 FAILED。
 - 人工已确认演示口径变更：当前宽限期 30 分钟、候选 60 分钟，不回退到 15→20；演示报告采用 KTH 4 周占用背景 + 显式披露的合成预约层。
 - 三个开关落地：`policy_version`、`model_version`、`feature_flag`。任一关闭时页面退回规则版，主流程可完成（7.3.4）。
 - `feature_flag` 后端已落库并提供 `GET/PATCH /admin/flags` 与 `/health`；采用数据库单行、短缓存、版本校验与行锁，`prediction/waitlist` 可关闭，`oversell/llm` 本轮不可开启；该方案由 AI 选择，**未人工审查**。

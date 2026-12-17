@@ -7,6 +7,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -29,6 +30,7 @@ public class SimulationService {
     public static final String DEMO_ID = "sim_demo_30_60";
     public static final LocalDate DEMO_FROM = LocalDate.of(2025, 5, 5);
     public static final LocalDate DEMO_TO = LocalDate.of(2025, 6, 2);
+    private static final Set<String> ONLINE_CANDIDATE_KEYS = Set.of("grace_period_minutes");
 
     private final PolicyRepository policies;
     private final SimulationRepository reports;
@@ -60,8 +62,11 @@ public class SimulationService {
         }
         PolicyRepository.Row current = policies.findActive()
                 .orElseThrow(() -> problem("没有生效政策版本"));
-        Map<String, Object> candidate = request.candidate_params() == null
-                ? Map.of() : request.candidate_params();
+        if (request.candidate_params() == null || request.candidate_params().isEmpty()) {
+            throw problem("必须提供 candidate_params");
+        }
+        Map<String, Object> candidate = request.candidate_params();
+        validateCandidate(current, candidate);
         if (isDemo(current, candidate, from, to)) {
             SimulationRepository.Row report = reports.find(DEMO_ID).orElse(null);
             if (report != null && "DONE".equals(report.status())
@@ -77,12 +82,6 @@ public class SimulationService {
                 ? number.intValue() : null;
         Integer baselineGrace = baseline.get("grace_period_minutes") instanceof Number number
                 ? number.intValue() : null;
-        if (candidateGrace == null || baselineGrace == null) {
-            writer.insertFailed(simulationId, current.version(), json(candidate), from, to,
-                    json(List.of("在线模拟目前要求 baseline/candidate 都提供 grace_period_minutes。")),
-                    operator);
-            return new Accepted(simulationId, "FAILED", 1);
-        }
         OnlineSimulationEngine.Run run = engine
                 .simulate(from, to, baselineGrace, candidateGrace).orElse(null);
         if (run == null) {
@@ -95,6 +94,35 @@ public class SimulationService {
                 run.directionOnly(), json(run.results()), json(run.dataNotes()),
                 run.coverage(), run.modelVersion(), operator);
         return new Accepted(simulationId, "DONE", 1);
+    }
+
+    private void validateCandidate(PolicyRepository.Row current,
+            Map<String, Object> candidate) {
+        for (String key : candidate.keySet()) {
+            if (!ONLINE_CANDIDATE_KEYS.contains(key)) {
+                throw problem("当前模拟仅支持 candidate_params.grace_period_minutes");
+            }
+        }
+        Object value = candidate.get("grace_period_minutes");
+        if (!(value instanceof Number number)
+                || number.doubleValue() != number.intValue()) {
+            throw problem("grace_period_minutes 必须是整数");
+        }
+        Number graceNumber = (Number) value;
+        Map<String, Object> merged = new LinkedHashMap<>(parseMap(current.params()));
+        merged.putAll(candidate);
+        List<Map<String, String>> errors = PolicyValidator.validate(merged);
+        if (!errors.isEmpty()) {
+            throw new ProblemException(HttpStatus.BAD_REQUEST, "VALIDATION_FAILED",
+                    "候选政策参数不合法",
+                    Map.of("errors", errors));
+        }
+        Object baselineValue = parseMap(current.params()).get("grace_period_minutes");
+        if (!(baselineValue instanceof Number baseline)
+                || baseline.intValue() != 30
+                || graceNumber.intValue() != 60) {
+            throw problem("当前在线模拟仅支持 30→60 分钟宽限期");
+        }
     }
 
     public Map<String, Object> get(String simulationId) {

@@ -75,7 +75,6 @@
 | `WAITLIST_FULL` | 409 | 候补队列已满 | — |
 | `WAITLIST_ALREADY_JOINED` | 409 | 已加入该区域时段的候补队列 | — |
 | `APPEAL_ALREADY_OPEN` | 409 | 同一账本条目已有未结申诉 | `appeal_id` |
-| `SIMULATION_RUNNING` | 409 | 同一参数组合的模拟正在跑 | `simulation_id` |
 | `ACCOUNT_LOCKED` | 423 | 连续登录失败被锁定 | `retry_after_seconds` |
 | `RATE_LIMITED` | 429 | 触发限流 | `Retry-After` 响应头（整数秒） |
 | `INTERNAL` | 500 | 未预期错误 | — |
@@ -454,7 +453,7 @@
 
 ### 3.8 政策模拟
 
-`POST /admin/simulations` 异步执行。当前已接入固定的 KTH 30→60 离线演示报告；请求以下 demo 参数时直接返回该报告，不执行在线重放：
+`POST /admin/simulations` 当前同步执行。当前已接入固定的 KTH 30→60 离线演示报告；请求以下 demo 参数时直接返回该报告，不执行在线重放：
 
 ```json
 {
@@ -464,7 +463,7 @@
 }
 ```
 
-当前生效政策宽限期为 30 分钟。demo 请求返回 `202`，`simulation_id` 为 `sim_demo_30_60`，`status` 为 `DONE`；其他参数会从 `simulation_history_log` 读取 KTH 假日志做在线重放，有日志时写入 `DONE` 报告，无日志时创建 `FAILED` 任务。日志表当前由 `scripts/seed-kth-simulation-log.py` 导入，来源标记为 `KTH_FAKE`，不是实际预约日志。只传要改的参数，其余继承基线。
+当前生效政策宽限期为 30 分钟。demo 请求返回 `202`，`simulation_id` 为 `sim_demo_30_60`，`status` 为 `DONE`。在线路径当前只支持当前宽限期 30 → 候选 60；其他候选宽限期、其他候选参数或非整数宽限期返回 400 `VALIDATION_FAILED`。有效在线请求从 `simulation_history_log` 读取 KTH 假日志做同步重放，有日志时写入 `DONE` 报告，无日志时创建 `FAILED` 任务。日志表当前由 `scripts/seed-kth-simulation-log.py` 导入，来源标记为 `KTH_FAKE`，不是实际预约日志。只传要改的参数，其余继承基线。
 
 `GET /admin/simulations/sim_demo_30_60` 返回：
 
@@ -491,16 +490,16 @@
 
 `direction_only: true` 表示数据不足，只给方向不给数值（UC-14、DESIGN 8.5）。演示报告的置信度规则先于运行固定：窗口不足 4 周、窗口完整度 <95%、coverage <95%、KTH 样本量 <2000 或模拟事件数 <2000 时只给方向且置信度 LOW；`ASSUMPTION_ONLY` 报告最高为 MEDIUM。模拟结果只写 `simulation_report`，不生效；生效只能走 `POST /policies/{version}/activate`。
 
-`GET /admin/attribution?policy_version=2&from=2025-05-05&to=2025-06-02` 当前返回已存 KTH 演示模拟报告的前后对比，字段有 `method: "before_after"` 与 `causal_claim: false`，并带 `source: "simulation_report"`；这是本轮的方法边界（只做前后对比，不做 DID 的平行趋势检验），也不是上线后实测。
+`GET /admin/attribution?policy_version=2&from=2025-05-05&to=2025-06-02` 当前返回已存 KTH 演示模拟报告的前后对比，字段有 `method: "before_after"` 与 `causal_claim: false`，并带 `source: "simulation_report"`；这是本轮的方法边界（只做前后对比，不做 DID 的平行趋势检验），也不是上线后实测。`from`/`to` 必须成对出现且 `from < to`，只传一个或顺序错误返回 400；都不传时取该政策版本最新 DONE 报告。
 
 ### 3.8.1 C1 配额与超发建议
 
 `GET /admin/quota-advice?from=2026-11-23&to=2026-11-24` 返回仅建议的配额值，不修改政策或 `quota`：
 
 - 输入为当前生效政策的 `oversell_ratio_max`、D3 的 `waste_estimate` expected waste 与 D1 的 P90；
-- 每个区域先按 `sum(expected_waste_seat_minutes) / 30` 得到浪费座位等价量，再以 `capacity * (1 - P90)` 作为 P90 下的余量和 `capacity * oversell_ratio_max` 作为政策上限，三者取最小值并向下取整；
+- 只使用 waste coverage 与 D1 coverage 均达到 0.90、且 p90 非空的时段；每区域按 slot 的平均 `expected_waste_seat_minutes / duration_minutes` 得到浪费座位等价量，再以 `capacity * (1 - P90)` 作为 P90 下的余量和 `capacity * oversell_ratio_max` 作为政策上限，三者取最小值并向下取整；
 - 响应固定 `advisory_only=true`、`applied=false`、`g4_passed=false`；G4 未通过，`feature_flag.oversell` 必须保持 false；
-- D3 为 assumption-only 时该项 `assumption_only=true`，`confidence=MEDIUM`；
+- prediction 开关关闭时不输出建议；D3 为 assumption-only 时该项 `assumption_only=true`，`confidence=MEDIUM`；
 - C1/C3 都使用 D3 expected waste，不读取历史实际 waste。
 
 ```json
@@ -517,8 +516,11 @@
     {
       "zone_id": "KTH Library",
       "duration_minutes": 30,
+      "slot_count": 1,
       "expected_waste_seat_minutes": 600.0,
       "d1_p90": 0.5,
+      "waste_coverage": 0.99,
+      "d1_coverage": 0.99,
       "capacity": 100,
       "policy_oversell_ratio_max": 0.05,
       "suggested_extra_seats": 5,

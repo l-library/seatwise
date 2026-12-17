@@ -13,6 +13,8 @@ import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 /** Runtime feature flags with a short cache and optimistic version check. */
 @Service
@@ -80,7 +82,10 @@ public class FeatureFlagService {
     }
 
     public Map<String, Object> view() {
-        Snapshot value = snapshot();
+        return view(snapshot());
+    }
+
+    public Map<String, Object> view(Snapshot value) {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("policy_version", policies.findActive()
                 .map(PolicyRepository.Row::version).orElse(0));
@@ -135,7 +140,7 @@ public class FeatureFlagService {
         Snapshot after = new Snapshot(
                 (Boolean) merged.get("prediction"), (Boolean) merged.get("waitlist"),
                 (Boolean) merged.get("oversell"), (Boolean) merged.get("llm"), nextVersion);
-        invalidate();
+        invalidateAfterCommit();
         audit.record(actor, "UPDATE_FLAGS", "FEATURE_FLAG", "1", reason.trim(),
                 Map.of("version", nextVersion, "feature_flag", after.featureFlags()));
         return after;
@@ -159,9 +164,22 @@ public class FeatureFlagService {
                 rs.getBoolean("oversell"), rs.getBoolean("llm"), rs.getLong("version")));
     }
 
-    private void invalidate() {
+    private synchronized void invalidate() {
         cache = null;
         cacheExpiresAt = 0;
+    }
+
+    private void invalidateAfterCommit() {
+        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
+            invalidate();
+            return;
+        }
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                invalidate();
+            }
+        });
     }
 
     private static ProblemException validation(String field, String message) {

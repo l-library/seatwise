@@ -32,7 +32,7 @@ public class HealthController {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("status", degraded.isEmpty() ? "UP" : "DEGRADED");
         body.put("degraded", degraded);
-        body.put("flags", flags.view());
+        body.put("flags", flags.view(snapshot));
         return body;
     }
 }

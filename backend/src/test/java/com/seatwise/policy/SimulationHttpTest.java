@@ -1,5 +1,6 @@
 package com.seatwise.policy;
 
+import static org.hamcrest.Matchers.lessThan;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -33,6 +34,17 @@ import tools.jackson.databind.ObjectMapper;
 class SimulationHttpTest {
 
     private static final String TOKEN = "Bearer ADMIN:admin-1";
+    private static final String FULL_POLICY = """
+            {"grace_period_minutes":30,"away_timeout_minutes":30,
+             "max_booking_minutes":{"single":240,"daily":480},"credit_threshold":60,
+             "oversell_ratio_max":0.05,"waitlist_capacity_per_slot":20,
+             "waitlist_confirm_timeout_minutes":10,
+             "credit_priority_tiers":[{"min_score":95,"advance_booking_hours":72},
+             {"min_score":85,"advance_booking_hours":48}],
+             "peak_rotation_interval_minutes":120,
+             "credit_rule_deltas":{"R_NO_SHOW":-5,"R_AWAY_TIMEOUT":-2,
+             "R_CHECK_OUT":1,"R_SESSION_END":0,"R_USER_CANCEL":0}}
+            """;
 
     @Autowired
     private MockMvc mockMvc;
@@ -48,9 +60,8 @@ class SimulationHttpTest {
         jdbc.update("""
                 INSERT INTO policy_version
                     (version, params, status, effective_at, operator, reason)
-                VALUES (2, '{"grace_period_minutes":30}', 'ACTIVE', CURRENT_TIMESTAMP,
-                        'system', 'demo')
-                """);
+                VALUES (2, ?, 'ACTIVE', CURRENT_TIMESTAMP, 'system', 'demo')
+                """, FULL_POLICY);
         Map<?, ?> report = new ObjectMapper().readValue(
                 Files.readString(Path.of("../ml/artifacts/kth_30_60_simulation.json")), Map.class);
         jdbc.update("""
@@ -92,7 +103,7 @@ class SimulationHttpTest {
     }
 
     @Test
-    void otherParametersCreateFailedTask() throws Exception {
+    void unsupportedCandidateReturnsBadRequest() throws Exception {
         mockMvc.perform(post("/api/v1/admin/simulations")
                         .header("Authorization", TOKEN)
                         .contentType(MediaType.APPLICATION_JSON)
@@ -100,6 +111,35 @@ class SimulationHttpTest {
                                 {"baseline":"current",
                                  "candidate_params":{"grace_period_minutes":45},
                                  "window":{"from":"2025-05-05","to":"2025-06-02"}}
+                                """))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+    }
+
+    @Test
+    void unknownCandidateKeyReturnsBadRequest() throws Exception {
+        mockMvc.perform(post("/api/v1/admin/simulations")
+                        .header("Authorization", TOKEN)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"baseline":"current",
+                                 "candidate_params":{"grace_period_minutes":60,
+                                                      "away_timeout_minutes":20},
+                                 "window":{"from":"2025-05-05","to":"2025-06-01"}}
+                                """))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+    }
+
+    @Test
+    void validOnlineRequestWithoutLogsCreatesFailedTask() throws Exception {
+        mockMvc.perform(post("/api/v1/admin/simulations")
+                        .header("Authorization", TOKEN)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"baseline":"current",
+                                 "candidate_params":{"grace_period_minutes":60},
+                                 "window":{"from":"2025-05-05","to":"2025-06-01"}}
                                 """))
                 .andExpect(status().isAccepted())
                 .andExpect(jsonPath("$.status").value("FAILED"));
@@ -115,7 +155,7 @@ class SimulationHttpTest {
     }
 
     @Test
-    void otherParametersRunOnlineReplayWhenKthFakeLogsExist() throws Exception {
+    void supportedCandidateRunsOnlineReplayWhenKthFakeLogsExist() throws Exception {
         jdbc.update("""
                 INSERT INTO simulation_history_log
                     (slot_start, zone_id, capacity, occupied, sample_count, source)
@@ -128,8 +168,8 @@ class SimulationHttpTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {"baseline":"current",
-                                 "candidate_params":{"grace_period_minutes":45},
-                                 "window":{"from":"2025-05-05","to":"2025-06-02"}}
+                                 "candidate_params":{"grace_period_minutes":60},
+                                 "window":{"from":"2025-05-05","to":"2025-06-01"}}
                                 """))
                 .andExpect(status().isAccepted())
                 .andExpect(jsonPath("$.status").value("DONE"));
@@ -142,6 +182,7 @@ class SimulationHttpTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("DONE"))
                 .andExpect(jsonPath("$.results.length()").value(4))
-                .andExpect(jsonPath("$.direction_only").value(true));
+                .andExpect(jsonPath("$.direction_only").value(true))
+                .andExpect(jsonPath("$.results[1].delta").value(lessThan(0.0)));
     }
 }

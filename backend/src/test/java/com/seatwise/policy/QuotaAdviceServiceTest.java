@@ -2,18 +2,23 @@ package com.seatwise.policy;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import com.seatwise.common.ProblemException;
 import com.seatwise.ops.FeatureFlagService;
 import com.seatwise.prediction.ModelGatePolicy;
 import com.seatwise.prediction.ModelRepository;
+import java.sql.Timestamp;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import tools.jackson.databind.ObjectMapper;
@@ -75,23 +80,40 @@ class QuotaAdviceServiceTest {
                 CREATE TABLE v_prediction_zone_capacity (
                     zone_id VARCHAR(32) PRIMARY KEY, active_seat_count INT NOT NULL)
                 """);
+        for (int index = 0; index < 4; index++) {
+            LocalDateTime slot = LocalDateTime.of(2026, 1, 1, 10, 0)
+                    .plusMinutes(30L * index);
+            jdbc.update("""
+                    INSERT INTO waste_estimate
+                        (zone_id, slot_start, duration_minutes, model_version, feature_as_of,
+                         expected_waste_seat_minutes, coverage)
+                    VALUES ('z1', ?, 30, 'd3-test', ?, 120.0, 0.99)
+                    """, Timestamp.valueOf(slot), Timestamp.valueOf(slot.minusMinutes(30)));
+            jdbc.update("""
+                    INSERT INTO occupancy_prediction
+                        (zone_id, slot_start, duration_minutes, model_version, feature_as_of,
+                         band, p90, coverage)
+                    VALUES ('z1', ?, 30, 'd1-test', ?, 'HIGH', 0.5, 0.99)
+                    """, Timestamp.valueOf(slot), Timestamp.valueOf(slot.minusMinutes(30)));
+        }
         jdbc.update("""
                 INSERT INTO waste_estimate
                     (zone_id, slot_start, duration_minutes, model_version, feature_as_of,
                      expected_waste_seat_minutes, coverage)
-                VALUES ('z1', TIMESTAMP '2026-01-01 10:00:00', 30, 'd3-test',
-                        TIMESTAMP '2026-01-01 09:30:00', 600.0, 0.99)
+                VALUES ('z1', TIMESTAMP '2026-01-01 12:00:00', 30, 'd3-test',
+                        TIMESTAMP '2026-01-01 11:30:00', 600.0, 0.50)
                 """);
         jdbc.update("""
                 INSERT INTO occupancy_prediction
                     (zone_id, slot_start, duration_minutes, model_version, feature_as_of,
                      band, p90, coverage)
-                VALUES ('z1', TIMESTAMP '2026-01-01 10:00:00', 30, 'd1-test',
-                        TIMESTAMP '2026-01-01 09:30:00', 'HIGH', 0.5, 0.99)
+                VALUES ('z1', TIMESTAMP '2026-01-01 12:00:00', 30, 'd1-test',
+                        TIMESTAMP '2026-01-01 11:30:00', 'HIGH', 0.5, 0.99)
                 """);
         jdbc.update("INSERT INTO v_prediction_zone_capacity VALUES ('z1', 100)");
 
         FeatureFlagService flags = mock(FeatureFlagService.class);
+        when(flags.enabled("prediction")).thenReturn(true);
         when(flags.enabled("oversell")).thenReturn(false);
         ObjectMapper mapper = new ObjectMapper();
         QuotaAdviceService service = new QuotaAdviceService(jdbc, new PolicyRepository(jdbc),
@@ -107,8 +129,18 @@ class QuotaAdviceServiceTest {
         assertEquals(1, items.size());
         Map<?, ?> item = (Map<?, ?>) items.get(0);
         assertTrue((Boolean) item.get("assumption_only"));
-        assertEquals(5, item.get("suggested_extra_seats"));
-        assertEquals(0.05, item.get("suggested_oversell_ratio"));
+        assertEquals(4, ((Number) item.get("slot_count")).intValue());
+        assertEquals(4, item.get("suggested_extra_seats"));
+        assertEquals(0.04, item.get("suggested_oversell_ratio"));
+        assertEquals(0.99, item.get("waste_coverage"));
         assertFalse((Boolean) advice.get("feature_flag_oversell"));
+        ProblemException invalidWindow = assertThrows(ProblemException.class,
+                () -> service.advice(LocalDate.of(2026, 1, 2), LocalDate.of(2026, 1, 1)));
+        assertEquals(HttpStatus.BAD_REQUEST, invalidWindow.status());
+
+        when(flags.enabled("prediction")).thenReturn(false);
+        Map<String, Object> disabled = service.advice(
+                LocalDate.of(2026, 1, 1), LocalDate.of(2026, 1, 2));
+        assertTrue(((List<?>) disabled.get("items")).isEmpty());
     }
 }
