@@ -72,5 +72,5 @@ test('仅强制释放展示管理员理由，普通释放不显示空标签', as
   expect(reason.closest('article')?.textContent).toContain('E-01')
   const cancelledCard = screen.getByRole('heading', { name: '东区 · E-02' }).closest('article')!
   expect(within(cancelledCard).queryByText(/管理员强制释放/)).toBeNull()
-  expect(within(cancelledCard).queryByText('查看释放来源')).toBeTruthy()
+  expect(within(cancelledCard).queryByText('查看结束原因')).toBeTruthy()
 })

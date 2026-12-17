@@ -14,6 +14,7 @@ import SeatLayoutPicker from './SeatLayoutPicker'
 type Seat = components['schemas']['Seat']
 type SeatAlternative = components['schemas']['SeatAlternative']
 type Booking = components['schemas']['Booking']
+type WaitlistEntry = components['schemas']['WaitlistEntry']
 type Search = { zoneId: string; zoneName: string; start: string; duration: number }
 const times = Array.from({ length: 48 }, (_, index) => `${String(Math.floor(index / 2)).padStart(2, '0')}:${index % 2 ? '30' : '00'}`)
 
@@ -43,7 +44,9 @@ export default function SeatBookingPage() {
   const [booking, setBooking] = useState<Booking>()
   const [validation, setValidation] = useState('')
   const [revision, setRevision] = useState(0)
+  const [waitEntry, setWaitEntry] = useState<WaitlistEntry>()
   const write = useWrite()
+  const waitWrite = useWrite()
   const policy = useQuery(loadPolicy, revision)
   const params = 'data' in policy && (!booking || booking.policy_version === policy.data.policy_version) ? policy.data.public_params : undefined
   const grace = params?.grace_period_minutes
@@ -62,13 +65,17 @@ export default function SeatBookingPage() {
   const selectedZone = availableZones.find((zone) => zone.id === zoneId) ?? availableZones[0]
   const problem = write.error instanceof ApiError ? write.error.problem : undefined
   const expiredSlot = problem?.violations?.some((item) => item.code === 'SLOT_EXPIRED')
+  const noAvailableSeats = Boolean(search && 'data' in map && map.data && map.data.seats.length > 0
+    && map.data.seats.every((item) => item.status !== 'AVAILABLE'))
 
   function edited() {
     setSearch(undefined)
     setSeat(undefined)
     setBooking(undefined)
+    setWaitEntry(undefined)
     setValidation('')
     write.edited()
+    waitWrite.edited()
   }
 
   function findSeats(event: FormEvent<HTMLFormElement>) {
@@ -85,6 +92,8 @@ export default function SeatBookingPage() {
     setValidation('')
     setSeat(undefined)
     setBooking(undefined)
+    setWaitEntry(undefined)
+    waitWrite.edited()
     setSearch((previous) => previous && previous.zoneId === selectedZone.id && previous.start === start && previous.duration === minutes
       ? previous : { zoneId: selectedZone.id, zoneName: selectedZone.name, start, duration: minutes })
     setRevision((value) => value + 1)
@@ -117,6 +126,17 @@ export default function SeatBookingPage() {
     setDuration(String(minutes))
     setSearch({ zoneId: item.zone.id, zoneName: item.zone.name, start: item.slot.start, duration: minutes })
     setRevision((value) => value + 1)
+  }
+
+  async function joinWaitlist() {
+    if (!search || waitWrite.pending) return
+    if (Date.parse(search.start) < Date.now()) return setValidation('候补时段已开始，请选择之后的时段。')
+    setValidation('')
+    setWaitEntry(undefined)
+    const created = await waitWrite.run((idempotencyKey, signal) => apiPost('/waitlist', {
+      zone_id: search.zoneId, slot_start: search.start, duration_minutes: search.duration,
+    }, { ...authOptions(signal), idempotencyKey }))
+    if (created) setWaitEntry(created)
   }
 
   async function confirm() {
@@ -190,6 +210,13 @@ export default function SeatBookingPage() {
             </ul>} />
             {seat && !currentSeat && !booking && <p className="sw-error" role="alert">所选座位已不可用，请重新查看座位或选择其他座位。</p>}
           </>}
+      {noAvailableSeats && !booking && <div className="mt-4 rounded-xl border p-4">
+        {waitEntry ? <p role="status" className="text-sm">已加入候补，有座位释放时会按信用优先顺序通知你。<Link className="sw-link ml-1" to="/student/bookings">查看我的候补</Link></p> : <>
+          <p className="text-sm text-heading">该时段没有可预约座位，可以加入候补；有座位释放时，将按信用优先顺序补位。</p>
+          <button type="button" className="sw-button mt-3" disabled={waitWrite.pending} onClick={joinWaitlist}>{waitWrite.pending ? '正在加入候补…' : '加入候补'}</button>
+          <RequestError error={waitWrite.error} />
+        </>}
+      </div>}
     </section>
     {currentSeat && search && !booking && <section className="sw-card sw-confirm" aria-labelledby="confirm-booking">
       <h2 className="sw-step" id="confirm-booking"><span className="sw-step-number" aria-hidden="true">3</span>确认预约信息</h2>

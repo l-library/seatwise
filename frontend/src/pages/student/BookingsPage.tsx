@@ -8,6 +8,7 @@ import Pagination from '../Pagination'
 import RequestError from '../RequestError'
 import { useQuery, useWrite } from '../requestState'
 import { displayClock, displayDate } from '../time'
+import WaitlistSection from './WaitlistSection'
 
 type Booking = components['schemas']['Booking']
 type Action = 'check-in' | 'away' | 'return' | 'release' | 'cancel'
@@ -61,10 +62,9 @@ function BookingCard({ initial, clock }: { initial: Booking; clock: number }) {
     {booking.check_in_deadline && booking.state === 'PENDING_CHECKIN' && <p className="flex w-fit items-center gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900"><AlertTriangle aria-hidden="true" size={18} className="shrink-0" />签到窗口：{displayClock(booking.slot.start)} – {displayDate(booking.slot.start) !== displayDate(booking.check_in_deadline) && '次日 '}{displayClock(booking.check_in_deadline)}（逾期未签到将自动释放并按爽约规则计分）</p>}
     {booking.release_reason && <p className="sw-muted text-sm">管理员强制释放：{booking.release_reason}</p>}
     {booking.settle_reason && <details className="rounded-lg bg-code p-3 text-sm">
-      <summary>查看释放来源</summary>
+      <summary>查看结束原因</summary>
       <div className="mt-2 space-y-1">
         <p>{settle[booking.settle_reason] ?? '已释放'}</p>
-        <p>政策版本：{booking.policy_version}</p>
         <p><Link className="sw-link" to="/student/credit">查看信用记录与计分依据</Link></p>
       </div>
     </details>}
@@ -108,12 +108,12 @@ export default function BookingsPage() {
       <h2 className="sw-title">我的预约</h2>
       {!result.loading && 'data' in result && <p className="sw-muted text-xs">共 {result.data.total} 条 · 本页 {result.data.items.length} 条</p>}
     </div>
-    <p className="sw-muted text-xs">所有时段均为北京时间（UTC+8）。</p>
     {result.loading ? <p role="status">正在读取预约…</p> : 'error' in result ?
       <RequestError error={result.error} retry={() => setRevision((value) => value + 1)} /> : <>
         {result.data.items.length === 0 && <p className="sw-card py-10 text-center">暂无预约。<Link className="sw-link" to="/student">去找座</Link></p>}
         {result.data.items.map((booking) => <BookingCard key={booking.id} initial={booking} clock={clock} />)}
         <Pagination {...result.data} change={setPage} />
       </>}
+    <WaitlistSection onBookingsChanged={() => setRevision((value) => value + 1)} />
   </section>
 }

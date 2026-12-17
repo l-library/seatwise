@@ -54,6 +54,7 @@ export default function PageFrame({ title, links = [], children }: {
       </header>
       <main id="main-content" tabIndex={-1} className="mx-auto max-w-288 space-y-5 px-3 py-4 sm:space-y-6 sm:px-4 sm:py-8">
         {children}
+        <p className="text-right text-xs sw-muted">北京时间</p>
       </main>
     </div>
   )

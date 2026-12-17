@@ -66,7 +66,7 @@ test('三次点击预约，单击打开我的预约，座位码签到和主动�
   await card.findByText('使用中')
   fireEvent.click(card.getByRole('button', { name: '主动离座' }))
   await card.findByText('已结束')
-  fireEvent.click(card.getByText('查看释放来源'))
+  fireEvent.click(card.getByText('查看结束原因'))
   expect(card.getByText('本人主动离座').closest('details')?.open).toBe(true)
   expect(card.queryByText(/CHECK_OUT/)).toBeNull()
 })
@@ -316,7 +316,7 @@ test('历史首次结果不可恢复只提示核对，不自动换键或伪造�
   fireEvent.click(find)
   fireEvent.click(await screen.findByRole('button', { name: 'E-01 · 可约' }))
   fireEvent.click(screen.getByRole('button', { name: '确认预约' }))
-  expect(await screen.findByText('原操作可能已发生，请先核对原操作结果或联系管理员，不要重复提交。')).toBeTruthy()
+  expect(await screen.findByText('请查看对应记录确认操作结果，或联系管理员协助查询。')).toBeTruthy()
   expect(screen.getByText('暂时无法确认原操作结果。')).toBeTruthy()
   expect(screen.queryByRole('heading', { name: '预约已提交' })).toBeNull()
   expect(screen.queryByText(/HTTP|IDEMPOTENCY_RESULT_UNAVAILABLE|legacy-secret|后重试|后再操作/)).toBeNull()
@@ -438,6 +438,40 @@ test.each([[true, -7, 12], [false, 0, 12], [true, 3, 12], [true, -9, 13]] as con
   expect(screen.queryByText(/扣分|扣减信用分/)).toBeNull()
 })
 
+
+test('满员时可加入候补，提交当前区域时段并显示结果入口', async () => {
+  vi.setSystemTime(new Date('2030-03-29T09:50:00+08:00'))
+  vi.stubEnv('VITE_SEATWISE_MOCK', 'false')
+  writeSession({ access_token: 'waitlist-join', role: 'STUDENT', expires_at: '2030-03-29T12:00:00+08:00', user: { id: 'student', display_name: '学生', credit_score: 100 } })
+  let joins = 0
+  vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+    if (url === '/api/v1/policies/current') return Response.json({ type: 'about:blank', status: 503, code: 'SERVICE_UNAVAILABLE', title: '暂不可用' }, { status: 503 })
+    if (url.startsWith('/api/v1/zones?')) return Response.json({ items: [{ id: 'east', name: '东区' }] })
+    if (url.startsWith('/api/v1/zones/east/seats')) return Response.json({
+      zone: { id: 'east', name: '东区' },
+      slot: { start: '2030-03-29T10:00:00+08:00', end: '2030-03-29T11:00:00+08:00' }, quota: 1,
+      seats: [{ id: 'e1', label: 'E-01', status: 'BOOKED' }],
+    })
+    if (url === '/api/v1/waitlist' && init?.method === 'POST') {
+      joins++
+      expect(new Headers(init.headers).get('Idempotency-Key')).toBeTruthy()
+      expect(JSON.parse(String(init.body))).toMatchObject({ zone_id: 'east', duration_minutes: 60 })
+      return Response.json({
+        id: 'wl_new', zone: { id: 'east', name: '东区' },
+        slot: { start: '2030-03-29T10:00:00+08:00', end: '2030-03-29T11:00:00+08:00' }, priority: 1,
+        enqueued_at: '2030-03-29T09:50:00+08:00', status: 'WAITING',
+      })
+    }
+    throw new Error(`unexpected ${init?.method} ${url}`)
+  })
+  renderStudent()
+  fireEvent.click(await screen.findByRole('button', { name: '查看座位' }))
+  fireEvent.click(await screen.findByRole('button', { name: '加入候补' }))
+  expect(await screen.findByText(/已加入候补，有座位释放时会按信用优先顺序通知你。/)).toBeTruthy()
+  expect(screen.getByRole('link', { name: '查看我的候补' }).getAttribute('href')).toBe('/student/bookings')
+  expect(joins).toBe(1)
+  expect(screen.queryByRole('button', { name: '加入候补' })).toBeNull()
+})
 
 test('确认页在策略加载和失败时不编造宽限期与分值', async () => {
   vi.setSystemTime(new Date('2030-03-29T09:50:00+08:00'))

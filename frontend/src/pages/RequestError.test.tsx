@@ -68,10 +68,19 @@ test('学生遇到未知错误码时使用通用中文兜底，不泄露英文 d
 
 test('无服务端原因时仍提供可执行的重试建议', () => {
   render(<MemoryRouter><RequestError error={new Error('Network error')} /></MemoryRouter>)
-  expect(screen.getByText('请求未完成。请检查服务连接后重试。')).toBeTruthy()
+  expect(screen.getByText('请求未完成，请重试。')).toBeTruthy()
   expect(screen.queryByText('Network error')).toBeNull()
 })
 
+
+test.each(['ADMIN', 'OPERATOR'] as const)('业务校验错误给出具体操作，网络诊断不进入正文：%s', (role) => {
+  writeSession({ role, access_token: 'token', expires_at: new Date(Date.now() + 3_600_000).toISOString(), user: { id: 'staff', display_name: '用户', credit_score: 100 } })
+  const view = render(<MemoryRouter><RequestError error={new Error('模拟结果不完整，请重新计算。')} /></MemoryRouter>)
+  expect(screen.getByText('模拟结果不完整，请重新计算。')).toBeTruthy()
+  view.rerender(<MemoryRouter><RequestError error={new TypeError('Failed to fetch')} /></MemoryRouter>)
+  expect(screen.getByText('请求未完成。请稍后重试。')).toBeTruthy()
+  expect(screen.getByRole('alert').querySelector('p')?.textContent).not.toContain('Failed to fetch')
+})
 
 test('429 无可用原因时不暴露 HTTP 诊断，保留手动重试', () => {
   let retries = 0
@@ -88,7 +97,7 @@ test.each([undefined, 'STUDENT', 'ADMIN', 'OPERATOR'] as const)('历史首次结
   render(<MemoryRouter><RequestError error={new ApiError({ status: 409, title: '原操作结果不可恢复', code: 'IDEMPOTENCY_RESULT_UNAVAILABLE', detail: '历史首次结果无法恢复。', trace_id: 'legacy-secret' })} retry={() => { retries++ }} /></MemoryRouter>)
   if (role === 'ADMIN' || role === 'OPERATOR') expect(screen.getByText('历史首次结果无法恢复。')).toBeTruthy()
   else expect(screen.getByText('暂时无法确认原操作结果。')).toBeTruthy()
-  expect(screen.getByText('原操作可能已发生，请先核对原操作结果或联系管理员，不要重复提交。')).toBeTruthy()
+  expect(screen.getByText('请查看对应记录确认操作结果，或联系管理员协助查询。')).toBeTruthy()
   expect(screen.queryByRole('button', { name: '重试' })).toBeNull()
   expect(screen.queryByText(/后重试|后再操作/)).toBeNull()
   expect(retries).toBe(0)
@@ -99,7 +108,7 @@ test.each([undefined, 'STUDENT', 'ADMIN', 'OPERATOR'] as const)('历史首次结
 test('历史结果不可恢复且没有 detail 时不泄露工程标题或建议重复提交', () => {
   render(<MemoryRouter><RequestError error={new ApiError({ status: 409, title: 'IDEMPOTENCY_RESULT_UNAVAILABLE', code: 'IDEMPOTENCY_RESULT_UNAVAILABLE' })} /></MemoryRouter>)
   expect(screen.getByText('暂时无法确认原操作结果。')).toBeTruthy()
-  expect(screen.getByText('原操作可能已发生，请先核对原操作结果或联系管理员，不要重复提交。')).toBeTruthy()
+  expect(screen.getByText('请查看对应记录确认操作结果，或联系管理员协助查询。')).toBeTruthy()
   expect(screen.queryByText(/IDEMPOTENCY_RESULT_UNAVAILABLE|重试|后再操作/)).toBeNull()
 })
 
