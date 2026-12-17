@@ -13,3 +13,17 @@ export const appealReasons: Record<components['schemas']['AppealReasonType'], st
 export const appealStatuses: Record<components['schemas']['AppealStatus'], string> = {
   OPEN: '待处理', REVERSED: '已纠正', REJECTED: '已驳回',
 }
+
+export function appealNumber(id: string) {
+  return /^ap_([1-9]\d*)$/.exec(id)?.[1]
+}
+
+export function appealLabel(id: string) {
+  const number = appealNumber(id)
+  return number ? `申诉 #${number}` : '申诉记录'
+}
+
+export function appealDetailLabel(id: string) {
+  const number = appealNumber(id)
+  return number ? `处理详情 #${number}` : '处理详情'
+}

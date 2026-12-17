@@ -3,7 +3,7 @@ import { newIdempotencyKey } from '../api/idempotency'
 
 type Query<T> = { loading: true } | { loading: false; data: T } | { loading: false; error: unknown }
 
-export function useQuery<T>(load: (signal: AbortSignal) => Promise<T>, revision = 0): Query<T> {
+export function useQuery<T>(load: (signal: AbortSignal) => Promise<T>, revision = 0, retainData = false): Query<T> {
   const [result, setResult] = useState<{ load: typeof load; revision: number; query: Query<T> }>()
   useEffect(() => {
     const controller = new AbortController()
@@ -16,7 +16,9 @@ export function useQuery<T>(load: (signal: AbortSignal) => Promise<T>, revision 
     )
     return () => controller.abort()
   }, [load, revision])
-  return result?.load === load && result.revision === revision ? result.query : { loading: true }
+  if (result?.load === load && result.revision === revision) return result.query
+  return retainData && result?.load === load && !result.query.loading && 'data' in result.query
+    ? result.query : { loading: true }
 }
 
 export function useWrite() {

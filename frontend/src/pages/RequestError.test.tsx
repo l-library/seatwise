@@ -46,6 +46,22 @@ test.each([undefined, 'STUDENT', 'ADMIN', 'OPERATOR'] as const)('错误原因直
   }
 })
 
+test('技术信息中的申诉编号使用短号，无法解析时使用中文兜底且不泄露内部 ID', () => {
+  writeSession({ role: 'OPERATOR', access_token: 'token', expires_at: new Date(Date.now() + 3_600_000).toISOString(), user: { id: 'operator', display_name: '运维', credit_score: 100 } })
+  const makeError = (appealId: string) => new ApiError({ status: 409, title: '重复申诉', code: 'APPEAL_ALREADY_OPEN',
+    detail: '该扣分记录已有待处理申诉。', trace_id: 'trace-appeal',
+    problem: { type: 'about:blank', title: '重复申诉', status: 409, code: 'APPEAL_ALREADY_OPEN',
+      detail: '该扣分记录已有待处理申诉。', trace_id: 'trace-appeal', appeal_id: appealId } })
+  const view = render(<MemoryRouter><RequestError error={makeError('ap_7')} /></MemoryRouter>)
+  fireEvent.click(screen.getByText('技术信息'))
+  expect(screen.getByText('已有申诉：申诉 #7')).toBeTruthy()
+  expect(view.container.textContent).not.toContain('ap_7')
+
+  view.rerender(<MemoryRouter><RequestError error={makeError('ap_custom')} /></MemoryRouter>)
+  expect(screen.getByText('已有申诉：申诉记录')).toBeTruthy()
+  expect(view.container.textContent).not.toContain('ap_custom')
+})
+
 test.each([
   ['SEAT_TAKEN', 409, '该座位已被占用，请选择备选座位或重新选座。'],
   ['SEAT_CODE_INVALID', 409, '座位码不正确，请核对现场座位码后重新输入。'],

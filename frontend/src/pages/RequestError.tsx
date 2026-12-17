@@ -1,6 +1,7 @@
 import { Link, useLocation } from 'react-router'
 import { ApiError } from '../api/client'
 import { useSession } from '../auth/session'
+import { appealLabel } from './appealLabels'
 
 const studentMessages: Record<string, string> = {
   VALIDATION_FAILED: '提交的信息不完整或格式不正确，请核对后重试。',
@@ -77,7 +78,7 @@ export default function RequestError({ error, retry }: { error: unknown; retry?:
         {api && <p>HTTP {api.status}{api.code ? ` · ${api.code}` : ''}</p>}
         {!api && error instanceof Error && <p>{error.message}</p>}
         {problem?.current_state && <p>当前状态：{problem.current_state}</p>}
-        {problem?.appeal_id && <p>已有申诉：{problem.appeal_id}</p>}
+        {problem?.appeal_id && <p>已有申诉：{appealLabel(problem.appeal_id)}</p>}
         {api?.trace_id && <p>追踪编号：{api.trace_id}</p>}
       </details>}
       {api?.status === 401

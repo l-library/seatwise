@@ -23,6 +23,15 @@ const loadCurrent = (signal: AbortSignal) => apiGet('/policies/current', authOpt
 const loadRules = (signal: AbortSignal) => apiGet('/credit/rules', authOptions(signal))
 const statusLabel = { ACTIVE: '生效中', DRAFT: '草稿', RETIRED: '已停用' }
 const integer = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value)
+const formatValue = (value: number | undefined, unit: string) => value === undefined ? '未配置' : `${value} ${unit}`
+const formatPercent = (value: number | undefined) => value === undefined ? '未配置' : `${Number((value * 100).toFixed(2))}%`
+const sectionLinks = [
+  { id: 'policy-booking', title: '预约与签到规则' },
+  { id: 'policy-duration', title: '预约时长与候补' },
+  { id: 'policy-credit', title: '信用优先预约' },
+  { id: 'policy-scoring', title: '计分规则' },
+  { id: 'policy-draft', title: '草稿与保存' },
+] as const
 
 function PolicyForm({ policy, params: initialParams, rules, saved }: { policy: Policy; params: Params; rules: Rule[]; saved: (version: number) => void }) {
   const [tierRows, setTierRows] = useState(() => (initialParams.credit_priority_tiers ?? []).map((tier) => ({ id: crypto.randomUUID(), ...tier })))
@@ -68,36 +77,97 @@ function PolicyForm({ policy, params: initialParams, rules, saved }: { policy: P
     const draft = await write.run((idempotencyKey, signal) => apiPost('/policies', { params, reason }, { ...authOptions(signal), idempotencyKey }))
     if (draft) saved(draft.policy_version)
   }
+  const summaryItems = [
+    { label: '签到宽限期', value: formatValue(initialParams.grace_period_minutes, '分钟') },
+    { label: '最低信用分', value: formatValue(initialParams.credit_threshold, '分') },
+    { label: '超额比例上限', value: formatPercent(initialParams.oversell_ratio_max) },
+    { label: '单次上限', value: formatValue(initialParams.max_booking_minutes?.single, '分钟') },
+    { label: '当日上限', value: formatValue(initialParams.max_booking_minutes?.daily, '分钟') },
+  ]
+  const renderNumericField = (key: (typeof numericFields)[number]['key']) => {
+    const field = numericFields.find((item) => item.key === key)
+    if (!field) return null
+    return <div key={field.key}><label className="sw-field">{field.label}
+      <input name={field.key} type="number" defaultValue={field.key === 'oversell_ratio_max' ? (initialParams[field.key] ?? 0) * 100 : initialParams[field.key]} required min={'min' in field ? field.min : undefined}
+        max={'max' in field ? field.max : undefined} step={'step' in field ? field.step : 1} aria-describedby={`hint-${field.key}`} /></label>
+      <p id={`hint-${field.key}`} className="sw-muted text-xs">{field.help}</p></div>
+  }
   return <form className="sw-card" onSubmit={submit} onChange={edit}>
     <h3 className="font-semibold text-heading">从生效版本 {policy.policy_version} 新建草稿</h3>
-    <fieldset className="space-y-4" disabled={write.pending}>
-      <div className="grid gap-2 sm:grid-cols-2">
-        {numericFields.map((field) => <div key={field.key}><label className="sw-field">{field.label}
-          <input name={field.key} type="number" defaultValue={field.key === 'oversell_ratio_max' ? (initialParams[field.key] ?? 0) * 100 : initialParams[field.key]} required min={'min' in field ? field.min : undefined}
-            max={'max' in field ? field.max : undefined} step={'step' in field ? field.step : 1} aria-describedby={`hint-${field.key}`} /></label>
-          <p id={`hint-${field.key}`} className="sw-muted text-xs">{field.help}</p></div>)}
-        <label className="sw-field">单次时长上限（分钟）<input name="single" type="number" min="30" step="30" required defaultValue={initialParams.max_booking_minutes?.single} /></label>
-        <label className="sw-field">当日时长上限（分钟）<input name="daily" type="number" min="30" step="30" required defaultValue={initialParams.max_booking_minutes?.daily} /></label>
-      </div>
-      <fieldset className="space-y-2 rounded-lg border border-line p-3">
-        <legend>信用优先预约</legend>
-        <p className="sw-muted text-sm">例如信用达到95分，可提前72小时预约。</p>
-        {tierRows.map(({ id, min_score, advance_booking_hours }, index) => <div key={id} className="grid gap-2 sm:grid-cols-3">
-          <label className="sw-field">第 {index + 1} 档：信用达到（分）<input name={`score-${id}`} type="number" min="0" max="100" required step="1" defaultValue={min_score} /></label>
-          <label className="sw-field">第 {index + 1} 档：可提前预约（小时）<input name={`hours-${id}`} type="number" min="0" required step="1" defaultValue={advance_booking_hours} /></label>
-          <button className="sw-button w-fit self-end" type="button" onClick={() => { setTierRows((rows) => rows.filter((row) => row.id !== id)); edit() }}>移除第 {index + 1} 档</button>
-        </div>)}
-        <button className="sw-button" type="button" onClick={() => { setTierRows((rows) => [...rows, { id: crypto.randomUUID(), min_score: 0, advance_booking_hours: 0 }]); edit() }}>添加优先级</button>
+    <fieldset className="space-y-5" disabled={write.pending}>
+      <section aria-labelledby="policy-summary-title" className="space-y-3">
+        <div className="space-y-1">
+          <h3 id="policy-summary-title" className="font-semibold text-heading">当前生效设置</h3>
+          <p className="sw-muted text-sm">当前生效版本 {policy.policy_version} 的关键参数；下方可按分组一次性调整草稿。</p>
+        </div>
+        <dl className="grid gap-2 sm:grid-cols-2 lg:grid-cols-5">
+          {summaryItems.map((item) => <div key={item.label} className="rounded-lg border border-line px-3 py-2">
+            <dt className="sw-muted text-xs">{item.label}</dt>
+            <dd className="mt-0.5 font-semibold text-heading">{item.value}</dd>
+          </div>)}
+        </dl>
+        <nav aria-label="政策表单导航" className="flex flex-wrap gap-x-4 gap-y-2 border-t border-line pt-3">
+          {sectionLinks.map((section) => <a key={section.id} href={`#${section.id}`} className="sw-link text-sm">{section.title}</a>)}
+        </nav>
+      </section>
+      <fieldset id="policy-booking" aria-labelledby="policy-booking-title" className="space-y-3 rounded-lg border border-line p-3">
+        <div className="space-y-1">
+          <h3 id="policy-booking-title" className="font-semibold text-heading">预约与签到规则</h3>
+          <p className="sw-muted text-sm">设置签到宽限期，以及高峰期座位轮换的间隔。</p>
+        </div>
+        <div className="grid gap-3 sm:grid-cols-2">
+          {renderNumericField('grace_period_minutes')}
+          {renderNumericField('peak_rotation_interval_minutes')}
+        </div>
       </fieldset>
-      <fieldset className="space-y-2 rounded-lg border border-line p-3">
-        <legend>计分规则</legend>
+      <fieldset id="policy-duration" aria-labelledby="policy-duration-title" className="space-y-3 rounded-lg border border-line p-3">
+        <div className="space-y-1">
+          <h3 id="policy-duration-title" className="font-semibold text-heading">预约时长与候补</h3>
+          <p className="sw-muted text-sm">设置单次和当日时长上限、超额预约比例，以及候补队列容量与确认时限。</p>
+        </div>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <label className="sw-field">单次时长上限（分钟）<input name="single" type="number" min="30" step="30" required defaultValue={initialParams.max_booking_minutes?.single} /></label>
+          <label className="sw-field">当日时长上限（分钟）<input name="daily" type="number" min="30" step="30" required defaultValue={initialParams.max_booking_minutes?.daily} /></label>
+          {renderNumericField('oversell_ratio_max')}
+          {renderNumericField('waitlist_capacity_per_slot')}
+          {renderNumericField('waitlist_confirm_timeout_minutes')}
+        </div>
+      </fieldset>
+      <fieldset id="policy-credit" aria-labelledby="policy-credit-title" className="space-y-3 rounded-lg border border-line p-3">
+        <div className="space-y-1">
+          <h3 id="policy-credit-title" className="font-semibold text-heading">信用优先预约</h3>
+          <p className="sw-muted text-sm">设置预约所需最低信用分；信用达到档位门槛后可提前预约对应小时数。</p>
+        </div>
+        <div className="grid gap-3 sm:grid-cols-2">
+          {renderNumericField('credit_threshold')}
+        </div>
+        <div className="space-y-2 border-t border-line pt-3">
+          <p className="sw-muted text-sm">例如信用达到95分，可提前72小时预约。</p>
+          {tierRows.map(({ id, min_score, advance_booking_hours }, index) => <div key={id} className="grid gap-2 sm:grid-cols-3">
+            <label className="sw-field">第 {index + 1} 档：信用达到（分）<input name={`score-${id}`} type="number" min="0" max="100" required step="1" defaultValue={min_score} /></label>
+            <label className="sw-field">第 {index + 1} 档：可提前预约（小时）<input name={`hours-${id}`} type="number" min="0" required step="1" defaultValue={advance_booking_hours} /></label>
+            <button className="sw-button w-fit self-end" type="button" onClick={() => { setTierRows((rows) => rows.filter((row) => row.id !== id)); edit() }}>移除第 {index + 1} 档</button>
+          </div>)}
+          <button className="sw-button" type="button" onClick={() => { setTierRows((rows) => [...rows, { id: crypto.randomUUID(), min_score: 0, advance_booking_hours: 0 }]); edit() }}>添加优先级</button>
+        </div>
+      </fieldset>
+      <fieldset id="policy-scoring" aria-labelledby="policy-scoring-title" className="space-y-3 rounded-lg border border-line p-3">
+        <div className="space-y-1">
+          <h3 id="policy-scoring-title" className="font-semibold text-heading">计分规则</h3>
+          <p className="sw-muted text-sm">负数扣分，正数加分，0 表示不计分。</p>
+        </div>
         {!rules.length && <p>服务未返回可配置计分规则。</p>}
-        <p className="sw-muted text-sm">负数扣分，正数加分，0表示不计分。</p>
         {rules.map((rule, index) => <label className="sw-field" key={rule.code}>{rule.description}（分）
           <input name={`rule-${index}`} type="number" step="1" required defaultValue={rule.delta} /></label>)}
       </fieldset>
-      <label className="sw-field">草稿变更理由<input name="reason" required /></label>
-      <button className="sw-primary">{write.pending ? '保存中…' : '保存为草稿'}</button>
+      <fieldset id="policy-draft" aria-labelledby="policy-draft-title" className="space-y-3 rounded-lg border border-line p-3">
+        <div className="space-y-1">
+          <h3 id="policy-draft-title" className="font-semibold text-heading">草稿与保存</h3>
+          <p className="sw-muted text-sm">所有调整一次性保存为草稿；草稿需激活后才会生效。</p>
+        </div>
+        <label className="sw-field">草稿变更理由<input name="reason" required /></label>
+        <button className="sw-primary">{write.pending ? '保存中…' : '保存为草稿'}</button>
+      </fieldset>
     </fieldset>
     {validation && <p className="sw-error" role="alert">{validation}</p>}
     <RequestError error={write.error} />
@@ -159,8 +229,13 @@ export default function PolicyPage() {
       <h3 className="font-semibold text-heading">政策版本</h3>
       {versions.loading ? <p role="status">正在读取版本…</p> : 'error' in versions ? <RequestError error={versions.error} retry={reload} /> : <>
         {!versions.data.items.length && <p>暂无版本。</p>}
-        <ul className="space-y-2">{versions.data.items.map((item) => <li className="flex flex-wrap items-center gap-2 border-t border-line pt-2" key={item.policy_version}>
-          <span>版本 {item.policy_version} · {statusLabel[item.status]}{item.effective_at && ` · ${displayTime(item.effective_at)}`}{item.reason && ` · ${item.reason}`}</span>
+        <ul className="space-y-2">{versions.data.items.map((item) => <li className="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-2" key={item.policy_version}>
+          <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+            <span className="font-medium text-heading">版本 {item.policy_version}</span>
+            <span className="text-sm">状态：{statusLabel[item.status]}</span>
+            {item.effective_at && <span className="sw-muted text-sm">生效时间：{displayTime(item.effective_at)}</span>}
+            {item.reason && <span className="sw-muted text-sm">变更理由：{item.reason}</span>}
+          </div>
           {item.status !== 'ACTIVE' && <button type="button" className="sw-button" aria-pressed={version === item.policy_version} onClick={() => setVersion(item.policy_version)}>
             {item.status === 'DRAFT' ? '激活' : '回滚到'}版本 {item.policy_version}</button>}
         </li>)}</ul>

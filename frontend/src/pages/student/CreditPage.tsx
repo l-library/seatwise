@@ -4,7 +4,7 @@ import { apiGet, apiPost } from '../../api/client'
 import type { components } from '../../api/schema'
 import { authOptions } from '../../auth/session'
 import AppealLookup from '../AppealLookup'
-import { appealReasons, appealStatuses, creditReasons } from '../appealLabels'
+import { appealLabel, appealReasons, appealStatuses, creditReasons } from '../appealLabels'
 import Pagination from '../Pagination'
 import RequestError from '../RequestError'
 import { useQuery, useWrite } from '../requestState'
@@ -157,7 +157,14 @@ export default function CreditPage() {
         {!appeals.data.items.length && <p>暂无申诉记录。</p>}
         {appeals.data.items.map((item) => <article className="space-y-2 border-t border-line py-3" key={item.id}>
           {selected === item.id ? <AppealLookup id={item.id} /> : <>
-            <h3 className="font-semibold text-heading">{appealReasons[item.reason_type]}申诉 · {appealStatuses[item.status]} · 提交于 {displayTime(item.created_at)}</h3>
+            <div className="space-y-1">
+              <p className="sw-muted text-xs font-medium">{appealLabel(item.id)}</p>
+              <h3 className="flex flex-wrap gap-x-3 gap-y-1 font-semibold text-heading">
+                <span>{appealReasons[item.reason_type]}申诉</span>{' '}
+                <span>{appealStatuses[item.status]}</span>{' '}
+                <span>提交于 {displayTime(item.created_at)}</span>
+              </h3>
+            </div>
             <p className="line-clamp-2">{item.description}</p>
           </>}
           <button type="button" className="sw-button" aria-expanded={selected === item.id} onClick={() => setSelected(selected === item.id ? '' : item.id)}>{selected === item.id ? '收起申诉详情' : '查看申诉详情'}</button>

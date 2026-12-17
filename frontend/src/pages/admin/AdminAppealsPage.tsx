@@ -4,7 +4,7 @@ import type { components } from '../../api/schema'
 import { authOptions } from '../../auth/session'
 import AppealDetails from '../AppealDetails'
 import AppealLookup from '../AppealLookup'
-import { appealStatuses } from '../appealLabels'
+import { appealDetailLabel, appealLabel, appealStatuses } from '../appealLabels'
 import Pagination from '../Pagination'
 import RequestError from '../RequestError'
 import { useQuery, useWrite } from '../requestState'
@@ -53,31 +53,60 @@ export default function AdminAppealsPage() {
   const [status, setStatus] = useState('OPEN')
   const [page, setPage] = useState(0)
   const [revision, setRevision] = useState(0)
-  const [selected, setSelected] = useState('')
-  const [receipt, setReceipt] = useState<Appeal>()
+  const [openIds, setOpenIds] = useState<Set<string>>(() => new Set())
+  const [receipts, setReceipts] = useState<Appeal[]>([])
   const load = useCallback((signal: AbortSignal) => apiGet('/admin/appeals', {
     ...authOptions(signal), query: { page: String(page), ...(status ? { status } : {}) },
   }), [page, status])
-  const result = useQuery(load, revision)
+  const result = useQuery(load, revision, true)
+  const data = 'data' in result ? result.data : undefined
+  function toggleOpen(id: string) {
+    setOpenIds((ids) => {
+      const next = new Set(ids)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }
+  function resetOpen() {
+    setOpenIds(new Set())
+  }
   return <section className="space-y-3">
     <h2 className="sw-title">申诉处理</h2>
     <label className="sw-field max-w-xs">申诉状态<select value={status} onChange={(event) => {
-      setStatus(event.target.value); setPage(0); setSelected(''); setReceipt(undefined)
+      setStatus(event.target.value); setPage(0); resetOpen(); setReceipts([])
     }}><option value="">全部</option>{Object.entries(appealStatuses).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label>
-    {receipt && <section className="sw-card"><p role="status">裁决已提交并留痕。</p><AppealDetails appeal={receipt} /></section>}
-    {result.loading ? <p role="status">正在读取申诉…</p> : 'error' in result ?
-      <RequestError error={result.error} retry={() => setRevision((value) => value + 1)} /> : <>
-        {!result.data.items.length && <p>暂无符合筛选条件的申诉。</p>}
-        {result.data.items.map((appeal) => <article key={appeal.id} className="sw-card">
-          <p>申诉编号 {appeal.id} · {appealStatuses[appeal.status]} · {displayTime(appeal.created_at)}</p>
-          <button type="button" className="sw-button" aria-expanded={selected === appeal.id} onClick={() => {
-            setSelected(selected === appeal.id ? '' : appeal.id); setReceipt(undefined)
-          }}>处理详情 {appeal.id}</button>
-          {selected === appeal.id && <AppealLookup id={appeal.id}>{(item) => <Decision appeal={item} closed={(updated) => {
-            setSelected(''); setReceipt(updated); setRevision((value) => value + 1)
+    {receipts.length > 0 && <section className="sw-card space-y-3" aria-label="裁决结果">
+      <p role="status">裁决已提交并留痕。</p>
+      {receipts.map((receipt) => <AppealDetails key={receipt.id} appeal={receipt} />)}
+    </section>}
+    {result.loading && !data ? <p role="status">正在读取申诉…</p> : !result.loading && 'error' in result ?
+      <RequestError error={result.error} retry={() => setRevision((value) => value + 1)} /> : data ? <>
+        {!data.items.length && <p>暂无符合筛选条件的申诉。</p>}
+        {data.items.map((appeal) => <article key={appeal.id} className="sw-card">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="space-y-1">
+              <h3 className="font-semibold text-heading">{appealLabel(appeal.id)}</h3>
+              <p className="flex flex-wrap gap-x-4 gap-y-1 text-sm">
+                <span>状态：{appealStatuses[appeal.status]}</span>
+                <span className="sw-muted">提交时间：{displayTime(appeal.created_at)}</span>
+              </p>
+            </div>
+            <button type="button" className="sw-button" aria-expanded={openIds.has(appeal.id)} onClick={() => toggleOpen(appeal.id)}>
+              {appealDetailLabel(appeal.id)}
+            </button>
+          </div>
+          {openIds.has(appeal.id) && <AppealLookup id={appeal.id}>{(item) => <Decision appeal={item} closed={(updated) => {
+            setOpenIds((ids) => {
+              const next = new Set(ids)
+              next.delete(updated.id)
+              return next
+            })
+            setReceipts((items) => [updated, ...items.filter((item) => item.id !== updated.id)])
+            setRevision((value) => value + 1)
           }} />}</AppealLookup>}
         </article>)}
-        <Pagination {...result.data} change={(next) => { setSelected(''); setPage(next) }} />
-      </>}
+        <Pagination {...data} change={(next) => { resetOpen(); setPage(next) }} />
+      </> : null}
   </section>
 }
