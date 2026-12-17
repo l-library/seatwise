@@ -3,16 +3,34 @@ package com.seatwise.policy;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import java.sql.Timestamp;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.UUID;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
 class OnlineSimulationEngineTest {
+
+    @Test
+    void roundedDeltaMatchesTheReturnedBaselineAndCandidate() {
+        SimulationHistoryRepository history = mock(SimulationHistoryRepository.class);
+        LocalDate from = LocalDate.of(2026, 12, 1);
+        when(history.between(from, from.plusDays(1))).thenReturn(IntStream.range(0, 4)
+                .mapToObj(index -> new SimulationHistoryRepository.LogRow(
+                        from.atStartOfDay().plusMinutes(index * 30L), "quiet", 48, 20.125, 20, "campus"))
+                .toList());
+        OnlineSimulationEngine.Run run = new OnlineSimulationEngine(history)
+                .simulate(from, from.plusDays(1), 30, 60).orElseThrow();
+        for (OnlineSimulationEngine.ResultRow row : run.results()) {
+            assertEquals(row.candidate() - row.baseline(), row.delta(), 1e-8, row.key());
+        }
+    }
 
     @Test
     void replaysKthFakeLogsForBaselineAndCandidate() {

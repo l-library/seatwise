@@ -70,7 +70,7 @@ class SimulationHttpTest {
                      window_to, status, direction_only, results, data_notes, coverage,
                      model_version, created_by)
                 VALUES (?, 2, ?, ?, ?, 'DONE', FALSE, ?, ?, ?, ?, 'offline-demo')
-                """, SimulationService.DEMO_ID, "{\"grace_period_minutes\":60}",
+                """, "sim_demo_30_60", "{\"grace_period_minutes\":60}",
                 Date.valueOf("2025-05-05"), Date.valueOf("2025-06-02"),
                 new ObjectMapper().writeValueAsString(report.get("results")),
                 new ObjectMapper().writeValueAsString(report.get("data_notes")),
@@ -78,28 +78,38 @@ class SimulationHttpTest {
     }
 
     @Test
-    void demoRequestReturnsStoredThirtySixtyReport() throws Exception {
+    void legacyDemoDatesRunReplayAndExposeAvailableHistory() throws Exception {
+        jdbc.update("""
+                INSERT INTO simulation_history_log
+                    (slot_start, zone_id, capacity, occupied, sample_count, source)
+                VALUES (TIMESTAMP '2025-05-05 10:00:00', 'KTH Library', 100, 50, 5, 'CAMPUS')
+                """);
+        mockMvc.perform(get("/api/v1/admin/simulations/window").header("Authorization", TOKEN))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.from").value("2025-05-05"))
+                .andExpect(jsonPath("$.to").value("2025-05-06"));
         mockMvc.perform(post("/api/v1/admin/simulations")
-                        .header("Authorization", TOKEN)
-                        .contentType(MediaType.APPLICATION_JSON)
+                        .header("Authorization", TOKEN).contentType(MediaType.APPLICATION_JSON)
                         .content("""
-                                {"baseline":"current",
-                                 "candidate_params":{"grace_period_minutes":60},
+                                {"baseline":"current","candidate_params":{"grace_period_minutes":60},
                                  "window":{"from":"2025-05-05","to":"2025-06-02"}}
                                 """))
-                .andExpect(status().isAccepted())
-                .andExpect(jsonPath("$.simulation_id").value(SimulationService.DEMO_ID))
-                .andExpect(jsonPath("$.status").value("DONE"));
+                .andExpect(status().isAccepted()).andExpect(jsonPath("$.status").value("DONE"));
+        String id = jdbc.queryForObject("SELECT simulation_id FROM simulation_report "
+                + "WHERE simulation_id <> 'sim_demo_30_60'", String.class);
+        mockMvc.perform(get("/api/v1/admin/simulations/" + id).header("Authorization", TOKEN))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.results.length()").value(4))
+                .andExpect(jsonPath("$.direction_only").value(true));
+    }
 
-        mockMvc.perform(get("/api/v1/admin/simulations/" + SimulationService.DEMO_ID)
-                        .header("Authorization", TOKEN))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.baseline.policy_version").value(2))
-                .andExpect(jsonPath("$.baseline.params.grace_period_minutes").value(30))
-                .andExpect(jsonPath("$.candidate.params.grace_period_minutes").value(60))
-                .andExpect(jsonPath("$.window.weeks").value(4))
-                .andExpect(jsonPath("$.results.length()").value(4))
-                .andExpect(jsonPath("$.direction_only").value(false));
+    @Test
+    void historyWindowIsEmptyAndRestrictedToAdministrators() throws Exception {
+        mockMvc.perform(get("/api/v1/admin/simulations/window").header("Authorization", TOKEN))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.from").isEmpty())
+                .andExpect(jsonPath("$.to").isEmpty());
+        mockMvc.perform(get("/api/v1/admin/simulations/window")
+                        .header("Authorization", "Bearer STUDENT:student"))
+                .andExpect(status().isForbidden());
     }
 
     @Test

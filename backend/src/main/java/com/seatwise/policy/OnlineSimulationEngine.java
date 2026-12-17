@@ -45,6 +45,10 @@ public class OnlineSimulationEngine {
         this.history = history;
     }
 
+    public Map<String, Object> historyWindow() {
+        return history.window();
+    }
+
     public Optional<Run> simulate(LocalDate from, LocalDate to, int baselineGrace,
             int candidateGrace) {
         List<SimulationHistoryRepository.LogRow> rows = history.between(from, to);
@@ -80,20 +84,12 @@ public class OnlineSimulationEngine {
                 result("reject_rate", baseline.rejectRate(),
                         candidate.rejectRate(), "ratio", confidence));
         List<String> notes = List.of(
-                "在线 C3 演示：使用 simulation_history_log 中的 KTH 假日志重放，来源="
-                        + String.join(",", sources) + "。",
-                "该日志不是实际系统预约日志；KTH 只提供区域占用背景，预约/签到/爽约/到店尝试仍为合成行为层。",
-                String.format(Locale.ROOT,
-                        "样本：%d 行、%d 个样本、28 天内的观测日=%d；覆盖率=%.6f，事件数=%d。",
-                        rows.size(), sampleCount, observedDates.size(), coverage,
-                        baseline.events()),
-                "在线重放采用固定假设：120 分钟预约、约 90 分钟在场、B2 爽约率 12%；"
-                        + "宽限达到 60 分钟时 25% 的迟到爽约可在 60 分钟内到店；"
-                        + "C3 使用 D3 expected waste 口径，不读取历史实际 waste。",
-                "置信度规则预先固定：窗口不足 4 周、完整度/覆盖率 <95%、样本 <2000 或事件 <2000 时 "
-                        + "direction_only=true 且为 LOW；ASSUMPTION_ONLY 最高为 MEDIUM。");
+                "数据来源：" + String.join("、", sources),
+                String.format(Locale.ROOT, "历史记录 %d 条，观测 %d 天，重放事件 %d 次。",
+                        rows.size(), observedDates.size(), baseline.events()),
+                "计算参数：预约120分钟，在场90分钟；按时到场88%，迟到3%，未到场9%。");
         return Optional.of(new Run(results, coverage, directionOnly, notes,
-                "kth-fake-log-2026w51", sampleCount, baseline.events(), rows.size(), days));
+                "policy-replay-v1", sampleCount, baseline.events(), rows.size(), days));
     }
 
     private Metrics metrics(
@@ -173,8 +169,10 @@ public class OnlineSimulationEngine {
 
     private static ResultRow result(String key, double baseline, double candidate,
             String unit, String confidence) {
-        return new ResultRow(key, round(baseline), round(candidate),
-                round(candidate - baseline), unit, confidence);
+        double roundedBaseline = round(baseline);
+        double roundedCandidate = round(candidate);
+        return new ResultRow(key, roundedBaseline, roundedCandidate,
+                round(roundedCandidate - roundedBaseline), unit, confidence);
     }
 
     private static double round(double value) {

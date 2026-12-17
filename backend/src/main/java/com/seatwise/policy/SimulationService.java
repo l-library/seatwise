@@ -13,7 +13,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import tools.jackson.databind.ObjectMapper;
 
-/** UC-14: stored demo report plus online KTH fake-log replay for other requests. */
+/** UC-14: replay the selected history window through the same policy engine. */
 @Service
 public class SimulationService {
 
@@ -27,9 +27,6 @@ public class SimulationService {
     public record Accepted(String simulationId, String status, int pollAfterSeconds) {
     }
 
-    public static final String DEMO_ID = "sim_demo_30_60";
-    public static final LocalDate DEMO_FROM = LocalDate.of(2025, 5, 5);
-    public static final LocalDate DEMO_TO = LocalDate.of(2025, 6, 2);
     private static final Set<String> ONLINE_CANDIDATE_KEYS = Set.of("grace_period_minutes");
 
     private final PolicyRepository policies;
@@ -57,8 +54,9 @@ public class SimulationService {
         }
         LocalDate from = date(request.window().from(), "window.from");
         LocalDate to = date(request.window().to(), "window.to");
-        if (!from.isBefore(to)) {
-            throw problem("window.from 必须早于 window.to");
+        if (!from.isBefore(to) || ChronoUnit.DAYS.between(from, to) > 93
+                || to.isAfter(LocalDate.now(ZoneOffset.UTC))) {
+            throw problem("请选择过去的历史区间，每次最多比较93天");
         }
         PolicyRepository.Row current = policies.findActive()
                 .orElseThrow(() -> problem("没有生效政策版本"));
@@ -67,14 +65,6 @@ public class SimulationService {
         }
         Map<String, Object> candidate = request.candidate_params();
         validateCandidate(current, candidate);
-        if (isDemo(current, candidate, from, to)) {
-            SimulationRepository.Row report = reports.find(DEMO_ID).orElse(null);
-            if (report != null && "DONE".equals(report.status())
-                    && report.baselinePolicyVersion() == current.version()
-                    && from.equals(report.windowFrom()) && to.equals(report.windowTo())) {
-                return new Accepted(DEMO_ID, "DONE", 1);
-            }
-        }
         String simulationId = "sim_" + UUID.randomUUID().toString()
                 .replace("-", "").substring(0, 12);
         Map<String, Object> baseline = parseMap(current.params());
@@ -86,7 +76,7 @@ public class SimulationService {
                 .simulate(from, to, baselineGrace, candidateGrace).orElse(null);
         if (run == null) {
             writer.insertFailed(simulationId, current.version(), json(candidate), from, to,
-                    json(List.of("模拟窗口内没有 KTH 假日志；请先执行 KTH simulation history seed。")),
+                    json(List.of("所选日期没有历史记录，请返回参数并选择可用历史区间。")),
                     operator);
             return new Accepted(simulationId, "FAILED", 1);
         }
@@ -153,17 +143,8 @@ public class SimulationService {
         return body;
     }
 
-    private boolean isDemo(PolicyRepository.Row current,
-            Map<String, Object> candidate, LocalDate from, LocalDate to) {
-        if (current.version() != 2 || !DEMO_FROM.equals(from) || !DEMO_TO.equals(to)) {
-            return false;
-        }
-        if (candidate.size() != 1 || !(candidate.get("grace_period_minutes") instanceof Number n)) {
-            return false;
-        }
-        Map<String, Object> baseline = parseMap(current.params());
-        return n.intValue() == 60 && baseline.get("grace_period_minutes") instanceof Number b
-                && b.intValue() == 30;
+    public Map<String, Object> historyWindow() {
+        return engine.historyWindow();
     }
 
     private Map<String, Object> window(LocalDate from, LocalDate to) {

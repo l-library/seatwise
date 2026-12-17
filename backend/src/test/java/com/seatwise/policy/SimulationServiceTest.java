@@ -35,20 +35,15 @@ class SimulationServiceTest {
             """;
 
     @Test
-    void exactDemoRequestReturnsStoredThirtySixtyReport() {
+    void legacyDemoDatesUseReplayInsteadOfReturningStoredReport() {
         Fixture fixture = fixture();
         SimulationService.Accepted accepted = fixture.service.create(new SimulationService.CreateRequest(
                 Map.of("grace_period_minutes", 60), "current",
                 new SimulationService.Window("2025-05-05", "2025-06-02")), "admin-1");
 
-        assertEquals(SimulationService.DEMO_ID, accepted.simulationId());
-        assertEquals("DONE", accepted.status());
-        Map<String, Object> report = fixture.service.get(SimulationService.DEMO_ID);
-        assertEquals("DONE", report.get("status"));
-        Map<?, ?> baseline = (Map<?, ?>) report.get("baseline");
-        assertEquals(2, baseline.get("policy_version"));
-        assertEquals(30, ((Map<?, ?>) baseline.get("params")).get("grace_period_minutes"));
-        assertFalse((Boolean) report.get("direction_only"));
+        assertFalse("sim_demo_30_60".equals(accepted.simulationId()));
+        assertEquals("FAILED", accepted.status());
+        assertEquals("DONE", fixture.service.get("sim_demo_30_60").get("status"));
     }
 
     @Test
@@ -162,7 +157,7 @@ class SimulationServiceTest {
                      model_version, created_by)
                 VALUES (?, 2, ?, DATE '2025-05-05', DATE '2025-06-02', 'DONE', FALSE, ?,
                         '["demo"]', 0.999256, 'kth-demo-2026w51', 'offline-demo')
-                """, SimulationService.DEMO_ID, "{\"grace_period_minutes\":60}", resultsJson);
+                """, "sim_demo_30_60", "{\"grace_period_minutes\":60}", resultsJson);
         PredictionProperties properties = new PredictionProperties();
         properties.setReadonlyUrl(url);
         properties.setReadonlyUsername("sa");

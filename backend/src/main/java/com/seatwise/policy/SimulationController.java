@@ -12,7 +12,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-/** UC-14 policy simulation. The current demo path returns the stored KTH report. */
+/** UC-14 policy simulation and available history. */
 @RestController
 @RequestMapping("/api/v1/admin/simulations")
 public class SimulationController {
@@ -21,6 +21,12 @@ public class SimulationController {
 
     public SimulationController(SimulationService service) {
         this.service = service;
+    }
+
+    @GetMapping("/window")
+    public Map<String, Object> historyWindow(HttpServletRequest request) {
+        Auth.requireRole(request, Auth.Role.ADMIN);
+        return service.historyWindow();
     }
 
     @PostMapping
