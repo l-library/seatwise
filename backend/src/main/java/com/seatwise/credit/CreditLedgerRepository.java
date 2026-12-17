@@ -20,10 +20,14 @@ public class CreditLedgerRepository {
     }
 
     private static final String SELECT_WITH_SCORE = """
-            SELECT id, user_id, reason, rule_code, booking_id, policy_version, delta,
-                   reversal_of, description, at,
-                   SUM(delta) OVER (PARTITION BY user_id ORDER BY at, id) + 100 AS score_after
-            FROM credit_ledger
+            SELECT l.id, l.user_id, l.reason, l.rule_code, l.booking_id, l.policy_version, l.delta,
+                   l.reversal_of, l.description, l.at,
+                   LEAST(100, GREATEST(0, 100 + (
+                       SELECT COALESCE(SUM(p.delta), 0) FROM credit_ledger p
+                       WHERE p.user_id = l.user_id AND p.at >= TIMESTAMPADD(DAY, -180, l.at)
+                         AND (p.at < l.at OR (p.at = l.at AND p.id <= l.id))
+                   ))) AS score_after
+            FROM credit_ledger l
             """;
 
     private static final RowMapper<Row> MAPPER = (rs, index) -> new Row(
@@ -94,7 +98,7 @@ public class CreditLedgerRepository {
                 FROM credit_ledger
                 WHERE user_id = ? AND at >= ?
                 """, Integer.class, userId, cutoff);
-        return 100 + (sum == null ? 0 : sum);
+        return Math.clamp(100 + (sum == null ? 0 : sum), 0, 100);
     }
 
     public Optional<LocalDateTime> lastAt(String userId) {

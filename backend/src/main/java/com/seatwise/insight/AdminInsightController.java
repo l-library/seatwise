@@ -49,7 +49,16 @@ public class AdminInsightController {
         Auth.requireRole(request, Auth.Role.ADMIN);
         InsightService.ReportView view = service.report(reportKey, from, to, zoneId, groupBy);
         if ("csv".equalsIgnoreCase(format)) {
-            String csv = CsvWriter.write(view.columns(), view.rows());
+            var localized = view.rows().stream().map(row -> {
+                Map<String, Object> cells = new LinkedHashMap<>();
+                row.forEach((key, value) -> cells.put(InsightService.COLUMN_LABELS.getOrDefault(key, key),
+                        "utilization".equals(key) && value instanceof Number number
+                                ? String.format(java.util.Locale.ROOT, "%.1f%%", number.doubleValue() * 100)
+                                : value));
+                return cells;
+            }).toList();
+            String csv = CsvWriter.write(view.columns().stream()
+                    .map(key -> InsightService.COLUMN_LABELS.getOrDefault(key, key)).toList(), localized);
             return ResponseEntity.ok()
                     .contentType(MediaType.parseMediaType("text/csv; charset=UTF-8"))
                     .header(HttpHeaders.CONTENT_DISPOSITION,
@@ -62,6 +71,7 @@ public class AdminInsightController {
         body.put("report_key", view.reportKey());
         body.put("window", Map.of("from", view.from().toString(), "to", view.to().toString()));
         body.put("group_by", view.groupBy());
+        body.put("column_labels", InsightService.COLUMN_LABELS);
         body.put("rows", view.rows());
         return ResponseEntity.ok(body);
     }

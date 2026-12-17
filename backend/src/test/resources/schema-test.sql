@@ -235,8 +235,24 @@ CREATE TABLE simulation_history_log (
     source VARCHAR(32) NOT NULL
 );
 
+CREATE TABLE zone_slot_metrics (
+    zone_id VARCHAR(32) NOT NULL,
+    slot_start TIMESTAMP NOT NULL,
+    duration_minutes INT NOT NULL,
+    booked_count INT NOT NULL,
+    used_count INT NOT NULL,
+    no_show_count INT NOT NULL,
+    cancelled_count INT NOT NULL,
+    violation_count INT NOT NULL,
+    used_minutes BIGINT NOT NULL DEFAULT 0,
+    waste_minutes BIGINT NOT NULL DEFAULT 0,
+    computed_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (zone_id, slot_start, duration_minutes)
+);
+
 CREATE TABLE model_version (
     model_version VARCHAR(32) PRIMARY KEY,
+    last_active_at TIMESTAMP,
     family VARCHAR(16) NOT NULL,
     status VARCHAR(16) NOT NULL DEFAULT 'CANDIDATE',
     trained_from DATE NOT NULL,
@@ -272,13 +288,13 @@ VALUES
      '{"g2":"FAIL","g3":"PASS"}', 'd2-find-seat-persistence.onnx'),
     ('b1-stay-2026w51-mock', 'STAY_DURATION', 'ACTIVE', DATE '2024-12-09', DATE '2025-05-18',
      '{"assumption_only":true,"mock":true,"median_stay_minutes":73.5,"mean_stay_minutes":76.8}',
-     '{}', 'b1-stay-2026w51-mock.onnx'),
+     '{"contract":"PASS"}', 'b1-stay-2026w51-mock.onnx'),
     ('b2-noshow-2026w51-mock', 'NO_SHOW', 'ACTIVE', DATE '2024-12-09', DATE '2025-05-18',
      '{"assumption_only":true,"mock":true,"no_show_rate":0.12}',
-     '{}', 'b2-noshow-2026w51-mock.onnx'),
+     '{"contract":"PASS"}', 'b2-noshow-2026w51-mock.onnx'),
     ('d3-waste-2026w51-mock', 'WASTE', 'ACTIVE', DATE '2024-12-09', DATE '2025-05-18',
      '{"assumption_only":true,"mock":true}',
-     '{}', 'd3-waste-2026w51-mock.onnx'),
+     '{"contract":"PASS"}', 'd3-waste-2026w51-mock.onnx'),
     ('b3-2026w51-mock', 'DAILY_DEMAND', 'CANDIDATE', DATE '2014-02-01', DATE '2018-08-31',
      '{"assumption_only":true,"mock":true}',
      '{}', 'b3-demand-2026w51-mock.onnx'),

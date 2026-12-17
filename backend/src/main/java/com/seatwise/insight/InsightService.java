@@ -22,7 +22,15 @@ public class InsightService {
             List<String> columns, List<Map<String, Object>> rows) {
     }
 
-    private static final String METRIC_VERSION = "m1";
+    public static final Map<String, String> COLUMN_LABELS = Map.ofEntries(
+            Map.entry("date", "日期"), Map.entry("zone_id", "区域"),
+            Map.entry("booked_minutes", "预约时长（座·分钟）"),
+            Map.entry("used_minutes", "实际使用（座·分钟）"),
+            Map.entry("capacity_minutes", "开放容量（座·分钟）"),
+            Map.entry("utilization", "利用率"), Map.entry("no_show_minutes", "爽约预约时长（座·分钟）"),
+            Map.entry("cancelled_minutes", "取消预约时长（座·分钟）"),
+            Map.entry("waste_seat_minutes", "空置损失（座·分钟）"), Map.entry("violation_count", "违规次数"));
+    private static final String METRIC_VERSION = "m2";
     private static final int DEFAULT_DAYS = 7;
     private static final Set<String> REPORT_KEYS = Set.of("utilization", "waste", "violation");
 
@@ -43,24 +51,28 @@ public class InsightService {
                 .sum();
         long usedMinutes = rows.stream().mapToLong(InsightRepository.SummaryRow::usedMinutes).sum();
         long wasteMinutes = rows.stream()
-                .mapToLong(InsightRepository.SummaryRow::noShowMinutes).sum();
+                .mapToLong(InsightRepository.SummaryRow::wasteMinutes).sum();
         double coverage = coverage(rows, days);
 
         Map<String, Long> usedByZone = rows.stream().collect(Collectors.groupingBy(
                 InsightRepository.SummaryRow::zoneId,
                 TreeMap::new,
                 Collectors.summingLong(InsightRepository.SummaryRow::usedMinutes)));
-        long busiest = usedByZone.values().stream().mapToLong(Long::longValue).max().orElse(0);
-        long quietest = usedByZone.values().stream().filter(value -> value > 0)
-                .mapToLong(Long::longValue).min().orElse(0);
+        List<Double> utilizationByZone = repository.capacities(zoneId).stream()
+                .filter(capacity -> capacity.activeSeats() * capacity.openMinutes() > 0)
+                .map(capacity -> ratio(usedByZone.getOrDefault(capacity.zoneId(), 0L),
+                        capacity.activeSeats() * capacity.openMinutes() * days)).toList();
 
         List<Map<String, Object>> metrics = new ArrayList<>();
-        metrics.add(metric("effective_utilization",
-                ratio(usedMinutes, capacityMinutes), "ratio", coverage));
-        metrics.add(metric("waste_seat_minutes", wasteMinutes, "seat_minutes", coverage));
-        if (quietest > 0) {
-            metrics.add(metric("floor_imbalance", round((double) busiest / quietest, 1),
-                    "ratio", coverage));
+        if (!rows.isEmpty()) {
+            metrics.add(metric("effective_utilization",
+                    ratio(usedMinutes, capacityMinutes), "ratio", coverage));
+            metrics.add(metric("waste_seat_minutes", wasteMinutes, "seat_minutes", coverage));
+        }
+        if (!rows.isEmpty() && utilizationByZone.size() > 1) {
+            double max = utilizationByZone.stream().mapToDouble(Double::doubleValue).max().orElse(0);
+            double min = utilizationByZone.stream().mapToDouble(Double::doubleValue).min().orElse(0);
+            metrics.add(metric("floor_imbalance", round(max - min, 3), "ratio", coverage));
         }
 
         Map<String, Object> body = new LinkedHashMap<>();
@@ -90,19 +102,20 @@ public class InsightService {
         if ("zone".equals(grouping)) {
             Map<String, long[]> totals = new TreeMap<>();
             for (InsightRepository.SummaryRow row : rows) {
-                long[] values = totals.computeIfAbsent(row.zoneId(), ignored -> new long[5]);
+                long[] values = totals.computeIfAbsent(row.zoneId(), ignored -> new long[6]);
                 values[0] += row.bookedMinutes();
                 values[1] += row.usedMinutes();
                 values[2] += row.noShowMinutes();
                 values[3] += row.cancelledMinutes();
                 values[4] += row.violationCount();
+                values[5] += row.wasteMinutes();
             }
             totals.forEach((zone, values) -> output.add(reportRow(key, null, zone, values,
                     seatsByZone.getOrDefault(zone, 0L) * days)));
         } else {
             for (InsightRepository.SummaryRow row : rows) {
                 long[] values = {row.bookedMinutes(), row.usedMinutes(), row.noShowMinutes(),
-                        row.cancelledMinutes(), row.violationCount()};
+                        row.cancelledMinutes(), row.violationCount(), row.wasteMinutes()};
                 output.add(reportRow(key, row.day(), row.zoneId(), values,
                         seatsByZone.getOrDefault(row.zoneId(), 0L)));
             }
@@ -134,7 +147,7 @@ public class InsightService {
             case "waste" -> {
                 row.put("no_show_minutes", values[2]);
                 row.put("cancelled_minutes", values[3]);
-                row.put("waste_seat_minutes", values[2]);
+                row.put("waste_seat_minutes", values[5]);
             }
             default -> row.put("violation_count", values[4]);
         }
