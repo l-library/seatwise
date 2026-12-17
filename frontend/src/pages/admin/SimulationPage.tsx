@@ -14,7 +14,7 @@ const confidence = { HIGH: '高', MEDIUM: '中', LOW: '低' }
 const statuses = { QUEUED: '排队中', RUNNING: '运行中', DONE: '已完成', FAILED: '失败' }
 const object = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value)
 const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value)
-const graceValid = (value: unknown): value is number => finite(value) && Number.isInteger(value) && value >= 5 && value <= 30
+const graceValid = (value: unknown): value is number => finite(value) && Number.isInteger(value) && value >= 5 && value <= 60
 const dateValid = (value: string) => /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value
 const options = (signal: AbortSignal) => authOptions(AbortSignal.any([signal, AbortSignal.timeout(5_000)]))
 async function loadPolicy(signal: AbortSignal) {
@@ -145,7 +145,8 @@ export default function SimulationPage() {
     const to = String(fields.get('to'))
     const grace = Number(fields.get('grace'))
     if (!dateValid(from) || !dateValid(to) || from >= to || to > shanghaiToday()) return setValidation('请选择有效历史区间，结束日期须晚于开始日期且不晚于今天。')
-    if (!graceValid(grace) || grace === policy.data.params.grace_period_minutes) return setValidation('候选宽限期须为 5–30 分钟的整数，且与当前不同。')
+    if (!graceValid(grace) || grace === policy.data.params.grace_period_minutes) return setValidation('候选宽限期须为 5–60 分钟的整数，且与当前不同。')
+    if (policy.data.params.grace_period_minutes !== 30 || grace !== 60) return setValidation('当前模拟仅支持当前 30 分钟与候选 60 分钟的对比。')
     const request: Schema['SimulationCreateRequest'] = { baseline: 'current', candidate_params: { grace_period_minutes: grace }, window: { from, to } }
     const accepted = await write.run(async (idempotencyKey, signal) => readAccepted(await apiPost('/admin/simulations', request, { ...options(signal), idempotencyKey })))
     if (accepted) setTask({ accepted, request, version: policy.data.policy_version, grace: policy.data.params.grace_period_minutes! })
@@ -153,7 +154,7 @@ export default function SimulationPage() {
   return <section className="space-y-4">
     <h2 ref={heading} tabIndex={-1} className="sw-title">政策效果模拟</h2>
     <p>在历史事件上比较签到宽限期；不修改预约、信用或当前生效政策。数据不足时只显示方向。</p>
-    <p className="text-sm sw-muted">模拟服务尚待真实联调；接口未接通时会显示错误，不生成示例报告。网络失败后请先核对是否已有任务，再决定重试。</p>
+    <p className="text-sm sw-muted">当前模拟仅支持当前 30 分钟与候选 60 分钟的对比，使用 KTH 占用背景与合成行为假设，不代表真实用户效果。网络失败后请先核对是否已有任务，再决定重试。</p>
     {task ? <Report task={task} restart={() => { setTask(undefined); write.edited(); setRevision((value) => value + 1); heading.current?.focus() }} /> : <>
       {policy.loading ? <p role="status">正在读取生效政策…</p> : 'error' in policy ? <RequestError error={policy.error} retry={() => setRevision((value) => value + 1)} /> : <form className="sw-card" onSubmit={submit} onChange={() => { write.edited(); setValidation('') }}>
         <h3 className="font-semibold text-heading">基线：版本 {policy.data.policy_version} · 宽限期 {policy.data.params?.grace_period_minutes} 分钟</h3>
@@ -161,7 +162,7 @@ export default function SimulationPage() {
           <div className="grid gap-3 sm:grid-cols-3">
             <label className="sw-field">历史开始日期<input type="date" name="from" max={shanghaiToday()} required /></label>
             <label className="sw-field">历史结束日期（不含）<input type="date" name="to" max={shanghaiToday()} required /></label>
-            <label className="sw-field">候选签到宽限期（分钟）<input type="number" name="grace" min="5" max="30" step="1" required defaultValue={20} /></label>
+            <label className="sw-field">候选签到宽限期（分钟）<input type="number" name="grace" min="5" max="60" step="1" required defaultValue={60} /></label>
           </div>
           <p className="text-sm">建议选择至少四周历史数据；不足时由服务端降级为方向性报告。</p>
           <button className="sw-primary">{write.pending ? '提交中…' : '发起模拟'}</button>
