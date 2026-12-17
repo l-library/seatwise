@@ -130,6 +130,7 @@ def seed_sql(now, device_code="terminal-demo", device_secret=None):
     today_start = dt.datetime.combine(today, dt.time())
     first = dt.datetime.combine(today - dt.timedelta(days=28), dt.time())
     latest = now.replace(minute=now.minute // 30 * 30, second=0, microsecond=0)
+    upcoming = latest + dt.timedelta(minutes=30)
     bookings, events, ledger = [], [], []
     number = 100000
     pool_size = 128
@@ -184,7 +185,8 @@ def seed_sql(now, device_code="terminal-demo", device_secret=None):
         return number
 
     slot = first
-    while slot < today_start:
+    while slot <= latest:
+        horizon = upcoming if slot >= today_start else today_start
         local_hour = (slot.hour + 8) % 24 + slot.minute / 60
         peak = max(0, math.sin((local_hour - 6) / 18 * math.pi))
         for zone_index, (zone, _) in enumerate(ZONES):
@@ -199,7 +201,7 @@ def seed_sql(now, device_code="terminal-demo", device_secret=None):
             for seat in free_seats[:count]:
                 options, positions = [], {}
                 for duration in (30, 60, 90):
-                    if (duration > max_single or slot + dt.timedelta(minutes=duration) > today_start
+                    if (duration > max_single or slot + dt.timedelta(minutes=duration) > horizon
                             or not duration_fits(zone_index, slot, duration)):
                         continue
                     segments = segments_by_duration[duration]
@@ -214,47 +216,56 @@ def seed_sql(now, device_code="terminal-demo", device_secret=None):
                 user_index = free_users.pop(positions[duration])
                 segments = segments_by_duration[duration]
                 user = f"reader_{zone_index}_{user_index:02}"
-                draw = rng.random()
-                if draw < 0.08:
-                    state, reason = "NO_SHOW", "NO_SHOW"
-                    transitions = [("STATE_NO_SHOW", slot + dt.timedelta(minutes=30))]
-                    release = slot + dt.timedelta(minutes=30)
-                    actor = "worker"
-                elif draw < 0.12:
-                    state, reason = "CANCELLED", "USER_CANCEL"
-                    cancel_at = slot - dt.timedelta(minutes=15)
-                    transitions = [("STATE_CANCELLED", cancel_at)]
-                    release = slot
+                slot_end = slot + dt.timedelta(minutes=duration)
+                if slot_end > now:
+                    elapsed = max(0, int((now - slot).total_seconds() // 60))
+                    delay = rng.choice([value for value in (0, 1, 2, 3, 5, 8, 10, 12, 15, 18, 20, 25)
+                                        if value <= elapsed])
+                    state, reason = "IN_USE", None
+                    transitions = [("STATE_IN_USE", slot + dt.timedelta(minutes=delay))]
+                    release = slot_end
                     actor = user
                 else:
-                    state = "FINISHED"
-                    delay = rng.choice((0, 1, 2, 3, 5, 8, 10, 12, 15, 18, 20, 25))
-                    early = rng.choice((0, 0, 0, 5, 10))
-                    finish_minutes = duration - early
-                    if finish_minutes <= delay:
-                        early, finish_minutes = 0, duration
-                    reason = "CHECK_OUT" if early > 0 else "SESSION_END"
-                    checkin_at = slot + dt.timedelta(minutes=delay)
-                    finish_at = slot + dt.timedelta(minutes=finish_minutes)
-                    transitions = [("STATE_IN_USE", checkin_at)]
-                    if duration >= 60 and rng.random() < 0.35:
-                        away_minutes = rng.choice((5, 8, 10, 12, 15, 18, 20, 22, 25))
-                        earliest = delay + 3
-                        latest_away = finish_minutes - away_minutes - 5
-                        if latest_away >= earliest:
-                            away_start = rng.randint(earliest, latest_away)
-                            away_at = slot + dt.timedelta(minutes=away_start)
-                            transitions.append(("STATE_AWAY", away_at))
-                            transitions.append(("STATE_IN_USE", away_at + dt.timedelta(minutes=away_minutes)))
-                    transitions.append(("STATE_FINISHED", finish_at))
-                    release = finish_at
-                    actor = "worker" if reason == "SESSION_END" else user
+                    draw = rng.random()
+                    if draw < 0.08:
+                        state, reason = "NO_SHOW", "NO_SHOW"
+                        transitions = [("STATE_NO_SHOW", slot + dt.timedelta(minutes=30))]
+                        release = slot + dt.timedelta(minutes=30)
+                        actor = "worker"
+                    elif draw < 0.12:
+                        state, reason = "CANCELLED", "USER_CANCEL"
+                        cancel_at = slot - dt.timedelta(minutes=15)
+                        transitions = [("STATE_CANCELLED", cancel_at)]
+                        release = slot
+                        actor = user
+                    else:
+                        state = "FINISHED"
+                        delay = rng.choice((0, 1, 2, 3, 5, 8, 10, 12, 15, 18, 20, 25))
+                        early = rng.choice((0, 0, 0, 5, 10))
+                        finish_minutes = duration - early
+                        if finish_minutes <= delay:
+                            early, finish_minutes = 0, duration
+                        reason = "CHECK_OUT" if early > 0 else "SESSION_END"
+                        checkin_at = slot + dt.timedelta(minutes=delay)
+                        finish_at = slot + dt.timedelta(minutes=finish_minutes)
+                        transitions = [("STATE_IN_USE", checkin_at)]
+                        if duration >= 60 and rng.random() < 0.35:
+                            away_minutes = rng.choice((5, 8, 10, 12, 15, 18, 20, 22, 25))
+                            earliest = delay + 3
+                            latest_away = finish_minutes - away_minutes - 5
+                            if latest_away >= earliest:
+                                away_start = rng.randint(earliest, latest_away)
+                                away_at = slot + dt.timedelta(minutes=away_start)
+                                transitions.append(("STATE_AWAY", away_at))
+                                transitions.append(("STATE_IN_USE", away_at + dt.timedelta(minutes=away_minutes)))
+                        transitions.append(("STATE_FINISHED", finish_at))
+                        release = finish_at
+                        actor = "worker" if reason == "SESSION_END" else user
                 booking(user, zone_index * 100 + seat + 1, slot, duration,
                         state, reason, transitions, actor)
                 for day, overlap in segments:
                     key = (zone_index, user_index, day)
                     user_daily_minutes[key] = user_daily_minutes.get(key, 0) + overlap
-                slot_end = slot + dt.timedelta(minutes=duration)
                 busy_until[zone_index][seat] = slot_end
                 user_busy_until[zone_index][user_index] = slot_end
                 occupied_at = slot + dt.timedelta(minutes=30)
@@ -272,7 +283,6 @@ def seed_sql(now, device_code="terminal-demo", device_secret=None):
         ("STATE_FINISHED", away + dt.timedelta(minutes=40))], "us_1001")
     current = booking("us_1002", 48, latest, 60, "PENDING_CHECKIN", None, [])
     # The next slot is full in the popular area; normal checkout can offer its last seat to a waitlist.
-    upcoming = latest + dt.timedelta(minutes=30)
     for seat in range(1, 48):
         booking(f"reserved_{seat:02}", seat, upcoming, 60, "PENDING_CHECKIN", None, [])
 

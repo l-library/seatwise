@@ -58,13 +58,27 @@ class DemoTest(unittest.TestCase):
         booking_sql = "\n".join(line for line in sql if line.startswith("INSERT INTO booking ("))
         self.assertIn("'2026-11-19 00:00:00'", booking_sql)
         self.assertIn("'2026-12-16 23:30:00'", booking_sql)
+        self.assertIn("'2026-12-17 08:00:00'", booking_sql)
+        rows = re.findall(r"\(\d+,'([^']*)',(\d+),'([^']+)','([^']+)'", booking_sql)
+        users_by_slot = {}
+        for user, seat, start, _ in rows:
+            users_by_slot.setdefault(((int(seat) - 1) // 100, start), set()).add(user)
+        for offset in range(24):
+            slot = (now.replace(minute=0, second=0, microsecond=0)
+                    - dt.timedelta(minutes=30 * offset)).strftime("%Y-%m-%d %H:%M:%S")
+            for zone_index in range(3):
+                self.assertGreaterEqual(len(users_by_slot.get((zone_index, slot), set())), 5,
+                                        f"zone {zone_index} slot {slot}")
+        replay = "".join(line for line in sql if line.startswith("INSERT INTO booking_event ("))
+        event_times = [dt.datetime.fromisoformat(value) for value in
+                       re.findall(r"\(\d+,'[^']+','[^']+','([^']+)'\)", replay)]
+        self.assertLessEqual(max(event_times), now)
         durations = set()
         for start, end in re.findall(r"\(\d+,'[^']*',\d+,'([^']+)','([^']+)'", booking_sql):
             durations.add(int((dt.datetime.fromisoformat(end) - dt.datetime.fromisoformat(start)).total_seconds() // 60))
         self.assertEqual(durations, {30, 60, 90})
         model_deletes = [line for line in sql if line.startswith("DELETE FROM model_version")]
         self.assertEqual(model_deletes, ["DELETE FROM model_version WHERE model_version LIKE '%-test';"])
-        replay = "".join(line for line in sql if line.startswith("INSERT INTO booking_event ("))
         for event in ("BOOKING_CREATED", "STATE_IN_USE", "STATE_AWAY", "STATE_FINISHED", "STATE_NO_SHOW"):
             self.assertIn(event, replay)
         self.assertTrue(any("'us_1002'" in line and "'PENDING_CHECKIN'" in line for line in sql))
