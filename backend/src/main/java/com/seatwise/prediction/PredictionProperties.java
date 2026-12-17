@@ -20,6 +20,9 @@ public class PredictionProperties {
     private String readonlyUrl = "jdbc:mysql://localhost:3306/seatwise";
     private String readonlyUsername = "seatwise_ro";
     private String readonlyPassword = "";
+    private double driftMaeThreshold = 0.10;
+    private double driftShareShiftPp = 10.0;
+    private int driftPortStaleDays = 7;
     private Map<String, Integer> walkingMinutes = new HashMap<>();
 
     public boolean isEnabled() {
@@ -100,6 +103,30 @@ public class PredictionProperties {
 
     public void setReadonlyPassword(String readonlyPassword) {
         this.readonlyPassword = readonlyPassword;
+    }
+
+    public double getDriftMaeThreshold() {
+        return driftMaeThreshold;
+    }
+
+    public void setDriftMaeThreshold(double driftMaeThreshold) {
+        this.driftMaeThreshold = driftMaeThreshold;
+    }
+
+    public double getDriftShareShiftPp() {
+        return driftShareShiftPp;
+    }
+
+    public void setDriftShareShiftPp(double driftShareShiftPp) {
+        this.driftShareShiftPp = driftShareShiftPp;
+    }
+
+    public int getDriftPortStaleDays() {
+        return driftPortStaleDays;
+    }
+
+    public void setDriftPortStaleDays(int driftPortStaleDays) {
+        this.driftPortStaleDays = driftPortStaleDays;
     }
 
     public Map<String, Integer> getWalkingMinutes() {

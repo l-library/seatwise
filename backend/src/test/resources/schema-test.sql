@@ -308,6 +308,19 @@ FROM seat
 WHERE status = 'ACTIVE'
 GROUP BY zone_id;
 
+CREATE VIEW v_prediction_booking_activity AS
+SELECT s.zone_id, b.slot_start, COUNT(*) AS booking_count,
+       SUM(CASE WHEN b.state = 'PENDING_CHECKIN' THEN 1 ELSE 0 END) AS pending_checkin_count,
+       SUM(CASE WHEN b.state = 'IN_USE' THEN 1 ELSE 0 END) AS in_use_count,
+       SUM(CASE WHEN b.state = 'AWAY' THEN 1 ELSE 0 END) AS away_count,
+       SUM(CASE WHEN b.state = 'NO_SHOW' THEN 1 ELSE 0 END) AS no_show_count,
+       SUM(CASE WHEN b.state = 'CANCELLED' THEN 1 ELSE 0 END) AS cancelled_count,
+       SUM(CASE WHEN b.state = 'FINISHED' THEN 1 ELSE 0 END) AS finished_count
+FROM booking b
+JOIN seat s ON s.id = b.seat_id
+GROUP BY s.zone_id, b.slot_start
+HAVING COUNT(DISTINCT b.user_id) >= 5;
+
 CREATE TABLE auth_user (
     id VARCHAR(64) PRIMARY KEY,
     username VARCHAR(64) NOT NULL UNIQUE,

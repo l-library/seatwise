@@ -427,7 +427,7 @@ Week3 课程验证口径（明确偏离）：HKUST 学期/考试/周次来自解
 
 `GET /admin/attribution` 只对已存模拟报告做 before_after 对比，固定 `causal_claim=false`；不实现 DID、平行趋势检验或自动因果结论。C1 的 `GET /admin/quota-advice` 只输出建议值，不自动写入政策或配额。
 
-运维在 `/ops/controls` 查看开关、漂移触发项和端口明细，修改功能开关须理由与确认。后端已实现 `GET/PATCH /admin/flags` 和 `/health`：数据库单行开关、10 秒缓存、版本校验与行锁；`prediction/waitlist` 可关闭，`oversell/llm` 本轮不可开启。本轮 G4 未通过，不提供开启超额准入的入口；L1 未实现，LLM 仅可关闭。界面确认不代替后端权限、闸门及原子并发校验；漂移检测与真实性能/降级演练本轮不做，见 [第四周前端验证与演练](evidence/week4-frontend.md)。
+运维在 `/ops/controls` 查看开关、漂移触发项和端口明细，修改功能开关须理由与确认。后端已实现 `GET/PATCH /admin/flags` 和 `/health`：数据库单行开关、10 秒缓存、版本校验与行锁；`prediction/waitlist` 可关闭，`oversell/llm` 本轮不可开启。本轮 G4 未通过，不提供开启超额准入的入口；L1 未实现，LLM 仅可关闭。界面确认不代替后端权限、闸门及原子并发校验；`GET /admin/drift` 已实现按需只读检测（滚动 MAE、区域份额代理指标、校历端口；仅告警不自动回滚，结构指标按周留痕仍未实现）；真实性能/降级演练仍待后续，见 [第四周前端验证与演练](evidence/week4-frontend.md)。
 
 ### 8.6 区域底图与座位标点（UC-10，Issue #34）
 
