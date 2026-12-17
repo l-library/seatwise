@@ -1152,9 +1152,9 @@ paths:
         - bearerAuth: []
   /appeals/{appeal_id}:
     get:
-      summary: 申诉详情（未验证）
+      summary: 申诉详情
       deprecated: false
-      description: 状态：未验证（契约未与实现联调）。仅本人或有权管理员可读；详情可返回事件发生时的 evidence。
+      description: 学生仅可读取本人的申诉；管理员可读取申诉；运维无读取权限。详情包含事件发生时的计分事实与规则。
       operationId: getAppeal
       tags:
         - 5 信用与申诉
@@ -2215,6 +2215,33 @@ paths:
           headers: {}
       security:
         - bearerAuth: []
+  /admin/simulations/window:
+    get:
+      summary: 查询可用于政策模拟的历史区间
+      operationId: simulationWindow
+      tags:
+        - 8 管理端
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 可用历史范围；to 为开区间终点，无历史时两个日期均为 null。
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [from, to]
+                properties:
+                  from:
+                    type: string
+                    format: date
+                    nullable: true
+                  to:
+                    type: string
+                    format: date
+                    nullable: true
+        '403':
+          $ref: '#/components/responses/Forbidden'
   /admin/simulations:
     post:
       summary: 发起政策模拟
@@ -3314,6 +3341,9 @@ components:
       properties:
         score:
           type: integer
+          minimum: 0
+          maximum: 100
+          description: clamp(100 + 最近180天账本分值合计, 0, 100)；原始加减分保留在只追加账本中。
           example: 92
         tier:
           type: string
@@ -3357,6 +3387,9 @@ components:
           example: -5
         score_after:
           type: integer
+          minimum: 0
+          maximum: 100
+          description: 该条目发生时最近180天账本分值合计加100，限制在0至100；同一时刻按条目ID排序。
           example: 87
         booking_id:
           type: string
@@ -3813,6 +3846,7 @@ components:
             - waste_seat_minutes
             - find_seat_failure_rate
             - floor_imbalance
+          description: floor_imbalance 保留兼容字段名，表示区域利用率最高值与最低值之差（0–1）。
         value:
           type: number
           example: 0.712
@@ -3884,6 +3918,11 @@ components:
               format: date
         group_by:
           type: string
+        column_labels:
+          type: object
+          additionalProperties:
+            type: string
+          description: 列键到中文显示名（含单位）的映射，页面和导出共用。
         rows:
           type: array
           items:
@@ -4381,12 +4420,15 @@ components:
           $ref: '#/components/schemas/ModelMetrics'
         gates:
           type: object
-          description: 服务端发布判定。DAILY_DEMAND 必须含 g1；OCCUPANCY 和 FIND_SEAT 必须含 g2、g3。缺失或任一 FAIL 均不可发布；metrics.baseline=true 的 persistence 对比版本可按基线验收策略切换，但只用于对照，查询/批处理仍按 gates 降级。metrics.assumption_only=true 的 mock 版本只能用于 B1/B2/D3 内部计算，不能生成用户可见的正式数字。
+          description: 统一发布判定。DAILY_DEMAND 必须含 g1；OCCUPANCY 和 FIND_SEAT 必须含 g2、g3；STAY_DURATION、NO_SHOW、WASTE 必须含 contract（工件输入输出契约检查）。缺失或任一 FAIL 均不可发布。名称、mock、assumption_only 和 baseline 元数据不改变校验、激活、推理或查询路径。
           additionalProperties:
             type: string
             enum:
               - PASS
               - FAIL
+        previous_stable:
+          type: boolean
+          description: 该族最近实际生效过、当前校验与工件均可用的回退版本。
         release_eligible:
           type: boolean
           description: 由服务端按 gates 计算；persistence 对比版本即使可切换，gates 失败时仍为 false，查询不返回数字。

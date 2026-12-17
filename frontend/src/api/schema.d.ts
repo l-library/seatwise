@@ -475,8 +475,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * 申诉详情（未验证）
-         * @description 状态：未验证（契约未与实现联调）。仅本人或有权管理员可读；详情可返回事件发生时的 evidence。
+         * 申诉详情
+         * @description 学生仅可读取本人的申诉；管理员可读取申诉；运维无读取权限。详情包含事件发生时的计分事实与规则。
          */
         get: operations["getAppeal"];
         put?: never;
@@ -917,6 +917,23 @@ export interface paths {
          *     REVERSE 追加一条冲正账本条目，不修改原条目；REJECT 只关闭工单；两者都留操作者与时间（SRS 7.2.6）。
          */
         post: operations["decideAppeal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/simulations/window": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 查询可用于政策模拟的历史区间 */
+        get: operations["simulationWindow"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1459,7 +1476,10 @@ export interface components {
             total: number;
         };
         CreditAccount: {
-            /** @example 92 */
+            /**
+             * @description clamp(100 + 最近180天账本分值合计, 0, 100)；原始加减分保留在只追加账本中。
+             * @example 92
+             */
             score: number;
             /**
              * @description 档位由政策的 credit_priority_tiers 推导；示例为普通档。
@@ -1486,7 +1506,10 @@ export interface components {
             reason_code: components["schemas"]["SettleReason"];
             /** @example -5 */
             delta: number;
-            /** @example 87 */
+            /**
+             * @description 该条目发生时最近180天账本分值合计加100，限制在0至100；同一时刻按条目ID排序。
+             * @example 87
+             */
             score_after: number;
             booking_id?: string | null;
             /** @example 12 */
@@ -1691,7 +1714,10 @@ export interface components {
             effective_at: string;
         };
         Metric: {
-            /** @enum {string} */
+            /**
+             * @description floor_imbalance 保留兼容字段名，表示区域利用率最高值与最低值之差（0–1）。
+             * @enum {string}
+             */
             key: "effective_utilization" | "waste_seat_minutes" | "find_seat_failure_rate" | "floor_imbalance";
             /** @example 0.712 */
             value: number;
@@ -1727,6 +1753,10 @@ export interface components {
                 to?: string;
             };
             group_by: string;
+            /** @description 列键到中文显示名（含单位）的映射，页面和导出共用。 */
+            column_labels?: {
+                [key: string]: string;
+            };
             rows: components["schemas"]["ReportRow"][];
         };
         ZoneCreateRequest: {
@@ -1974,10 +2004,12 @@ export interface components {
             };
             status: components["schemas"]["ModelStatus"];
             metrics: components["schemas"]["ModelMetrics"];
-            /** @description 服务端发布判定。DAILY_DEMAND 必须含 g1；OCCUPANCY 和 FIND_SEAT 必须含 g2、g3。缺失或任一 FAIL 均不可发布；metrics.baseline=true 的 persistence 对比版本可按基线验收策略切换，但只用于对照，查询/批处理仍按 gates 降级。metrics.assumption_only=true 的 mock 版本只能用于 B1/B2/D3 内部计算，不能生成用户可见的正式数字。 */
+            /** @description 统一发布判定。DAILY_DEMAND 必须含 g1；OCCUPANCY 和 FIND_SEAT 必须含 g2、g3；STAY_DURATION、NO_SHOW、WASTE 必须含 contract（工件输入输出契约检查）。缺失或任一 FAIL 均不可发布。名称、mock、assumption_only 和 baseline 元数据不改变校验、激活、推理或查询路径。 */
             gates: {
                 [key: string]: "PASS" | "FAIL";
             };
+            /** @description 该族最近实际生效过、当前校验与工件均可用的回退版本。 */
+            previous_stable?: boolean;
             /** @description 由服务端按 gates 计算；persistence 对比版本即使可切换，gates 失败时仍为 false，查询不返回数字。 */
             release_eligible?: boolean;
         };
@@ -3948,6 +3980,32 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
+        };
+    };
+    simulationWindow: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 可用历史范围；to 为开区间终点，无历史时两个日期均为 null。 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** Format: date */
+                        from: string | null;
+                        /** Format: date */
+                        to: string | null;
+                    };
+                };
+            };
+            403: components["responses"]["Forbidden"];
         };
     };
     createSimulation: {
