@@ -32,7 +32,7 @@ class WasteBatchServiceTest {
                     INSERT INTO model_version
                         (model_version, family, status, trained_from, trained_to, metrics, gates,
                          artifact_file)
-                    VALUES (?, ?, 'ACTIVE', ?, ?, '{"assumption_only":true}', '{}', ?)
+                    VALUES (?, ?, 'ACTIVE', ?, ?, '{"assumption_only":true}', '{"contract":"PASS"}', ?)
                     """, model[0], model[1], LocalDate.of(2024, 1, 1),
                     LocalDate.of(2025, 1, 1), model[2]);
         }

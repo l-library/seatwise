@@ -15,20 +15,19 @@ public class ModelGatePolicy {
         this.objectMapper = objectMapper;
     }
 
-    /**
-     * A model is publishable only when all required gates are present and PASS. Persistence
-     * comparison rows can still be selected as ACTIVE, but they must not produce user-facing
-     * numbers when they fail this check.
-     */
+    /** Gate requirements depend on the model family, never on its name or provenance. */
     public boolean publishable(ModelRepository.Row row) {
         Map<String, Object> gates = parse(row.gates());
-        List<String> required = "DAILY_DEMAND".equals(row.family())
-                ? List.of("g1") : List.of("g2", "g3");
+        List<String> required = switch (row.family()) {
+            case "DAILY_DEMAND" -> List.of("g1");
+            case "OCCUPANCY", "FIND_SEAT" -> List.of("g2", "g3");
+            default -> List.of("contract");
+        };
         return required.stream().allMatch(key -> "PASS".equals(gates.get(key)))
                 && gates.values().stream().allMatch(value -> "PASS".equals(value));
     }
 
-    /** Mocks and assumption-only models can feed internal batches but never public numbers. */
+    /** Provenance metadata, independent of release eligibility. */
     public boolean assumptionOnly(ModelRepository.Row row) {
         Map<String, Object> metrics = parse(row.metrics());
         return Boolean.TRUE.equals(metrics.get("assumption_only"));

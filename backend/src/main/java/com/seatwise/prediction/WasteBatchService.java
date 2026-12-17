@@ -87,7 +87,8 @@ public class WasteBatchService {
         ModelRepository.Row b2 = modelRepository.active("NO_SHOW").orElse(null);
         ModelRepository.Row d3 = modelRepository.active("WASTE").orElse(null);
         if (b1 == null || b2 == null || d3 == null
-                || !usable(b1) || !usable(b2) || !usable(d3)
+                || !gatePolicy.publishable(b1) || !gatePolicy.publishable(b2)
+                || !gatePolicy.publishable(d3)
                 || !scorer.available(b1.artifactFile())
                 || !scorer.available(b2.artifactFile())
                 || !scorer.available(d3.artifactFile())) {
@@ -187,10 +188,6 @@ public class WasteBatchService {
             return count;
         });
         return written == null ? 0 : written;
-    }
-
-    private boolean usable(ModelRepository.Row row) {
-        return gatePolicy.publishable(row) || gatePolicy.assumptionOnly(row);
     }
 
     private static LocalDateTime toLocal(Object value) {

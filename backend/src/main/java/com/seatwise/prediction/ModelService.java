@@ -26,18 +26,30 @@ public class ModelService {
     private final AuditWriter audit;
     private final ObjectMapper objectMapper;
     private final ModelGatePolicy gatePolicy;
+    private final PredictionScorer scorer;
 
     public ModelService(ModelRepository repository, IdempotencyService idempotencyService,
-            AuditWriter audit, ObjectMapper objectMapper, ModelGatePolicy gatePolicy) {
+            AuditWriter audit, ObjectMapper objectMapper, ModelGatePolicy gatePolicy,
+            PredictionScorer scorer) {
         this.repository = repository;
         this.idempotencyService = idempotencyService;
         this.audit = audit;
         this.objectMapper = objectMapper;
         this.gatePolicy = gatePolicy;
+        this.scorer = scorer;
     }
 
     public Map<String, Object> list() {
-        List<Map<String, Object>> items = repository.all().stream().map(this::view).toList();
+        Map<String, String> previous = new LinkedHashMap<>();
+        for (String version : repository.rollbackCandidates()) {
+            repository.find(version).filter(this::eligible).ifPresent(row ->
+                    previous.putIfAbsent(row.family(), row.modelVersion()));
+        }
+        List<Map<String, Object>> items = repository.all().stream().map(row -> {
+            Map<String, Object> item = view(row);
+            item.put("previous_stable", row.modelVersion().equals(previous.get(row.family())));
+            return item;
+        }).toList();
         return Map.of("items", items);
     }
 
@@ -111,20 +123,18 @@ public class ModelService {
                 "to", row.trainedTo().toString()));
         body.put("metrics", parse(row.metrics()));
         body.put("gates", parse(row.gates()));
-        body.put("release_eligible", gatePolicy.publishable(row));
+        body.put("release_eligible", eligible(row));
         return body;
     }
 
+    private boolean eligible(ModelRepository.Row row) {
+        return gatePolicy.publishable(row) && scorer.available(row.artifactFile());
+    }
+
     private void requireGates(ModelRepository.Row row) {
-        Map<String, Object> gates = parse(row.gates());
-        if (Boolean.TRUE.equals(parse(row.metrics()).get("baseline"))) {
-            // Persistence rows stay selectable for version-switch acceptance. Scoring and
-            // query paths check ModelGatePolicy again and degrade when gates fail.
-            return;
-        }
-        if (!gatePolicy.publishable(row)) {
+        if (!eligible(row)) {
             throw new ProblemException(HttpStatus.BAD_REQUEST, "VALIDATION_FAILED",
-                    "模型发布闸门未通过或不完整",
+                    "模型尚未完成发布检查或工件不可用",
                     Map.of("errors", List.of(Map.of("field", "gates",
                             "message", "该模型族缺少必填闸门或存在 FAIL"))));
         }

@@ -72,7 +72,7 @@ class ModelAdminHttpTest {
     }
 
     @Test
-    void allCandidateAndPersistenceVersionsCanBeSwitchedThroughTheAdminApi() throws Exception {
+    void onlyPassingVersionsCanBeSwitchedThroughTheAdminApi() throws Exception {
         for (String modelVersion : java.util.List.of(
                 "b3-2026w51", "b3-2026w51-persistence",
                 "d1-2026w51", "d1-2026w51-persistence",
@@ -82,9 +82,8 @@ class ModelAdminHttpTest {
                             .header("Idempotency-Key", UUID.randomUUID().toString())
                             .contentType(MediaType.APPLICATION_JSON)
                             .content("{\"reason\":\"version switch acceptance\",\"confirm\":true}"))
-                    .andExpect(status().isOk())
-                    .andExpect(jsonPath("$.model_version").value(modelVersion))
-                    .andExpect(jsonPath("$.status").value("ACTIVE"));
+                    .andExpect(java.util.Set.of("b3-2026w51-persistence", "d2-2026w51-persistence")
+                            .contains(modelVersion) ? status().isBadRequest() : status().isOk());
         }
     }
 
@@ -98,17 +97,26 @@ class ModelAdminHttpTest {
     }
 
     @Test
-    void persistenceBaselineCanBeActivatedAndItsArtifactIsLoaded() throws Exception {
+    void baselineMetadataDoesNotBypassFailedGates() throws Exception {
         assertTrue(scorer.available("d2-find-seat-persistence.onnx"));
         mockMvc.perform(post("/api/v1/admin/models/d2-2026w51-persistence/activate")
                         .header("Authorization", OPERATOR)
                         .header("Idempotency-Key", UUID.randomUUID().toString())
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"reason\":\"persistence baseline acceptance\",\"confirm\":true}"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.model_version").value("d2-2026w51-persistence"))
-                .andExpect(jsonPath("$.status").value("ACTIVE"));
-        assertTrue(scorer.available("d2-find-seat-persistence.onnx"));
+                        .content("{\"reason\":\"baseline check\",\"confirm\":true}"))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void mockAndTrainedProvenanceUseIdenticalGateAndActivationPaths() throws Exception {
+        jdbc.update("UPDATE model_version SET metrics='{}', status='CANDIDATE' "
+                + "WHERE model_version='b1-stay-2026w51-mock'");
+        mockMvc.perform(post("/api/v1/admin/models/b1-stay-2026w51-mock/activate")
+                        .header("Authorization", OPERATOR)
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"reason\":\"contract verified\",\"confirm\":true}"))
+                .andExpect(status().isOk());
     }
 
     @Test
@@ -148,11 +156,11 @@ class ModelAdminHttpTest {
 
     @Test
     void operatorCanRollbackModelPointerToPreviousVersion() throws Exception {
-        mockMvc.perform(post("/api/v1/admin/models/d2-2026w51-persistence/activate")
+        mockMvc.perform(post("/api/v1/admin/models/d2-2026w49/activate")
                         .header("Authorization", OPERATOR)
                         .header("Idempotency-Key", UUID.randomUUID().toString())
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"reason\":\"demo switch\",\"confirm\":true}"))
+                        .content("{\"reason\":\"candidate switch\",\"confirm\":true}"))
                 .andExpect(status().isOk());
         mockMvc.perform(post("/api/v1/admin/models/d2-2026w51/activate")
                         .header("Authorization", OPERATOR)

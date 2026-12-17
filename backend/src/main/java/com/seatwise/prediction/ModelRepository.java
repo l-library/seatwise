@@ -40,6 +40,14 @@ public class ModelRepository {
                 """, MAPPER);
     }
 
+    public List<String> rollbackCandidates() {
+        return jdbc.queryForList("""
+                SELECT model_version FROM model_version
+                WHERE status = 'ROLLED_BACK' AND last_active_at IS NOT NULL
+                ORDER BY last_active_at DESC, model_version DESC
+                """, String.class);
+    }
+
     public Optional<Row> find(String modelVersion) {
         return jdbc.query("""
                 SELECT model_version, family, status, trained_from, trained_to,
@@ -61,7 +69,8 @@ public class ModelRepository {
     public int deactivateActive(String family) {
         return jdbc.update("""
                 UPDATE model_version
-                SET status = 'ROLLED_BACK', updated_at = CURRENT_TIMESTAMP
+                SET status = 'ROLLED_BACK', last_active_at = CURRENT_TIMESTAMP,
+                           updated_at = CURRENT_TIMESTAMP
                 WHERE family = ? AND status = 'ACTIVE'
                 """, family);
     }
@@ -69,7 +78,8 @@ public class ModelRepository {
     public int activate(String modelVersion) {
         return jdbc.update("""
                 UPDATE model_version
-                SET status = 'ACTIVE', updated_at = CURRENT_TIMESTAMP
+                SET status = 'ACTIVE', last_active_at = CURRENT_TIMESTAMP,
+                           updated_at = CURRENT_TIMESTAMP
                 WHERE model_version = ?
                 """, modelVersion);
     }
