@@ -51,7 +51,7 @@ test('预约卡片深链进入信用页时高亮对应记录并直接打开申�
   render(<MemoryRouter initialEntries={['/student/credit?entry=cle_demo_no_show&appeal=1#credit-ledger']}><CreditPage /></MemoryRouter>)
   expect(await screen.findByRole('combobox', { name: '申诉原因' })).toBeTruthy()
   expect(screen.getByRole('textbox', { name: '情况说明' })).toBeTruthy()
-  const heading = await screen.findByRole('heading', { name: '未按时签到 · -5 分' })
+  const heading = await screen.findByRole('heading', { name: /未按时签到.*-5 分/ })
   expect(heading.closest('article')?.getAttribute('data-highlighted')).toBe('true')
   expect(heading.closest('article')?.getAttribute('aria-current')).toBe('true')
 })

@@ -43,7 +43,8 @@ export default function SeatLayoutPicker({ zoneId, seats, selected, disabled, se
         <h3 className="font-semibold">未定位座位</h3>
         <ul aria-label="未定位座位列表" className="flex flex-wrap gap-2">{unplaced.map((seat) => <li key={seat.id}>
           <button type="button" className="sw-button" disabled={disabled || seat.status !== 'AVAILABLE'} aria-pressed={selected === seat.id}
-            onClick={() => choose(seat.id)}>{seat.label} · {seat.status === 'AVAILABLE' ? '可预约' : seat.status === 'BOOKED' ? '已占用' : '暂不可用'}</button>
+            aria-label={`${seat.label}，${seat.status === 'AVAILABLE' ? '可预约' : seat.status === 'BOOKED' ? '已占用' : '暂不可用'}`}
+            onClick={() => choose(seat.id)}><span>{seat.label}</span><span className="sw-muted text-xs font-normal">{seat.status === 'AVAILABLE' ? '可预约' : seat.status === 'BOOKED' ? '已占用' : '暂不可用'}</span></button>
         </li>)}</ul>
       </div>}
     </> : <>

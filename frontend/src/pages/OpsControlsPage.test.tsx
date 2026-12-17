@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { afterEach, expect, test, vi } from 'vitest'
 import { clearSession, writeSession } from '../auth/session'
@@ -44,7 +44,9 @@ test.each(['STUDENT', 'ADMIN'] as const)('%s 不能读取运维开关或漂移',
 test('当前状态与告警使用业务语言，不展示禁用操作、代码或原始时间戳', async () => {
   setup()
   await screen.findByRole('checkbox', { name: '启用预测' })
-  expect(screen.getByText('超额预约：未启用 · 完成超额预约安全验证后可用')).toBeTruthy()
+  const oversell = screen.getByText('超额预约').closest('div')!
+  expect(within(oversell).getByText('未启用')).toBeTruthy()
+  expect(within(oversell).getByText('完成超额预约安全验证后可用')).toBeTruthy()
   expect(screen.queryByRole('checkbox', { name: /超额|LLM/ })).toBeNull()
   for (const text of ['告警：预测误差连续5天超标', '告警：区域使用分布变化较大', '告警：校历数据已过期7天',
     '平均误差：30.0 个百分点', '最大变化：60 个百分点', '已过期 14 天']) expect(screen.getByText(text)).toBeTruthy()

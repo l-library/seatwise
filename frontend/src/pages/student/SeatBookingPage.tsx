@@ -236,7 +236,11 @@ export default function SeatBookingPage() {
     <section className="sw-card" aria-labelledby="select-seat">
       <div className="flex flex-wrap items-center gap-x-6 gap-y-1">
         <h2 id="select-seat" className="sw-step"><span className="sw-step-number" aria-hidden="true">2</span>选择座位</h2>
-        {search && <p className="sw-muted text-xs">{search.zoneName} · {displayDate(search.start)} {displayClock(search.start)} · {search.duration} 分钟</p>}
+        {search && <p className="flex flex-wrap items-center gap-x-3 gap-y-1 sw-muted text-xs">
+          <span>{search.zoneName}</span>
+          <span>{displayDate(search.start)} {displayClock(search.start)}</span>
+          <span>{search.duration} 分钟</span>
+        </p>}
       </div>
       <ul aria-label="座位状态图例" className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs">
         <li className="flex items-center gap-1.5"><span className="sw-seat-swatch" data-state="available" aria-hidden="true" />可预约</li>
@@ -247,8 +251,11 @@ export default function SeatBookingPage() {
       {!search ? <p className="sw-muted rounded-xl bg-canvas px-4 py-8 text-center text-sm">选择日期、时段和区域后，查看可预约的座位。</p> :
         map.loading ? <p role="status">正在读取座位…</p> : 'error' in map ?
           <RequestError error={map.error} retry={() => setRevision((value) => value + 1)} /> : map.data && <>
-            <p className="sw-muted text-xs" role="status">共 {map.data.seats.length} 席 · 当前可预约 {map.data.seats.filter((item) => item.status === 'AVAILABLE').length}
-              {!map.data.seats.some((item) => item.status === 'AVAILABLE') && ' · 该时段没有可预约座位，请更换区域或时段。'}</p>
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1" role="status">
+              <p className="sw-muted text-xs">共 {map.data.seats.length} 席</p>
+              <p className="sw-muted text-xs">当前可预约 {map.data.seats.filter((item) => item.status === 'AVAILABLE').length}</p>
+              {!map.data.seats.some((item) => item.status === 'AVAILABLE') && <p className="sw-muted text-xs">该时段没有可预约座位，请更换区域或时段。</p>}
+            </div>
             <SeatLayoutPicker key={`${search.zoneId}-${revision}`} zoneId={search.zoneId} seats={map.data.seats} selected={currentSeat?.id}
               disabled={write.pending || Boolean(booking)} select={(item) => {
                 if (seat?.id !== item.id) { setSeat(item); write.edited() }
@@ -257,7 +264,7 @@ export default function SeatBookingPage() {
                 const selected = currentSeat?.id === item.id
                 const label = item.status === 'AVAILABLE' ? '可预约' : item.status === 'BOOKED' ? '已占用' : '暂不可用'
                 const Icon = selected ? Check : item.status === 'AVAILABLE' ? Armchair : item.status === 'BOOKED' ? UserRound : Ban
-                return <li key={item.id}><button type="button" className="sw-seat" data-status={item.status} aria-label={`${item.label} · ${label}`} aria-pressed={selected}
+                return <li key={item.id}><button type="button" className="sw-seat" data-status={item.status} aria-label={`${item.label}，${label}`} aria-pressed={selected}
                   disabled={item.status !== 'AVAILABLE' || write.pending || Boolean(booking)} onClick={() => {
                     if (seat?.id !== item.id) { setSeat(item); write.edited() }
                   }}><Icon aria-hidden="true" size={20} strokeWidth={1.8} /><span>{item.label}</span></button></li>
@@ -293,8 +300,9 @@ export default function SeatBookingPage() {
       {expiredSlot && <p role="status">该时段已开始，请选择之后的时段并重新查看座位。</p>}
       {problem?.alternatives?.length ? <ul aria-label="同一时段的备选座位" className="space-y-3">{problem.alternatives.map((item) =>
         <li key={item.id}>
-          <button type="button" className="sw-button" disabled={write.pending} onClick={() => selectAlternative(item, Date.now())}>
-            选择备选座位：{item.zone.name} · {item.label}
+          <button type="button" className="sw-button" disabled={write.pending} aria-label={`选择备选座位：${item.zone.name} ${item.label}`} onClick={() => selectAlternative(item, Date.now())}>
+            <span>选择备选座位</span>
+            <span className="sw-muted text-xs font-normal">{item.zone.name} {item.label}</span>
           </button>
         </li>)}</ul> : problem?.code === 'SEAT_TAKEN' && <p>暂无可用备选，请重新选择区域或时段。</p>}
       {problem?.suggested_slots?.length ? <ul aria-label="备选时段">{problem.suggested_slots.map((item, index) =>
@@ -312,7 +320,7 @@ export default function SeatBookingPage() {
       </dl>
       <p>{deadlineText
         ? `请于 ${deadlineText} 前到达座位完成签到（窗口 ${displayClock(booking.slot.start)}–${deadlineText}）。`
-        : `请在${graceText}到达座位完成签到。`}在“我的预约”输入现场座位码即可签到。逾期未签到将自动释放座位并{noShowText}。</p>
+        : `请在${graceText}到达座位完成签到。`}进入“我的预约”后，可扫描签到设备上的二维码，或输入现场座位码完成签到。逾期未签到将自动释放座位并{noShowText}。</p>
       <Link className="sw-link" to="/student/bookings">查看我的预约</Link>
     </section>}
   </>

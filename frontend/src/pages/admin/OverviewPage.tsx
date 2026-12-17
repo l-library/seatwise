@@ -116,7 +116,10 @@ export default function OverviewPage() {
         <ul className="grid gap-2 sm:grid-cols-2">{result.data.metrics.map((metric) => <li className="sw-card" key={metric.key}>
           <h3 className="font-semibold text-heading">{metricLabels[metric.key] ?? metric.key}</h3>
           <p className="text-xl text-heading">{metricValue(metric, metric.value)}</p>
-          <details className="text-xs sw-muted"><summary>统计详情</summary><p>有记录的日期：{percent.format(metric.coverage)}{metric.baseline != null && ` · 基线：${metricValue(metric, metric.baseline)}`}</p></details>
+          <details className="text-xs sw-muted"><summary>统计详情</summary><p className="flex flex-wrap gap-x-3">
+            <span>有记录的日期：{percent.format(metric.coverage)}</span>
+            {metric.baseline != null && <span>基线：{metricValue(metric, metric.baseline)}</span>}
+          </p></details>
         </li>)}</ul>
       </>}
     <Report key={JSON.stringify(filters)} filters={filters} zones={'data' in zones ? zones.data.items : []} />

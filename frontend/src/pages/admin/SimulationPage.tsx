@@ -205,14 +205,17 @@ function Report({ task, restart }: { task: Task; restart: () => void }) {
 
   const report = !error && !reading ? result : undefined
   return <section className="sw-card" aria-labelledby="simulation-result-title">
-    <h3 ref={heading} tabIndex={-1} id="simulation-result-title" className="font-semibold text-heading">政策对比结果</h3>
+    <h3 ref={heading} tabIndex={-1} id="simulation-result-title" className="text-base font-semibold text-heading">政策对比结果</h3>
     <p role="status">{reading ? '正在读取模拟结果…' : error ? '结果读取失败，已暂停轮询。' : `任务${statuses[result?.status ?? task.accepted.status]}`}</p>
     <RequestError error={error} retry={() => { setReading(true); setError(undefined); setRevision((value) => value + 1) }} />
     {report?.status === 'FAILED' && <p className="sw-error" role="alert">{report.data_notes?.[0] ?? '本次模拟未完成，请调整历史日期区间后重新提交。'}</p>}
     {report?.status === 'DONE' && <>
       {report.window?.from && report.window.to && <p>{report.window.from} 至 {shiftDate(report.window.to, -1)}</p>}
       <details className="text-sm sw-muted"><summary>计算详情</summary>
-        <p>基线规则版本：{task.version} · 数据覆盖：{report.coverage === undefined ? '未记录' : `${formatNumber(report.coverage * 100)}%`}（窗口内有预约记录的日期占比）</p>
+        <p className="flex flex-wrap gap-x-3">
+          <span>基线规则版本：{task.version}</span>
+          <span>数据覆盖：{report.coverage === undefined ? '未记录' : `${formatNumber(report.coverage * 100)}%`}（窗口内有预约记录的日期占比）</span>
+        </p>
         {report.model_version && <p>重放版本：{report.model_version}</p>}
         {report.data_notes && report.data_notes.length > 0 && <ul className="list-disc pl-5">{report.data_notes.map((note) => <li key={note}>{note}</li>)}</ul>}
       </details>
@@ -298,9 +301,14 @@ export default function SimulationPage() {
     {task ? <Report task={task} restart={() => { setTask(undefined); write.edited(); setValidation(''); setRevision((value) => value + 1); heading.current?.focus() }} /> : <>
       {policy.loading ? <p role="status">正在读取生效政策…</p> : 'error' in policy ? <RequestError error={policy.error} retry={() => setRevision((value) => value + 1)} /> :
         <form className="sw-card" onSubmit={submit} noValidate onChange={() => { write.edited(); setValidation('') }}>
-          <div className="mb-3">
+          <div className="mb-3 space-y-2">
             <h3 className="font-semibold text-heading">当前生效政策</h3>
-            <p className="text-sm sw-muted">签到宽限期 {readValues(policy.data.params)?.grace} 分钟 · 暂离超时 {readValues(policy.data.params)?.away} 分钟 · 单次预约上限 {readValues(policy.data.params)?.single} 分钟 · 单日预约上限 {readValues(policy.data.params)?.daily} 分钟</p>
+            <dl className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+              <div className="rounded-xl border border-line bg-code px-3 py-2"><dt className="sw-muted text-xs">签到宽限期</dt><dd className="mt-0.5 font-semibold text-heading">{readValues(policy.data.params)?.grace} 分钟</dd></div>
+              <div className="rounded-xl border border-line bg-code px-3 py-2"><dt className="sw-muted text-xs">暂离超时</dt><dd className="mt-0.5 font-semibold text-heading">{readValues(policy.data.params)?.away} 分钟</dd></div>
+              <div className="rounded-xl border border-line bg-code px-3 py-2"><dt className="sw-muted text-xs">单次预约上限</dt><dd className="mt-0.5 font-semibold text-heading">{readValues(policy.data.params)?.single} 分钟</dd></div>
+              <div className="rounded-xl border border-line bg-code px-3 py-2"><dt className="sw-muted text-xs">单日预约上限</dt><dd className="mt-0.5 font-semibold text-heading">{readValues(policy.data.params)?.daily} 分钟</dd></div>
+            </dl>
           </div>
           {history.loading ? <p role="status">正在查找可用历史…</p> : 'error' in history ? <RequestError error={history.error} retry={() => setRevision((value) => value + 1)} /> :
             available?.from && defaultTo ? <p className="sw-muted text-sm">可用历史：{available.from} 至 {defaultTo}</p> : <p className="sw-error" role="status">暂无历史预约记录，无法重放。请先完成预约与签到记录后再试。</p>}

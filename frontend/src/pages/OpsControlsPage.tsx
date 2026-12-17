@@ -65,7 +65,10 @@ const loadDrift = async (signal: AbortSignal) => readDrift(await apiGet('/admin/
 function RollingMaeDetails({ checks }: { checks: Drift['rolling_mae'] }) {
   return <>{checks.map((check, index) => <div key={index} className="space-y-1">
     <p>预测误差监测：{statusLabels[check.status]}</p>
-    <p>已收集 {check.days_observed}/5 天数据 · 连续超标 {check.consecutive_exceeded_days} 天</p>
+    <p className="flex flex-wrap gap-x-3">
+      <span>已收集 {check.days_observed}/5 天数据</span>
+      <span>连续超标 {check.consecutive_exceeded_days} 天</span>
+    </p>
     {check.mae !== null && <p>平均误差：{(check.mae * 100).toFixed(1)} 个百分点</p>}
     <p>告警阈值：{(check.threshold * 100).toFixed(1)} 个百分点</p>
   </div>)}</>
@@ -113,7 +116,10 @@ function FlagForm({ flags, updated, write }: { flags: Flags; updated: () => void
         <p className="mb-2 flex items-center justify-between font-medium">{labels[key]}<span className="sw-badge">{flags.feature_flag[key] ? '已开启' : '已关闭'}</span></p>
         <label className="flex items-center gap-2"><input type="checkbox" checked={features[key]} onChange={(event) => { setFeatures((previous) => ({ ...previous, [key]: event.target.checked })); edit() }} />启用{labels[key]}</label>
       </div>)}</div>
-      <p>超额预约：{flags.feature_flag.oversell ? '已开启' : '未启用 · 完成超额预约安全验证后可用'}</p>
+      <div className="space-y-1">
+        <p className="flex flex-wrap items-center gap-2 font-medium text-heading">超额预约<span className="sw-badge">{flags.feature_flag.oversell ? '已开启' : '未启用'}</span></p>
+        {!flags.feature_flag.oversell && <p className="sw-muted text-xs">完成超额预约安全验证后可用</p>}
+      </div>
       {(['oversell', 'llm'] as const).filter((key) => flags.feature_flag[key]).map((key) => <label className="flex gap-2" key={key}>
         <input type="checkbox" checked={features[key]} onChange={(event) => { setFeatures((previous) => ({ ...previous, [key]: event.target.checked })); edit() }} />启用{labels[key]}
       </label>)}
@@ -151,14 +157,16 @@ function Controls() {
         <p className="text-xs sw-muted">报告生成时间：{displayTime(drift.data.generated_at)}</p>
         <h4 className="font-semibold">当前告警</h4>
         {drift.data.triggered.length ? <ul className="list-inside list-disc">{drift.data.triggered.map((item) => <li key={item}>告警：{triggerLabels[item] ?? '运行监测异常'}</li>)}</ul> : <p>暂无已触发告警。</p>}
-        <div className="rounded-lg border border-line p-3">
-          <RollingMaeDetails checks={drift.data.rolling_mae} />
-        </div>
-        <div className="rounded-lg border border-line p-3">
-          <ShareShiftDetails checks={drift.data.share_shift} />
-        </div>
-        <div className="rounded-lg border border-line p-3">
-          <PortHealthDetails checks={drift.data.port_health} />
+        <div className="grid gap-3 lg:grid-cols-3">
+          <div className="rounded-xl border border-line bg-code p-3">
+            <RollingMaeDetails checks={drift.data.rolling_mae} />
+          </div>
+          <div className="rounded-xl border border-line bg-code p-3">
+            <ShareShiftDetails checks={drift.data.share_shift} />
+          </div>
+          <div className="rounded-xl border border-line bg-code p-3">
+            <PortHealthDetails checks={drift.data.port_health} />
+          </div>
         </div>
       </>}
     </section>

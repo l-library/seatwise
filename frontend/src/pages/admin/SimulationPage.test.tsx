@@ -145,7 +145,14 @@ test('读取当前生效的任意合法参数；仅提交修改的字段并支�
   }
   const candidate = { max_booking_minutes: { single: 90 } }
   const fetcher = setup(makeReport(candidate, {}, currentPolicy), currentPolicy)
-  await screen.findByText(/签到宽限期 20 分钟 · 暂离超时 25 分钟 · 单次预约上限 180 分钟 · 单日预约上限 360 分钟/)
+  const currentPolicySummary = (await screen.findByText('签到宽限期')).closest('dl')!
+  expect(within(currentPolicySummary).getByText('20 分钟')).toBeTruthy()
+  expect(within(currentPolicySummary).getByText('暂离超时')).toBeTruthy()
+  expect(within(currentPolicySummary).getByText('25 分钟')).toBeTruthy()
+  expect(within(currentPolicySummary).getByText('单次预约上限')).toBeTruthy()
+  expect(within(currentPolicySummary).getByText('180 分钟')).toBeTruthy()
+  expect(within(currentPolicySummary).getByText('单日预约上限')).toBeTruthy()
+  expect(within(currentPolicySummary).getByText('360 分钟')).toBeTruthy()
   expect(screen.getByLabelText<HTMLInputElement>('候选签到宽限期（分钟）').value).toBe('20')
   expect(screen.getByLabelText<HTMLInputElement>('候选暂离超时（分钟）').value).toBe('25')
   expect(screen.getByLabelText<HTMLInputElement>('候选单次预约上限（分钟）').value).toBe('180')

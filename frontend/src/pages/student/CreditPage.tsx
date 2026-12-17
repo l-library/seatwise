@@ -137,9 +137,12 @@ export default function CreditPage() {
             key={entry.id}
             data-highlighted={highlighted === entry.id ? 'true' : undefined}
             aria-current={highlighted === entry.id ? 'true' : undefined}>
-            <h3 className="font-semibold text-heading">{entry.reversal_of ? creditReasons.APPEAL_REVERSAL : creditReasons[entry.reason_code] || '信用分调整'} · {entry.delta > 0 ? '+' : ''}{entry.delta} 分</h3>
+            <h3 className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 font-semibold text-heading">
+              <span>{entry.reversal_of ? creditReasons.APPEAL_REVERSAL : creditReasons[entry.reason_code] || '信用分调整'}</span>
+              <span className="text-sm font-medium sw-muted">{entry.delta > 0 ? '+' : ''}{entry.delta} 分</span>
+            </h3>
             {entry.description && <p className="sw-muted text-sm">{entry.description}</p>}
-            <p className="sw-muted text-sm">{displayTime(entry.occurred_at)} · 结算后 {entry.score_after} 分</p>
+            <p className="flex flex-wrap gap-x-3 text-sm sw-muted"><span>{displayTime(entry.occurred_at)}</span><span>结算后 {entry.score_after} 分</span></p>
             {entry.reversal_of && <p className="sw-muted text-sm">本次为申诉通过后退还的分值。</p>}
             {entry.appealable && (activeEditing === entry.id ? <AppealForm entry={entry} created={(id) => {
               closeEditing(); setAppealPage(0); setSelected(id); setNotice('申诉已提交，可在我的申诉查看处理结果。'); reload()

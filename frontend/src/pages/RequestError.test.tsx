@@ -36,7 +36,8 @@ test.each([undefined, 'STUDENT', 'ADMIN', 'OPERATOR'] as const)('错误原因直
     const summary = screen.getByText('技术信息')
     expect(summary.closest('details')?.open).toBe(false)
     fireEvent.click(summary)
-    expect(screen.getByText('HTTP 409 · BOOKING_STATE_CONFLICT').closest('details')?.open).toBe(true)
+    expect(screen.getByText('HTTP 409').closest('details')?.open).toBe(true)
+    expect(screen.getByText('错误码：BOOKING_STATE_CONFLICT')).toBeTruthy()
     expect(screen.getByText('追踪编号：trace-secret')).toBeTruthy()
   } else {
     expect(screen.queryByText('技术信息')).toBeNull()
@@ -121,7 +122,10 @@ test.each([undefined, 'STUDENT', 'ADMIN', 'OPERATOR'] as const)('历史首次结
   expect(screen.queryByText(/后重试|后再操作/)).toBeNull()
   expect(retries).toBe(0)
   if (!role || role === 'STUDENT') expect(screen.queryByText(/HTTP|IDEMPOTENCY_RESULT_UNAVAILABLE|legacy-secret/)).toBeNull()
-  if (role === 'OPERATOR') expect(screen.getByText('HTTP 409 · IDEMPOTENCY_RESULT_UNAVAILABLE').closest('details')?.open).toBe(false)
+  if (role === 'OPERATOR') {
+    expect(screen.getByText('HTTP 409').closest('details')?.open).toBe(false)
+    expect(screen.getByText('错误码：IDEMPOTENCY_RESULT_UNAVAILABLE')).toBeTruthy()
+  }
 })
 
 test('历史结果不可恢复且没有 detail 时不泄露工程标题或建议重复提交', () => {

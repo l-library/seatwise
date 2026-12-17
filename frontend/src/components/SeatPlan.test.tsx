@@ -23,7 +23,7 @@ function plan() {
   const plane = screen.getByAltText('区域平面图').parentElement!
   vi.spyOn(viewport, 'getBoundingClientRect').mockReturnValue({ left: 0, top: 0, width: 800, height: 480 } as DOMRect)
   vi.spyOn(plane, 'getBoundingClientRect').mockReturnValue({ left: 0, top: 40, right: 800, bottom: 440, width: 800, height: 400 } as DOMRect)
-  return { viewport, select, place, move, seat: screen.getByRole('button', { name: 'A-01 · 启用' }) }
+  return { viewport, select, place, move, seat: screen.getByRole('button', { name: 'A-01，启用' }) }
 }
 
 test('点击空白生成归一化坐标，平移不误增座位', () => {
@@ -83,24 +83,24 @@ test('公开视图用不带文字的圆点标记显示状态，窄视口保留�
   expect(viewport.style.minWidth).toBe('740px')
   expect(viewport.style.minHeight).toBe('565px')
   expect(viewport.parentElement?.classList.contains('overflow-x-auto')).toBe(true)
-  const selected = screen.getByRole('button', { name: 'A-01 · 可预约' })
+  const selected = screen.getByRole('button', { name: 'A-01，可预约' })
   expect(selected.className).toBe('sw-seat-marker')
   expect(selected.textContent).toBe('')
   expect(selected.getAttribute('data-state')).toBe('selected')
   expect(selected.getAttribute('data-label')).toBe('A-01')
   expect(selected.getAttribute('aria-pressed')).toBe('true')
-  expect(selected.getAttribute('title')).toBe('A-01 · 可预约')
-  const available = screen.getByRole<HTMLButtonElement>('button', { name: 'A-02 · 可预约' })
+  expect(selected.getAttribute('title')).toBe('A-01，可预约')
+  const available = screen.getByRole<HTMLButtonElement>('button', { name: 'A-02，可预约' })
   expect(available.getAttribute('data-state')).toBe('available')
   expect(available.disabled).toBe(false)
   expect(available.textContent).toBe('')
   fireEvent.click(available)
   expect(select).toHaveBeenCalledWith('b')
-  const booked = screen.getByRole<HTMLButtonElement>('button', { name: 'A-03 · 已占用' })
+  const booked = screen.getByRole<HTMLButtonElement>('button', { name: 'A-03，已占用' })
   expect(booked.getAttribute('data-state')).toBe('occupied')
   expect(booked.disabled).toBe(true)
   expect(booked.textContent).toBe('')
-  const closed = screen.getByRole<HTMLButtonElement>('button', { name: 'A-04 · 暂不可用' })
+  const closed = screen.getByRole<HTMLButtonElement>('button', { name: 'A-04，暂不可用' })
   expect(closed.getAttribute('data-state')).toBe('unavailable')
   expect(closed.disabled).toBe(true)
 })

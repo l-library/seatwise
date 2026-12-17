@@ -50,7 +50,7 @@ test('有原生 BarcodeDetector 时持续识别并去除重复提交，关闭时
   vi.stubGlobal('fetch', vi.fn(() => { throw new Error('扫描组件不应自行发起网络请求') }))
   const onClose = vi.fn()
   const view = render(<MemoryRouter>
-    <QrScanner pending={false} error={undefined} onDetected={onDetected} onClose={onClose} zoneLabel="东区 · E-01" />
+    <QrScanner pending={false} error={undefined} onDetected={onDetected} onClose={onClose} zoneLabel="东区 E-01" />
   </MemoryRouter>)
   const dialog = screen.getByRole('dialog', { name: '扫码签到' })
   expect(dialog.className).toContain('fixed inset-0')

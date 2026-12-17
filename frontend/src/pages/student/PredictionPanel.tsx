@@ -38,7 +38,7 @@ export function PredictionCard({ value, showProbability = true }: { value: Predi
       <span>{value.proxy_metric ? '估算' : ''}找座机会：{{ LOW: '较少', MEDIUM: '一般', HIGH: '较多' }[value.band]}</span>
       {showProbability && value.probability != null && <span className="rounded-full bg-brand-soft px-3 py-1 text-lg">{Math.round(value.probability * 100)}%</span>}
     </p>
-    <p className="text-sm">{value.zone.name} · {displayClock(value.slot.start)}–{displayClock(value.slot.end)}</p>
+    <p className="flex flex-wrap items-center gap-x-3 text-sm"><span className="font-medium text-heading">{value.zone.name}</span><span className="sw-muted">{displayClock(value.slot.start)}–{displayClock(value.slot.end)}</span></p>
     <p className="text-xs sw-muted">更新于 {displayTime(value.feature_as_of)}</p>
     <Metadata value={value} />
   </div>
@@ -81,7 +81,7 @@ function RegionRanking({ search, zones, current }: { search: PredictionSearch; z
     {result.loading ? <p role="status">正在比较区域…</p> : <>
       {!ranked.length && <p>区域比较更新中。</p>}
       <ol aria-label="区域找座概率排序" className="space-y-3">{ranked.map((value, index) => <li className="rounded-xl border border-line p-3" key={value.zone.id}>
-        <h4 className="mb-2 font-medium text-heading">第 {index + 1} 位 · {value.zone.name}</h4><PredictionCard value={value} />
+        <h4 className="mb-2 flex flex-wrap items-baseline gap-x-2 font-medium text-heading"><span className="sw-muted text-xs">第 {index + 1} 位</span><span>{value.zone.name}</span></h4><PredictionCard value={value} />
       </li>)}</ol>
       {!!unranked.length && <><p className="text-xs sw-muted">其他区域</p>
         <ul aria-label="不参与排序的区域" className="space-y-3">{unranked.map(({ zone, value }) => <li className="rounded-xl border border-line p-3" key={zone.id}>
@@ -107,10 +107,11 @@ function Occupancy({ search }: { search: PredictionSearch }) {
   return <div className="space-y-2 pt-3">
 
     {result.loading ? <p role="status">正在读取区域占用趋势…</p> : !timeline ? <Unavailable /> : <>
-      <p>{timeline.zone.name} · {timeline.proxy_metric ? '估算占用' : '区域占用'}</p>
+      <p className="flex flex-wrap items-center gap-x-2"><span className="font-medium text-heading">{timeline.zone.name}</span><span className="sw-muted text-sm">{timeline.proxy_metric ? '估算占用' : '区域占用'}</span></p>
       <Metadata value={timeline} />
-      <ul className="grid grid-cols-2 gap-2 sm:grid-cols-4">{timeline.series.map((point) => <li className="rounded-lg border border-line p-2" key={point.slot_start}>
-        {displayTime(point.slot_start)} · 占用{bandLabels[point.band]}
+      <ul className="grid grid-cols-2 gap-2 sm:grid-cols-4">{timeline.series.map((point) => <li className="space-y-0.5 rounded-lg border border-line p-2" key={point.slot_start}>
+        <span className="block sw-muted text-xs">{displayTime(point.slot_start)}</span>
+        <span className="block font-medium text-heading">占用{bandLabels[point.band]}</span>
       </li>)}</ul>
     </>}
   </div>

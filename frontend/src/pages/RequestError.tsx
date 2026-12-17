@@ -81,7 +81,7 @@ export default function RequestError({ error, retry }: { error: unknown; retry?:
       {role === 'ADMIN' && api?.trace_id && <p>错误编号：{api.trace_id}（如需排查可发给运维）</p>}
       {role === 'OPERATOR' && !localMessage && <details className="mt-2">
         <summary>技术信息</summary>
-        {api && <p>HTTP {api.status}{api.code ? ` · ${api.code}` : ''}</p>}
+        {api && <p className="flex flex-wrap gap-x-3"><span>HTTP {api.status}</span>{api.code && <span>错误码：{api.code}</span>}</p>}
         {!api && error instanceof Error && <p>{error.message}</p>}
         {problem?.current_state && <p>当前状态：{problem.current_state}</p>}
         {problem?.appeal_id && <p>已有申诉：{appealLabel(problem.appeal_id)}</p>}

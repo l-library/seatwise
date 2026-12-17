@@ -109,7 +109,7 @@ body {
 
 @layer components {
   .sw-card {
-    @apply min-w-0 space-y-4 rounded-2xl border border-line bg-surface p-4 sm:p-6;
+    @apply min-w-0 space-y-4 rounded-2xl border border-line bg-surface p-4 sm:p-5;
     box-shadow: var(--shadow);
   }
 
@@ -148,8 +148,9 @@ body {
   }
 
   .sw-link {
-    @apply font-medium underline underline-offset-4;
+    @apply rounded-sm font-medium;
     color: var(--link);
+    text-decoration: none;
   }
 
   .sw-link:hover {

@@ -142,7 +142,8 @@ export default function SeatPlan({ src, width, height, seats, selected, onSelect
       <button type="button" className="sw-button" onClick={() => zoomBy(1.4)} disabled={view.zoom >= 6}>放大</button>
       <button type="button" className="sw-button" onClick={() => zoomBy(1 / 1.4)} disabled={view.zoom <= 1}>缩小</button>
       <button type="button" className="sw-button" onClick={() => setView({ x: 0, y: 0, zoom: 1 })}>适应画面</button>
-      <span className="sw-muted text-xs">{Math.round(view.zoom * 100)}% · 双指缩放 / 拖动空白平移</span>
+      <span className="sw-muted text-xs">{Math.round(view.zoom * 100)}%</span>
+      <span className="sw-muted text-xs">双指缩放 / 拖动空白平移</span>
     </div>
     <div className="overflow-x-auto rounded-xl border border-line">
       <div ref={viewport} role="region" aria-label="座位平面图" className="relative overflow-hidden bg-slate-100"
@@ -163,8 +164,8 @@ export default function SeatPlan({ src, width, height, seats, selected, onSelect
               : editing ? seat.status === 'ACTIVE' ? 'available' : 'unavailable'
               : seat.status === 'AVAILABLE' ? 'available' : seat.status === 'BOOKED' ? 'occupied' : 'unavailable'
             return <button key={seat.id} data-seat={seat.id} data-state={state} data-label={seat.label} className="sw-seat-marker"
-              type="button" title={`${seat.label} · ${status}`} disabled={disabled || unavailable}
-              aria-label={`${seat.label} · ${status}`} aria-pressed={selected === seat.id}
+              type="button" title={`${seat.label}，${status}`} disabled={disabled || unavailable}
+              aria-label={`${seat.label}，${status}`} aria-pressed={selected === seat.id}
               onClick={() => onSelect(seat.id)}
               onKeyDown={(event) => {
                 if (!onMove || disabled || !['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) return

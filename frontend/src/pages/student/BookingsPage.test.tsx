@@ -224,6 +224,7 @@ test('扫码签到通过预约接口提交二维码，重复帧只提交一次�
   const card = screen.getByRole('heading', { name: '东区 E-01' }).closest('article')!
   const scanButton = within(card).getByRole<HTMLButtonElement>('button', { name: '扫码签到' })
   expect(scanButton.className).toContain('min-h-12')
+  expect(within(card).getByText('无法扫码时，可输入现场座位码完成签到。')).toBeTruthy()
   expect(within(card).getByRole<HTMLButtonElement>('button', { name: '签到' }).className).toContain('min-h-11')
   expect(screen.getByRole<HTMLInputElement>('textbox', { name: '现场座位码' }).disabled).toBe(false)
   await act(async () => { fireEvent.click(scanButton) })

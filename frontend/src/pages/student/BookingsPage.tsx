@@ -139,7 +139,7 @@ function BookingCard({ initial, clock }: { initial: Booking; clock: number }) {
           </div>
           <button type="button" className="sw-primary min-h-12 w-full shrink-0 sm:w-auto" disabled={write.pending || beforeStart} onClick={openScanner}><ScanLine aria-hidden="true" size={18} />扫码签到</button>
         </div>
-        {scanning && <QrScanner pending={write.pending} error={lastAction === 'check-in' ? write.error : undefined} onDetected={scanCheckIn} onClose={closeScanner} zoneLabel={`${booking.zone.name} · ${booking.seat.label}`} />}
+        {scanning && <QrScanner pending={write.pending} error={lastAction === 'check-in' ? write.error : undefined} onDetected={scanCheckIn} onClose={closeScanner} zoneLabel={`${booking.zone.name} ${booking.seat.label}`} />}
       </section>
       <form className="space-y-3 rounded-lg border border-line bg-code p-3 sm:p-4" onSubmit={checkIn}>
         <div className="flex flex-col items-stretch gap-2 sm:flex-row sm:items-end">
@@ -150,7 +150,7 @@ function BookingCard({ initial, clock }: { initial: Booking; clock: number }) {
           </label>
           <button type="submit" className="sw-button min-h-11 shrink-0" disabled={write.pending || beforeStart}><Check aria-hidden="true" size={18} />签到</button>
         </div>
-        <p className="sw-muted text-xs">到达座位后输入现场座位码即可完成签到。</p>
+        <p className="sw-muted text-xs">无法扫码时，可输入现场座位码完成签到。</p>
         {invalid && <p role="alert" className="sw-error">请输入现场座位码。</p>}
         {lastAction === 'check-in' && !scanning && <RequestError error={write.error} />}
       </form>

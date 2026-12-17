@@ -31,10 +31,10 @@ function setup(fail = false) {
 test('默认平面图按 ID 合并时段状态，未定位保留可约，支持完整列表切换', async () => {
   const { select } = setup()
   await screen.findByRole('region', { name: '座位平面图' })
-  fireEvent.click(screen.getByRole('button', { name: 'A-01 · 可预约' }))
+  fireEvent.click(screen.getByRole('button', { name: 'A-01，可预约' }))
   expect(select).toHaveBeenLastCalledWith(seats[0])
-  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'A-02 · 暂不可用' }).disabled).toBe(true)
-  fireEvent.click(screen.getByRole('button', { name: 'A-03 · 可预约' }))
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'A-02，暂不可用' }).disabled).toBe(true)
+  fireEvent.click(screen.getByRole('button', { name: 'A-03，可预约' }))
   expect(select).toHaveBeenLastCalledWith(seats[2])
   fireEvent.click(screen.getByRole('button', { name: '完整座位列表' }))
   expect(screen.getByText('完整列表可预约')).toBeTruthy()

@@ -66,14 +66,14 @@ test('全量参数缺失时不挂载草稿表单，重试读到参数后恢复�
       ...(available ? { params: { grace_period_minutes: 20 } } : {}) }
     : { items: [], page: 0, size: 20, total: 0 }))
   render(<MemoryRouter><PolicyPage /></MemoryRouter>)
-  await screen.findByText('未返回完整政策参数，暂时无法新建草稿。')
+  await screen.findByText('暂未读取到完整政策参数，暂时无法新建草稿。')
   expect(screen.queryByRole('button', { name: '保存为草稿' })).toBeNull()
   expect(screen.queryByRole('spinbutton', { name: '签到宽限期（分钟）' })).toBeNull()
   available = true
   fireEvent.click(screen.getByRole('button', { name: '重试' }))
   expect((await screen.findByRole<HTMLInputElement>('spinbutton', { name: '签到宽限期（分钟）' })).value).toBe('20')
   expect(screen.getByRole('button', { name: '保存为草稿' })).toBeTruthy()
-  expect(screen.queryByText('未返回完整政策参数，暂时无法新建草稿。')).toBeNull()
+  expect(screen.queryByText('暂未读取到完整政策参数，暂时无法新建草稿。')).toBeNull()
 })
 
 test('政策页按分组展示摘要与锚点，所有字段可编辑并一次性保存为草稿', async () => {
@@ -133,7 +133,8 @@ test('政策页按分组展示摘要与锚点，所有字段可编辑并一次�
     expect(screen.getByRole('group', { name: title })).toBe(section)
     expect(within(section).getByRole('heading', { name: title })).toBeTruthy()
   }
-  const versionRow = screen.getByText('版本 5').closest('li')!
+  const versionCard = screen.getByRole('heading', { name: '政策版本' }).closest('div')!
+  const versionRow = within(versionCard).getByText('版本 5').closest('li')!
   expect(versionRow.textContent).not.toContain('·')
   expect(within(versionRow).getByText('状态：生效中')).toBeTruthy()
   expect(within(versionRow).getByText(/生效时间：/)).toBeTruthy()
