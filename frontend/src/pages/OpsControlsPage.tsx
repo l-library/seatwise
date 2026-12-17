@@ -10,20 +10,84 @@ import { useQuery, useWrite } from './requestState'
 
 type Flags = components['schemas']['Flags']
 type Features = components['schemas']['FeatureFlags']
+type Drift = components['schemas']['DriftReport']
 const labels = { prediction: '预测', waitlist: '候补', oversell: '超额准入', llm: 'LLM（本轮占位）' }
 const object = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value)
+const finiteNumber = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value)
+const integer = (value: unknown): value is number => finiteNumber(value) && Number.isInteger(value)
+const nullableString = (value: unknown) => value === null || typeof value === 'string'
+const nullableNumber = (value: unknown) => value === null || finiteNumber(value)
+const nullableInteger = (value: unknown) => value === null || integer(value)
+const oneOf = <T extends string>(values: readonly T[], value: unknown): value is T => typeof value === 'string' && (values as readonly string[]).includes(value)
+const rollingStatuses = ['TRIGGERED', 'OK', 'INSUFFICIENT_DATA', 'MODEL_UNAVAILABLE', 'SOURCE_UNAVAILABLE'] as const
+const shareStatuses = ['TRIGGERED', 'OK', 'INSUFFICIENT_DATA', 'SOURCE_UNAVAILABLE'] as const
+const portStatuses = ['OK', 'TRIGGERED', 'UNAVAILABLE'] as const
+const statusLabels: Record<string, string> = { TRIGGERED: '已触发', OK: '正常', INSUFFICIENT_DATA: '数据不足', MODEL_UNAVAILABLE: '模型不可用', SOURCE_UNAVAILABLE: '数据源不可用', UNAVAILABLE: '不可用' }
+const triggerLabels: Record<string, string> = { ROLLING_MAE_EXCEEDED: '滚动 MAE 连续超阈', SHARE_SHIFT_EXCEEDED: '区域份额位移超阈', CALENDAR_PORT_UNAVAILABLE: '校历过期满 7 天未更新' }
 const options = (signal: AbortSignal) => authOptions(AbortSignal.any([signal, AbortSignal.timeout(5_000)]))
 function readFlags(value: unknown): Flags {
   if (!object(value) || typeof value.policy_version !== 'number' || !Number.isSafeInteger(value.policy_version) || value.policy_version < 1 || !(value.model_version === null || (typeof value.model_version === 'string' && value.model_version.trim())) ||
     !object(value.feature_flag) || !Object.keys(labels).every((key) => typeof (value.feature_flag as Record<string, unknown>)[key] === 'boolean')) throw new Error('开关响应不完整，无法安全修改。')
   return value as Flags
 }
+function readMaeDay(value: unknown) {
+  return object(value) && typeof value.date === 'string' && (value.status === 'OBSERVED' || value.status === 'MISSING') && integer(value.observations) && nullableNumber(value.mae) && typeof value.exceeded === 'boolean'
+}
+function readRollingMae(value: unknown) {
+  return object(value) && nullableString(value.model_version) && typeof value.family === 'string' && oneOf(rollingStatuses, value.status) &&
+    typeof value.assumption_only === 'boolean' && typeof value.proxy_metric === 'boolean' && finiteNumber(value.threshold) &&
+    nullableNumber(value.mae) && integer(value.days_observed) && integer(value.consecutive_exceeded_days) && nullableString(value.reason) &&
+    Array.isArray(value.days) && value.days.every(readMaeDay)
+}
+function readShareItem(value: unknown) {
+  return object(value) && typeof value.zone_id === 'string' && finiteNumber(value.recent_share) && finiteNumber(value.baseline_share) &&
+    finiteNumber(value.shift_pp) && typeof value.exceeded === 'boolean'
+}
+function readShareShift(value: unknown) {
+  return object(value) && typeof value.group_type === 'string' && oneOf(shareStatuses, value.status) && typeof value.proxy_metric === 'boolean' &&
+    typeof value.window_from === 'string' && typeof value.window_to === 'string' && typeof value.baseline_from === 'string' && typeof value.baseline_to === 'string' &&
+    finiteNumber(value.threshold_pp) && nullableNumber(value.max_shift_pp) && Array.isArray(value.items) && value.items.every(readShareItem) && nullableString(value.reason)
+}
+function readPortHealth(value: unknown) {
+  return object(value) && typeof value.port === 'string' && oneOf(portStatuses, value.status) && typeof value.available === 'boolean' &&
+    nullableString(value.as_of) && nullableString(value.valid_until) && nullableInteger(value.expired_days) && integer(value.threshold_days) &&
+    typeof value.exceeded === 'boolean' && nullableString(value.reason)
+}
+function readDrift(value: unknown): Drift {
+  if (!object(value) || typeof value.generated_at !== 'string' || !Array.isArray(value.rolling_mae) || !value.rolling_mae.every(readRollingMae) ||
+    !Array.isArray(value.share_shift) || !value.share_shift.every(readShareShift) || !Array.isArray(value.port_health) || !value.port_health.every(readPortHealth) ||
+    !Array.isArray(value.triggered) || !value.triggered.every((item) => typeof item === 'string')) throw new Error('漂移响应不完整或字段无效，不能推断服务健康。')
+  return value as Drift
+}
 const loadFlags = async (signal: AbortSignal) => readFlags(await apiGet('/admin/flags', options(signal)))
-async function loadDrift(signal: AbortSignal) {
-  const value = await apiGet('/admin/drift', options(signal))
-  if (!object(value) || !Object.keys(value).length || (value.triggered !== undefined && (!Array.isArray(value.triggered) || !value.triggered.every((item) => typeof item === 'string'))) ||
-    !(['rolling_mae', 'share_shift', 'port_health'] as const).every((key) => value[key] === undefined || (Array.isArray(value[key]) && value[key].every(object)))) throw new Error('漂移响应无效，不能推断服务健康。')
-  return value
+const loadDrift = async (signal: AbortSignal) => readDrift(await apiGet('/admin/drift', options(signal)))
+function RollingMaeDetails({ checks }: { checks: Drift['rolling_mae'] }) {
+  if (!checks.length) return <p>未提供滚动 MAE 明细。</p>
+  return <>{checks.map((check, index) => <div key={`${check.model_version ?? 'no-model'}-${index}`} className="space-y-1">
+    <p>模型：{check.model_version ?? '未提供'} · {check.family} · {statusLabels[check.status]} · 阈值 {check.threshold} · {check.assumption_only ? '仅假设校准' : '已训练模型'}</p>
+    <p>窗口 MAE：{check.mae === null ? '未提供' : check.mae} · 观测 {check.days_observed}/5 天 · 连续超阈 {check.consecutive_exceeded_days} 天</p>
+    {check.proxy_metric && <p>实际值口径：预约聚合代理指标。</p>}
+    {check.reason && <p>原因：{check.reason}</p>}
+    {check.days.length > 0 && <ul className="list-inside list-disc text-xs">{check.days.map((day) => <li key={day.date}>{day.date}：{day.status === 'MISSING' ? '无观测' : `观测 ${day.observations} 条`}，MAE {day.mae === null ? '未提供' : day.mae}，{day.exceeded ? '超阈' : '未超阈'}</li>)}</ul>}
+  </div>)}</>
+}
+function ShareShiftDetails({ checks }: { checks: Drift['share_shift'] }) {
+  if (!checks.length) return <p>未提供份额位移明细。</p>
+  return <>{checks.map((check, index) => <div key={`${check.group_type}-${index}`} className="space-y-1">
+    <p>分组：{check.group_type === 'zone' ? '区域级' : check.group_type} · {statusLabels[check.status]} · 最近 {check.window_from} 至 {check.window_to}，对比 {check.baseline_from} 至 {check.baseline_to}</p>
+    <p>最大位移：{check.max_shift_pp === null ? '未提供' : `${check.max_shift_pp} pp`} · 阈值 {check.threshold_pp} pp</p>
+    {check.proxy_metric && <p>口径：区域预约份额的滚动代理指标。</p>}
+    {check.reason && <p>原因：{check.reason}</p>}
+    {check.items.length > 0 ? <ul className="list-inside list-disc text-xs">{check.items.map((item) => <li key={item.zone_id}>{item.zone_id}：最近 {(item.recent_share * 100).toFixed(1)}%，对比 {(item.baseline_share * 100).toFixed(1)}%，位移 {item.shift_pp} pp{item.exceeded ? '（超阈）' : ''}</li>)}</ul> : <p>未提供区域份额。</p>}
+  </div>)}</>
+}
+function PortHealthDetails({ checks }: { checks: Drift['port_health'] }) {
+  if (!checks.length) return <p>未提供端口健康明细。</p>
+  return <>{checks.map((check, index) => <div key={`${check.port}-${index}`} className="space-y-1">
+    <p>{check.port} · {statusLabels[check.status]} · {check.available ? '在有效期内' : '当前不可用'}</p>
+    <p>as_of：{check.as_of ?? '未提供'} · valid_until：{check.valid_until ?? '未提供'} · 已过期：{check.expired_days === null ? '未提供' : `${check.expired_days} 天`}（阈值 {check.threshold_days} 天）</p>
+    {check.reason && <p>原因：{check.reason}</p>}
+  </div>)}</>
 }
 function FlagForm({ flags, updated, write }: { flags: Flags; updated: () => void; write: ReturnType<typeof useWrite> }) {
   const [features, setFeatures] = useState<Features>(flags.feature_flag)
@@ -78,7 +142,7 @@ function Controls() {
   const reload = () => { write.edited(); setNotice(''); setRevision((value) => value + 1) }
   return <section className="space-y-4">
     <h2 className="sw-title">开关与漂移告警</h2>
-    <p>接口尚待真实联调。读取失败不代表开关关闭，也不代表无告警；不会自动回退到演示数据。</p>
+    <p>开关修改由服务端校验并持久化；漂移告警由服务端只读聚合计算，前端不自行推算或自动回滚。读取失败不代表开关关闭，也不代表无告警。</p>
     <button type="button" className="sw-button" disabled={flags.loading || drift.loading || write.pending} onClick={reload}>刷新运维状态</button>
     {notice && <p ref={noticeRef} tabIndex={-1} role="status">{notice}</p>}
     <section className="sw-card" aria-labelledby="flags-title">
@@ -89,15 +153,23 @@ function Controls() {
     </section>
     <section className="sw-card" aria-labelledby="drift-title">
       <h3 id="drift-title" className="font-semibold text-heading">漂移与端口健康</h3>
-      <p className="text-sm">滚动 MAE 连续 5 天超阈、楼层份额位移、校历端口失联 7 天等告警由服务端判定；前端不自行推算或自动回滚。</p>
+      <p className="text-sm">滚动 MAE 连续 5 天超阈、区域份额位移、校历过期满 7 天未更新等告警由服务端判定；份额当前仅到区域级代理指标，不含楼层或用户群体拆分，前端不推算或自动回滚。</p>
       {drift.loading ? <p role="status">正在读取漂移报告…</p> : 'error' in drift ? <RequestError error={drift.error} retry={write.pending ? undefined : reload} /> : <>
+        <p className="text-xs sw-muted">报告生成时间：{drift.data.generated_at}</p>
         <h4 className="font-semibold">服务端触发项</h4>
-        {drift.data.triggered === undefined ? <p>未返回触发状态，健康未知。</p> : drift.data.triggered.length ? <ul className="list-inside list-disc">{drift.data.triggered.map((item, index) => <li key={index}>告警：{item}</li>)}</ul> : <p>服务端本次未报告触发项；不代表所有端口健康。</p>}
-        {(['rolling_mae', 'share_shift', 'port_health'] as const).map((key) => <details key={key}>
-          <summary className="sw-link py-2">{{ rolling_mae: '滚动 MAE', share_shift: '楼层份额位移', port_health: '端口健康' }[key]}详情</summary>
-          <p className="text-xs sw-muted">明细字段尚未在契约中结构化，按服务端原文展示，不补默认数值。</p>
-          <pre className="whitespace-pre-wrap break-all rounded-lg bg-code p-3 text-xs">{drift.data[key]?.length ? JSON.stringify(drift.data[key], null, 2) : '未提供明细'}</pre>
-        </details>)}
+        {drift.data.triggered.length ? <ul className="list-inside list-disc">{drift.data.triggered.map((item) => <li key={item}>告警：{triggerLabels[item] ?? item}（{item}）</li>)}</ul> : <p>服务端本次未报告触发项；不代表所有端口健康。</p>}
+        <details>
+          <summary className="sw-link py-2">滚动 MAE 详情</summary>
+          <RollingMaeDetails checks={drift.data.rolling_mae} />
+        </details>
+        <details>
+          <summary className="sw-link py-2">区域份额位移（代理指标）详情</summary>
+          <ShareShiftDetails checks={drift.data.share_shift} />
+        </details>
+        <details>
+          <summary className="sw-link py-2">端口健康详情</summary>
+          <PortHealthDetails checks={drift.data.port_health} />
+        </details>
       </>}
     </section>
   </section>

@@ -39,6 +39,9 @@ seatwise:
     readonly-url: ${SPRING_DATASOURCE_URL:jdbc:mysql://localhost:3306/seatwise}
     readonly-username: ${SEATWISE_RO_USERNAME:seatwise_ro}
     readonly-password: ${SEATWISE_RO_PASSWORD:}
+    drift-mae-threshold: 0.10
+    drift-share-shift-pp: 10.0
+    drift-port-stale-days: 7
     walking-minutes:
       zn_east: 4
       zn_north: 7

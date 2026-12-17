@@ -1059,8 +1059,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * 漂移与端口健康（未验证）
-         * @description 状态：未验证（契约未与实现联调）。滚动 MAE、份额位移与端口健康（SRS 7.3.6）。
+         * 漂移与端口健康
+         * @description 按需计算 SRS 7.3.6 漂移检查：滚动 MAE、区域需求份额位移与校历端口健康；任一项触发时返回告警码。份额当前仅提供区域级代理指标，不含个人数据；不自动回滚。
          */
         get: operations["getDrift"];
         put?: never;
@@ -1995,16 +1995,88 @@ export interface components {
             status: components["schemas"]["ModelStatus"];
         };
         DriftReport: {
-            rolling_mae?: {
-                [key: string]: unknown;
-            }[];
-            share_shift?: {
-                [key: string]: unknown;
-            }[];
-            port_health?: {
-                [key: string]: unknown;
-            }[];
-            triggered?: string[];
+            /** Format: date-time */
+            generated_at: string;
+            rolling_mae: components["schemas"]["DriftRollingMae"][];
+            share_shift: components["schemas"]["DriftShareShift"][];
+            port_health: components["schemas"]["DriftPortHealth"][];
+            triggered: string[];
+        };
+        DriftRollingMae: {
+            model_version: string | null;
+            /** @example OCCUPANCY */
+            family: string;
+            /** @enum {string} */
+            status: "TRIGGERED" | "OK" | "INSUFFICIENT_DATA" | "MODEL_UNAVAILABLE" | "SOURCE_UNAVAILABLE";
+            assumption_only: boolean;
+            /** @description 实际值由预约聚合与容量计算，属于代理指标 */
+            proxy_metric: boolean;
+            threshold: number;
+            /** @description 连续五日日均 MAE 的均值；观测不足时为 null */
+            mae: number | null;
+            days_observed: number;
+            consecutive_exceeded_days: number;
+            reason: string | null;
+            days: components["schemas"]["DriftMaeDay"][];
+        };
+        DriftMaeDay: {
+            /** Format: date */
+            date: string;
+            /** @enum {string} */
+            status: "OBSERVED" | "MISSING";
+            observations: number;
+            mae: number | null;
+            exceeded: boolean;
+        };
+        DriftShareShift: {
+            /**
+             * @description 当前仅支持 zone（区域级）；不含楼层或用户群体拆分
+             * @example zone
+             */
+            group_type: string;
+            /** @enum {string} */
+            status: "TRIGGERED" | "OK" | "INSUFFICIENT_DATA" | "SOURCE_UNAVAILABLE";
+            proxy_metric: boolean;
+            /** Format: date */
+            window_from: string;
+            /** Format: date */
+            window_to: string;
+            /** Format: date */
+            baseline_from: string;
+            /** Format: date */
+            baseline_to: string;
+            /** @description 位移阈值，单位为百分点 */
+            threshold_pp: number;
+            max_shift_pp: number | null;
+            items: components["schemas"]["DriftShareItem"][];
+            reason: string | null;
+        };
+        DriftShareItem: {
+            zone_id: string;
+            /** @description 最近 7 日该区域占全区域预约量的比例 */
+            recent_share: number;
+            /** @description 前 7 日该区域占全区域预约量的比例 */
+            baseline_share: number;
+            /** @description 份额位移绝对值，单位为百分点 */
+            shift_pp: number;
+            exceeded: boolean;
+        };
+        DriftPortHealth: {
+            /** @example kth_term_calendar */
+            port: string;
+            /** @enum {string} */
+            status: "OK" | "TRIGGERED" | "UNAVAILABLE";
+            available: boolean;
+            /** Format: date */
+            as_of: string | null;
+            /** Format: date */
+            valid_until: string | null;
+            /** @description valid_until 到期后的天数；有效期内为 0，清单缺失或尚未生效时为 null */
+            expired_days: number | null;
+            /** @description 校历有效期满后连续不可用达到该天数触发告警 */
+            threshold_days: number;
+            exceeded: boolean;
+            reason: string | null;
         };
         FeatureFlags: {
             prediction: boolean;

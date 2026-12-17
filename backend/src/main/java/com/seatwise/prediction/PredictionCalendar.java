@@ -139,4 +139,16 @@ public class PredictionCalendar {
     public List<String> missing() {
         return missing;
     }
+
+    public LocalDate asOf() {
+        return asOf;
+    }
+
+    public LocalDate validUntil() {
+        return validUntil;
+    }
+
+    public boolean loaded() {
+        return asOf != null && validUntil != null && !ranges.isEmpty();
+    }
 }

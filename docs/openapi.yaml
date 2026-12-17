@@ -2472,9 +2472,9 @@ paths:
         - bearerAuth: []
   /admin/drift:
     get:
-      summary: 漂移与端口健康（未验证）
+      summary: 漂移与端口健康
       deprecated: false
-      description: 状态：未验证（契约未与实现联调）。滚动 MAE、份额位移与端口健康（SRS 7.3.6）。
+      description: 按需计算 SRS 7.3.6 漂移检查：滚动 MAE、区域需求份额位移与校历端口健康；任一项触发时返回告警码。份额当前仅提供区域级代理指标，不含个人数据；不自动回滚。
       operationId: getDrift
       tags:
         - 10 运维
@@ -4426,29 +4426,213 @@ components:
           $ref: '#/components/schemas/ModelStatus'
     DriftReport:
       type: object
+      required:
+        - generated_at
+        - rolling_mae
+        - share_shift
+        - port_health
+        - triggered
       properties:
+        generated_at:
+          type: string
+          format: date-time
         rolling_mae:
           type: array
           items:
-            type: object
-            additionalProperties: true
-            properties: {}
+            $ref: '#/components/schemas/DriftRollingMae'
         share_shift:
           type: array
           items:
-            type: object
-            additionalProperties: true
-            properties: {}
+            $ref: '#/components/schemas/DriftShareShift'
         port_health:
           type: array
           items:
-            type: object
-            additionalProperties: true
-            properties: {}
+            $ref: '#/components/schemas/DriftPortHealth'
         triggered:
           type: array
           items:
             type: string
+            description: '触发码：ROLLING_MAE_EXCEEDED、SHARE_SHIFT_EXCEEDED、CALENDAR_PORT_UNAVAILABLE'
+    DriftRollingMae:
+      type: object
+      required:
+        - model_version
+        - family
+        - status
+        - assumption_only
+        - proxy_metric
+        - threshold
+        - mae
+        - days_observed
+        - consecutive_exceeded_days
+        - reason
+        - days
+      properties:
+        model_version:
+          type: string
+          nullable: true
+        family:
+          type: string
+          example: OCCUPANCY
+        status:
+          type: string
+          enum: [TRIGGERED, OK, INSUFFICIENT_DATA, MODEL_UNAVAILABLE, SOURCE_UNAVAILABLE]
+        assumption_only:
+          type: boolean
+        proxy_metric:
+          type: boolean
+          description: 实际值由预约聚合与容量计算，属于代理指标
+        threshold:
+          type: number
+        mae:
+          type: number
+          nullable: true
+          description: 连续五日日均 MAE 的均值；观测不足时为 null
+        days_observed:
+          type: integer
+        consecutive_exceeded_days:
+          type: integer
+        reason:
+          type: string
+          nullable: true
+        days:
+          type: array
+          items:
+            $ref: '#/components/schemas/DriftMaeDay'
+    DriftMaeDay:
+      type: object
+      required:
+        - date
+        - status
+        - observations
+        - mae
+        - exceeded
+      properties:
+        date:
+          type: string
+          format: date
+        status:
+          type: string
+          enum: [OBSERVED, MISSING]
+        observations:
+          type: integer
+        mae:
+          type: number
+          nullable: true
+        exceeded:
+          type: boolean
+    DriftShareShift:
+      type: object
+      required:
+        - group_type
+        - status
+        - proxy_metric
+        - window_from
+        - window_to
+        - baseline_from
+        - baseline_to
+        - threshold_pp
+        - max_shift_pp
+        - items
+        - reason
+      properties:
+        group_type:
+          type: string
+          description: 当前仅支持 zone（区域级）；不含楼层或用户群体拆分
+          example: zone
+        status:
+          type: string
+          enum: [TRIGGERED, OK, INSUFFICIENT_DATA, SOURCE_UNAVAILABLE]
+        proxy_metric:
+          type: boolean
+        window_from:
+          type: string
+          format: date
+        window_to:
+          type: string
+          format: date
+        baseline_from:
+          type: string
+          format: date
+        baseline_to:
+          type: string
+          format: date
+        threshold_pp:
+          type: number
+          description: 位移阈值，单位为百分点
+        max_shift_pp:
+          type: number
+          nullable: true
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/DriftShareItem'
+        reason:
+          type: string
+          nullable: true
+    DriftShareItem:
+      type: object
+      required:
+        - zone_id
+        - recent_share
+        - baseline_share
+        - shift_pp
+        - exceeded
+      properties:
+        zone_id:
+          type: string
+        recent_share:
+          type: number
+          description: 最近 7 日该区域占全区域预约量的比例
+        baseline_share:
+          type: number
+          description: 前 7 日该区域占全区域预约量的比例
+        shift_pp:
+          type: number
+          description: 份额位移绝对值，单位为百分点
+        exceeded:
+          type: boolean
+    DriftPortHealth:
+      type: object
+      required:
+        - port
+        - status
+        - available
+        - as_of
+        - valid_until
+        - expired_days
+        - threshold_days
+        - exceeded
+        - reason
+      properties:
+        port:
+          type: string
+          example: kth_term_calendar
+        status:
+          type: string
+          enum: [OK, TRIGGERED, UNAVAILABLE]
+        available:
+          type: boolean
+        as_of:
+          type: string
+          format: date
+          nullable: true
+        valid_until:
+          type: string
+          format: date
+          nullable: true
+        expired_days:
+          type: integer
+          nullable: true
+          description: valid_until 到期后的天数；有效期内为 0，清单缺失或尚未生效时为 null
+        threshold_days:
+          type: integer
+          description: 校历有效期满后连续不可用达到该天数触发告警
+        exceeded:
+          type: boolean
+        reason:
+          type: string
+          nullable: true
     FeatureFlags:
       type: object
       required:

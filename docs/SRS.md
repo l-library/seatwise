@@ -427,7 +427,7 @@ Week3 课程验证口径（明确偏离）：HKUST 学期/考试/周次来自解
 
 `GET /admin/attribution` 只对已存模拟报告做 before_after 对比，固定 `causal_claim=false`；不实现 DID、平行趋势检验或自动因果结论。C1 的 `GET /admin/quota-advice` 只输出建议值，不自动写入政策或配额。
 
-运维在 `/ops/controls` 查看开关、漂移触发项和端口明细，修改功能开关须理由与确认。后端已实现 `GET/PATCH /admin/flags` 和 `/health`：数据库单行开关、10 秒缓存、版本校验与行锁；`prediction/waitlist` 可关闭，`oversell/llm` 本轮不可开启。本轮 G4 未通过，不提供开启超额准入的入口；L1 未实现，LLM 仅可关闭。界面确认不代替后端权限、闸门及原子并发校验；漂移检测与真实性能/降级演练本轮不做，见 [第四周前端验证与演练](evidence/week4-frontend.md)。
+运维在 `/ops/controls` 查看开关、漂移触发项和端口明细，修改功能开关须理由与确认。后端已实现 `GET/PATCH /admin/flags` 和 `/health`：数据库单行开关、10 秒缓存、版本校验与行锁；`prediction/waitlist` 可关闭，`oversell/llm` 本轮不可开启。本轮 G4 未通过，不提供开启超额准入的入口；L1 未实现，LLM 仅可关闭。界面确认不代替后端权限、闸门及原子并发校验；`GET /admin/drift` 已实现按需只读检测（滚动 MAE、区域份额代理指标、校历端口；校历端口在有效期届满满 7 天后触发，有效期内不因清单年龄告警；仅告警不自动回滚，结构指标按周留痕仍未实现）；真实性能/降级演练仍待后续，见 [第四周前端验证与演练](evidence/week4-frontend.md)。
 
 ### 8.6 区域底图与座位标点（UC-10，Issue #34）
 
@@ -541,7 +541,7 @@ Week3 课程验证口径（明确偏离）：HKUST 学期/考试/周次来自解
 ### 12.5 第四周后端补全（R15）
 | ID | 原条款 | 新条款 | 起因 | 影响面 |
 |---|---|---|---|---|
-| R15 | C1/C3 可使用真实系统日志；feature_flag 尚未落地；LLM 与漂移属于本轮范围 | C1/C3 使用 D3 expected waste，不读取历史实际 waste；C3 在线路径使用 `simulation_history_log` 的 KTH 假日志，必须在报告中声明不是实际预约日志；`feature_flag` 采用数据库单行、短 TTL 缓存、版本校验与行锁，方案未经人工审查；LLM 本轮统一不做；漂移检测暂不做；归因只做 before_after 且 `causal_claim=false` | 第四周无 4 周真实系统预约日志；需要可运行、可验证的建议/开关/模拟/归因链路，同时不把演示数据冒充真实行为 | C1、C3、feature_flag、API 3.8/3.9、DESIGN 8.5、MySQL 迁移与验收脚本 |
+| R15 | C1/C3 可使用真实系统日志；feature_flag 尚未落地；LLM 与漂移属于本轮范围 | C1/C3 使用 D3 expected waste，不读取历史实际 waste；C3 在线路径使用 `simulation_history_log` 的 KTH 假日志，必须在报告中声明不是实际预约日志；`feature_flag` 采用数据库单行、短 TTL 缓存、版本校验与行锁，方案未经人工审查；LLM 本轮统一不做；漂移检测已实现按需只读三类告警，自动回滚/自动重训不在本轮实现；归因只做 before_after 且 `causal_claim=false` | 第四周无 4 周真实系统预约日志；需要可运行、可验证的建议/开关/模拟/归因链路，同时不把演示数据冒充真实行为 | C1、C3、feature_flag、API 3.8/3.9、DESIGN 8.5、MySQL 迁移与验收脚本 |
 
 设计轮的配套产物：逻辑/部署/技术视图与 ADR-1～9、领域类图、用例实现时序图、UI 组件规格、优化目标推导、治理杠杆与扩展点、开放问题与验证矩阵，见 [DESIGN.md](DESIGN.md) 第 2、3、4、6、7、8、9 章。
 
