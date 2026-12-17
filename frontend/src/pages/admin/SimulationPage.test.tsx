@@ -26,6 +26,7 @@ function session(role: 'ADMIN' | 'OPERATOR' | 'STUDENT' = 'ADMIN') {
 function setup(result: unknown = report, currentPolicy = policy) {
   session()
   const fetcher = vi.fn(async (url: string, init: RequestInit = {}) => {
+    if (url.endsWith('/admin/simulations/window')) return Response.json({ from: '2026-11-01', to: '2026-11-29' })
     if (url.endsWith('/policies/current')) return Response.json(currentPolicy)
     if (url.endsWith('/admin/simulations')) return Response.json(accepted, { status: 202 })
     if (url.endsWith('/policies') && init?.method === 'POST') return Response.json({ ...policy, policy_version: 13 }, { status: 201 })
@@ -37,13 +38,13 @@ function setup(result: unknown = report, currentPolicy = policy) {
 }
 async function start() {
   await screen.findByRole('button', { name: '发起模拟' })
-  fireEvent.change(screen.getByLabelText('历史开始日期'), { target: { value: '2026-11-01' } })
-  fireEvent.change(screen.getByLabelText('历史结束日期（不含）'), { target: { value: '2026-11-29' } })
+  fireEvent.change(screen.getByLabelText('开始日期'), { target: { value: '2026-11-01' } })
+  fireEvent.change(screen.getByLabelText('结束日期'), { target: { value: '2026-11-28' } })
   fireEvent.click(screen.getByRole('button', { name: '发起模拟' }))
 }
 function save() {
   fireEvent.change(screen.getByLabelText('新版本变更理由'), { target: { value: '比较 30 与 60 分钟后保存待审核' } })
-  fireEvent.click(screen.getByRole('button', { name: '保存为新版本' }))
+  fireEvent.click(screen.getByRole('button', { name: '保存为政策草稿' }))
 }
 test('默认提交 30→60 并展示四项指标；只保存为新草稿，不调用生效接口', async () => {
   const fetcher = setup()
@@ -55,11 +56,11 @@ test('默认提交 30→60 并展示四项指标；只保存为新草稿，不�
   await start()
   await screen.findByRole('table')
   expect(screen.getByText('签到宽限期 30 分钟与 60 分钟对比')).toBeTruthy()
-  expect(screen.getByText('增加 5 pp')).toBeTruthy()
+  expect(screen.getByText('增加 5 个百分点')).toBeTruthy()
   expect(screen.getByText('减少 100 座·分钟')).toBeTruthy()
   expect(screen.getAllByText('中', { selector: 'td' })).toHaveLength(2)
   expect(screen.getByText('未提供（仅方向）', { selector: 'td' })).toBeTruthy()
-  expect(screen.getByText('爽约率与停留时长来自假设，不是实测。')).toBeTruthy()
+  expect(screen.queryByText('爽约率与停留时长来自假设，不是实测。')).toBeNull()
   save()
   await screen.findByText(/版本 13 已保存为草稿，未生效/)
   expect(document.activeElement?.textContent).toContain('版本 13 已保存为草稿，未生效')
@@ -77,7 +78,7 @@ test('方向性报告不泄露指标数值或置信等级，不使用颜色区�
   expect(table.queryByText('60%')).toBeNull()
   expect(table.queryByText('1200 座·分钟')).toBeNull()
   expect(table.queryByText('中')).toBeNull()
-  expect(table.getAllByText('不展示数值')).toHaveLength(8)
+  expect(table.getAllByText('趋势对比')).toHaveLength(8)
   expect(table.getByText('增加')).toBeTruthy()
   expect(table.getAllByText('减少')).toHaveLength(2)
 })
@@ -88,7 +89,7 @@ test('低置信或缺失置信的指标即使未标 direction_only 也只给方�
   expect(table.getByText('低（仅方向）')).toBeTruthy()
   expect(table.getByText('未提供（仅方向）')).toBeTruthy()
   expect(table.queryByText('1200 座·分钟')).toBeNull()
-  expect(table.getAllByText('不展示数值')).toHaveLength(4)
+  expect(table.getAllByText('趋势对比')).toHaveLength(4)
   expect(table.getByText('60%')).toBeTruthy()
 })
 test.each([
@@ -102,7 +103,7 @@ test.each([
   await start()
   await screen.findByRole('alert')
   expect(screen.queryByRole('table')).toBeNull()
-  expect(screen.queryByRole('button', { name: '保存为新版本' })).toBeNull()
+  expect(screen.queryByRole('button', { name: '保存为政策草稿' })).toBeNull()
 })
 test('基线已切换时禁止把局部参数继承到另一版本', async () => {
   const fetcher = setup()
@@ -123,13 +124,13 @@ test('保存失败保留输入及幂等键；编辑理由换键，不自动激�
   })
   save()
   await screen.findByRole('alert')
-  fireEvent.click(screen.getByRole('button', { name: '保存为新版本' }))
+  fireEvent.click(screen.getByRole('button', { name: '保存为政策草稿' }))
   await waitFor(() => expect(fetcher.mock.calls.filter(([url]) => url.endsWith('/policies'))).toHaveLength(2))
-  await waitFor(() => expect(screen.getByRole<HTMLButtonElement>('button', { name: '保存为新版本' }).closest('fieldset')?.disabled).toBe(false))
+  await waitFor(() => expect(screen.getByRole<HTMLButtonElement>('button', { name: '保存为政策草稿' }).closest('fieldset')?.disabled).toBe(false))
   const keys = () => fetcher.mock.calls.filter(([url]) => url.endsWith('/policies')).map(([, init]) => new Headers(init?.headers).get('Idempotency-Key'))
   expect(keys()[0]).toBe(keys()[1])
   fireEvent.change(screen.getByLabelText('新版本变更理由'), { target: { value: '新的理由' } })
-  fireEvent.click(screen.getByRole('button', { name: '保存为新版本' }))
+  fireEvent.click(screen.getByRole('button', { name: '保存为政策草稿' }))
   await waitFor(() => expect(keys()).toHaveLength(3))
   expect(keys()[2]).not.toBe(keys()[0])
 })
@@ -140,14 +141,14 @@ test('串行轮询运行状态，停止查看会中止迟到请求且不取消�
   let resolve!: (value: Response) => void
   let signal: AbortSignal | null | undefined
   fetcher.mockImplementation(async (url, init) => {
-    if (url.includes('/admin/simulations/')) {
+    if (url.endsWith('/admin/simulations/sim-30-60')) {
       signal = init?.signal
       return new Promise<Response>((done) => { resolve = done })
     }
     return Response.json(policy)
   })
   await waitFor(() => expect(signal).toBeTruthy(), { timeout: 2500 })
-  fireEvent.click(screen.getByRole('button', { name: '停止查看并返回参数（不取消服务端任务）' }))
+  fireEvent.click(screen.getByRole('button', { name: '返回参数' }))
   expect(signal?.aborted).toBe(true)
   await act(async () => { resolve(Response.json(report)) })
   await screen.findByRole('button', { name: '发起模拟' })
@@ -156,11 +157,11 @@ test('串行轮询运行状态，停止查看会中止迟到请求且不取消�
 })
 test.each([409, 503])('发起模拟 HTTP %s 显示错误，不生成夹具报告', async (status) => {
   const fetcher = setup()
-  fetcher.mockImplementation(async (url) => url.endsWith('/policies/current') ? Response.json(policy) : Response.json({ type: 'about:blank', title: '模拟不可用', detail: '模拟尚未接通或已有任务。', code: 'SIMULATION_RUNNING', trace_id: 'sim-failure' }, { status }))
+  fetcher.mockImplementation(async (url) => url.endsWith('/policies/current') ? Response.json(policy) : url.endsWith('/admin/simulations/window') ? Response.json({ from: '2026-11-01', to: '2026-11-29' }) : Response.json({ type: 'about:blank', title: '模拟不可用', detail: '模拟尚未接通或已有任务。', code: 'SIMULATION_RUNNING', trace_id: 'sim-failure' }, { status }))
   await start()
   await screen.findByRole('alert')
   expect(screen.queryByRole('table')).toBeNull()
-  expect(screen.getByLabelText<HTMLInputElement>('历史开始日期').value).toBe('2026-11-01')
+  expect(screen.getByLabelText<HTMLInputElement>('开始日期').value).toBe('2026-11-01')
 })
 test.each(['STUDENT', 'OPERATOR'] as const)('%s 不能进入管理模拟页且不请求模拟', async (role) => {
   session(role)
@@ -187,15 +188,15 @@ test('FAILED 任务无保存入口', async () => {
   setup({ ...report, status: 'FAILED', results: [] })
   await start()
   await screen.findByRole('alert')
-  expect(screen.queryByRole('button', { name: '保存为新版本' })).toBeNull()
+  expect(screen.queryByRole('button', { name: '保存为政策草稿' })).toBeNull()
 })
 test('日期反向、未来区间及与基线相同的候选不会发送模拟', async () => {
   const fetcher = setup()
   await screen.findByRole('button', { name: '发起模拟' })
-  const from = screen.getByLabelText('历史开始日期')
-  const to = screen.getByLabelText('历史结束日期（不含）')
+  const from = screen.getByLabelText('开始日期')
+  const to = screen.getByLabelText('结束日期')
   const form = from.closest('form')!
-  fireEvent.change(from, { target: { value: '2026-11-29' } })
+  fireEvent.change(from, { target: { value: '2026-11-28' } })
   fireEvent.change(to, { target: { value: '2026-11-01' } })
   fireEvent.submit(form)
   expect(screen.getByRole('alert')).toBeTruthy()
@@ -204,7 +205,7 @@ test('日期反向、未来区间及与基线相同的候选不会发送模拟',
   fireEvent.submit(form)
   expect(screen.getByRole('alert')).toBeTruthy()
   fireEvent.change(from, { target: { value: '2026-11-01' } })
-  fireEvent.change(to, { target: { value: '2026-11-29' } })
+  fireEvent.change(to, { target: { value: '2026-11-28' } })
   fireEvent.change(screen.getByLabelText('候选签到宽限期（分钟）'), { target: { value: '30' } })
   fireEvent.submit(form)
   expect(screen.getByRole('alert').textContent).toContain('与当前不同')
@@ -214,8 +215,8 @@ test('日期反向、未来区间及与基线相同的候选不会发送模拟',
 test.each([4, 61, 45.9, 45])('非法或不支持的候选 %s 不发送模拟', async (grace) => {
   const fetcher = setup()
   await screen.findByRole('button', { name: '发起模拟' })
-  fireEvent.change(screen.getByLabelText('历史开始日期'), { target: { value: '2026-11-01' } })
-  fireEvent.change(screen.getByLabelText('历史结束日期（不含）'), { target: { value: '2026-11-29' } })
+  fireEvent.change(screen.getByLabelText('开始日期'), { target: { value: '2026-11-01' } })
+  fireEvent.change(screen.getByLabelText('结束日期'), { target: { value: '2026-11-28' } })
   const candidate = screen.getByLabelText('候选签到宽限期（分钟）')
   fireEvent.change(candidate, { target: { value: String(grace) } })
   fireEvent.submit(candidate.closest('form')!)
@@ -225,9 +226,9 @@ test.each([4, 61, 45.9, 45])('非法或不支持的候选 %s 不发送模拟', a
 
 test('60 分钟生效政策可读取，但不支持的基线不发送模拟', async () => {
   const fetcher = setup(report, { ...policy, params: { grace_period_minutes: 60 } })
-  await screen.findByText('基线：版本 12 · 宽限期 60 分钟')
-  fireEvent.change(screen.getByLabelText('历史开始日期'), { target: { value: '2026-11-01' } })
-  fireEvent.change(screen.getByLabelText('历史结束日期（不含）'), { target: { value: '2026-11-29' } })
+  await screen.findByText('当前签到宽限期：60 分钟')
+  fireEvent.change(screen.getByLabelText('开始日期'), { target: { value: '2026-11-01' } })
+  fireEvent.change(screen.getByLabelText('结束日期'), { target: { value: '2026-11-28' } })
   const candidate = screen.getByLabelText('候选签到宽限期（分钟）')
   fireEvent.change(candidate, { target: { value: '30' } })
   fireEvent.submit(candidate.closest('form')!)
