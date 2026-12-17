@@ -32,10 +32,10 @@ const day = (offset = 0) => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/S
 const id = (prefix: string) => `${prefix}_${crypto.randomUUID()}`
 const base = '/api/v1'
 const accounts = new Map<string, { role: Schema['Role']; name: string }>([
-  ['student', { role: 'STUDENT', name: '演示学生' }],
-  ['student2', { role: 'STUDENT', name: '演示学生二' }],
-  ['admin', { role: 'ADMIN', name: '演示管理员' }],
-  ['operator', { role: 'OPERATOR', name: '演示运维' }],
+  ['student', { role: 'STUDENT', name: '李同学' }],
+  ['student2', { role: 'STUDENT', name: '王同学' }],
+  ['admin', { role: 'ADMIN', name: '陈管理员' }],
+  ['operator', { role: 'OPERATOR', name: '周运维' }],
 ])
 const sessions = new Map<string, Session>()
 let canRestoreSession = true
@@ -56,7 +56,7 @@ const rules: Rule[] = [
   { code: 'R_USER_CANCEL', description: '取消预约', delta: 0, window_days: 180, appealable: false },
 ]
 const policies = new Map<number, { summary: Schema['PolicySummary']; params: Params }>([[12, {
-  summary: { policy_version: 12, status: 'ACTIVE', effective_at: now(), effective_by: 'admin', reason: '演示初始版本' },
+  summary: { policy_version: 12, status: 'ACTIVE', effective_at: now(), effective_by: 'admin', reason: '当前生效版本' },
   params: {
     grace_period_minutes: 15, max_booking_minutes: { single: 240, daily: 480 }, credit_threshold: 60,
     oversell_ratio_max: 0.05, waitlist_capacity_per_slot: 20, waitlist_confirm_timeout_minutes: 10,
@@ -99,8 +99,8 @@ function problem(status: number, code: Schema['ErrorCode'], detail: string, extr
   return Response.json(value, { status, headers: { 'Content-Type': 'application/problem+json' } })
 }
 const invalid = (detail: string) => problem(400, 'VALIDATION_FAILED', detail)
-const missing = () => problem(404, 'NOT_FOUND', '未找到该演示资源。')
-const forbidden = () => problem(403, 'FORBIDDEN', '该演示账号无权访问此资源。')
+const missing = () => problem(404, 'NOT_FOUND', '未找到该资源。')
+const forbidden = () => problem(403, 'FORBIDDEN', '该账号无权访问此资源。')
 const score = (owner: string) => 100 + [...ledger.values()].reduce((sum, item) => sum + (item.owner === owner ? item.value.delta : 0), 0)
 const canAppeal = (entry: Entry) => entry.appealable && ![...ledger.values()].some(({ value }) => value.reversal_of === entry.id)
 function listPage<T>(items: T[], search: URLSearchParams) {
@@ -316,7 +316,7 @@ function importSeats(zoneId: string, csv: string) {
   const facility = zones.get(zoneId)
   if (!facility) return missing()
   const [header, ...rows] = csv.replace(/^\uFEFF/, '').split(/\r\n|\n|\r/)
-  if (!/^\s*(?:label|"label")\s*$/.test(header)) return invalid('演示 CSV 第一行必须是 label，之后每行填写一个座位号。')
+  if (!/^\s*(?:label|"label")\s*$/.test(header)) return invalid('CSV 第一行必须是 label，之后每行填写一个座位号。')
   if (!rows.some((row) => row.trim())) return invalid('CSV 没有座位数据。')
   const result: Schema['SeatImportResult'] = { imported: 0, skipped: 0, errors: [] }
   const labels = new Set(facility.seats.map(({ label }) => label))
@@ -493,7 +493,7 @@ function aggregates(path: string, search: URLSearchParams) {
   if (!reportKey(key)) return invalid('未知报表类型。')
   const format = search.get('format') ?? 'json'
   const groupBy = search.get('group_by') ?? 'day'
-  if ((format !== 'json' && format !== 'csv') || groupBy !== 'day') return invalid('演示报表支持按日查看 JSON 或 CSV。')
+  if ((format !== 'json' && format !== 'csv') || groupBy !== 'day') return invalid('报表支持按日查看 JSON 或 CSV。')
   const column = { utilization: '利用率', waste: '浪费座位分钟', violation: '违规次数' }[key]
   const rows = groups.map((group) => ({ 日期: day(group.offset), [column]: group[key] }))
   if (format === 'json') return json<Schema['ReportResponse']>({ window, report_key: key, group_by: groupBy, rows })
@@ -522,7 +522,7 @@ const models: Schema['ModelInfo'][] = [
   { model_version: 'demo-find-v2', family: 'FIND_SEAT', status: 'CANDIDATE', metrics: { mae: 0.028, persistence_mae: 0.0299, calibration_gap_pp: 2.8, coverage: 0.95 }, gates: { g2: 'PASS', g3: 'PASS' } },
   { model_version: 'demo-find-uncalibrated', family: 'FIND_SEAT', status: 'CANDIDATE', metrics: { mae: 0.029, persistence_mae: 0.0299, calibration_gap_pp: 8.4, coverage: 0.94 }, gates: { g2: 'FAIL', g3: 'PASS' } },
 ]
-const predictionContext: Schema['PredictionContext'] = { data_sources: ['演示区域聚合信号（非真实数据）', '演示开放日历'],
+const predictionContext: Schema['PredictionContext'] = { data_sources: ['区域聚合信号', '开放日历'],
   assumptions: '仅示范当前开放安排不变时的预测呈现，不保证有座，不代表模型真实精度。' }
 function prediction(facility: Facility, slot: Slot): Schema['Prediction'] {
   const model = models.find((item) => item.family === 'FIND_SEAT' && item.status === 'ACTIVE')!
@@ -553,7 +553,7 @@ function predictionRead(zoneId: string, action: string, search: URLSearchParams)
   const limit = Number(search.get('limit') ?? 3)
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > 3) return invalid('建议数必须为 1–3。')
   const items = [...zones.values()].filter((item) => item.zone.id !== zoneId && venueOpen(item, slot)).slice(0, limit).map((item): Schema['Alternative'] => ({
-    ...prediction(item, slot), walking_minutes: 6, reason: '演示聚合信号提示该区域更宽松；实际座位请重新查询。',
+    ...prediction(item, slot), walking_minutes: 6, reason: '该区域预计更宽松；实际座位请重新查询。',
   }))
   return json<Schema['AlternativeList']>({ items })
 }
@@ -668,7 +668,7 @@ export async function mockFetch(url: string, init: RequestInit = {}): Promise<Re
     const username = payload.username
     if (!text(username) || !text(payload.password)) return invalid('请输入账号和密码。')
     const account = accounts.get(username)
-    if (!account || payload.password !== 'demo') return problem(401, 'UNAUTHENTICATED', '演示账号或密码不正确。')
+    if (!account || payload.password !== 'demo') return problem(401, 'UNAUTHENTICATED', '账号或密码不正确。')
     const session: Session = { access_token: id('demo-token'), expires_at: new Date(Date.now() + 8 * 3_600_000).toISOString(), role: account.role,
       user: { id: username, display_name: account.name, credit_score: score(username) } }
     sessions.set(session.access_token, session)

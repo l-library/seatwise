@@ -6,15 +6,14 @@ import LoginPage from './LoginPage'
 
 afterEach(() => { cleanup(); clearSession(); vi.unstubAllEnvs() })
 
-test('mock 提示与演示账号只在登录页同一处展示', () => {
+test('登录页不展示演示环境或演示账号提示', () => {
   vi.stubEnv('DEV', true)
   vi.stubEnv('VITE_SEATWISE_MOCK', 'true')
   render(<MemoryRouter><LoginPage /></MemoryRouter>)
-  expect(screen.getAllByRole('status')).toHaveLength(1)
-  const notice = within(screen.getByRole('status'))
-  expect(notice.getByText('演示/mock，未真实联调')).toBeTruthy()
-  expect(notice.getByText('student')).toBeTruthy()
-  expect(notice.getByText('admin')).toBeTruthy()
+  expect(screen.queryByText(/演示/)).toBeNull()
+  expect(screen.queryByText('student')).toBeNull()
+  expect(screen.queryByText('admin')).toBeNull()
+  expect(screen.queryByText('operator')).toBeNull()
 })
 
 test('密码显示切换保留输入且不会提交表单', () => {
@@ -34,7 +33,7 @@ test('密码显示切换保留输入且不会提交表单', () => {
   expect(fetcher).not.toHaveBeenCalled()
 })
 
-test('即使生产配置了演示 flag，也不显示演示身份，真实登录 401 显示学生可读的中文原因', async () => {
+test('生产环境不显示演示身份，真实登录 401 显示学生可读的中文原因', async () => {
   vi.stubEnv('DEV', false)
   vi.stubEnv('VITE_SEATWISE_MOCK', 'true')
   const fetcher = vi.fn(async () => Response.json({
@@ -42,7 +41,7 @@ test('即使生产配置了演示 flag，也不显示演示身份，真实登录
   }, { status: 401, headers: { 'Content-Type': 'application/problem+json' } }))
   vi.stubGlobal('fetch', fetcher)
   render(<MemoryRouter initialEntries={['/login']}><LoginPage /></MemoryRouter>)
-  expect(screen.queryByText('演示/mock，未真实联调')).toBeNull()
+  expect(screen.queryByText('演示环境')).toBeNull()
   expect(screen.queryByText(/演示账号/)).toBeNull()
   fireEvent.change(screen.getByLabelText('账号'), { target: { value: 'student' } })
   fireEvent.change(screen.getByLabelText('密码'), { target: { value: 'demo' } })
@@ -73,7 +72,6 @@ test.each([
   const router = createMemoryRouter([{ path: '/login', Component: LoginPage }, { path: '*', element: <p>已返回</p> }], { initialEntries: ['/login'] })
   render(<RouterProvider router={router} />)
   expect(screen.getByText('登录状态已失效，请重新登录。')).toBeTruthy()
-  expect(screen.getByText('校园图书馆座位预约、现场签到与信用管理平台。')).toBeTruthy()
   fireEvent.change(screen.getByLabelText('账号'), { target: { value: 'student' } })
   fireEvent.change(screen.getByLabelText('密码'), { target: { value: 'demo' } })
   fireEvent.click(screen.getByRole('button', { name: '登录' }))

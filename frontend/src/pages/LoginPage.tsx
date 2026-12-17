@@ -1,8 +1,7 @@
-import { Armchair, Eye, EyeOff, FlaskConical, IdCard, LockKeyhole, LogIn } from 'lucide-react'
+import { Armchair, Eye, EyeOff, IdCard, LockKeyhole, LogIn } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
 import { useLocation, useNavigate } from 'react-router'
 import { apiPost } from '../api/client'
-import { demoEnabled } from '../api/demo'
 import { consumeLoginReturn, readLoginNotice, writeSession } from '../auth/session'
 import Brand from './Brand'
 import RequestError from './RequestError'
@@ -45,15 +44,7 @@ export default function LoginPage() {
         <div className="flex items-center justify-center px-6 py-14 sm:px-12 lg:py-16">
           <div className="w-full max-w-100 space-y-6">
             <h1 className="flex items-center gap-3 text-2xl font-bold text-heading"><LogIn aria-hidden="true" className="text-blue-400" />登录</h1>
-            <p>校园图书馆座位预约、现场签到与信用管理平台。</p>
             {expired && <p className="sw-error" role="status">登录状态已失效，请重新登录。</p>}
-            {demoEnabled() && <div className="sw-demo items-start" role="status">
-              <FlaskConical aria-hidden="true" size={16} className="mt-0.5 shrink-0" />
-              <div className="space-y-1">
-                <p>演示/mock，未真实联调</p>
-                <p>演示账号：<code>student</code>（学生）、<code>admin</code>（管理员）或 <code>operator</code>（运维），密码均为 <code>demo</code>。请勿输入真实凭据。</p>
-              </div>
-            </div>}
             <form className="space-y-4" onSubmit={submit} onChange={() => { login.edited(); setValidation('') }}>
               <fieldset className="space-y-5" disabled={login.pending}>
                 <label className="sw-field">账号<span className="sw-input-wrap">

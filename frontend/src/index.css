@@ -238,10 +238,6 @@ body {
     @apply space-y-2 break-words rounded-lg border border-rose-300 bg-rose-50 p-3 text-sm text-rose-900;
   }
 
-  .sw-demo {
-    @apply flex items-center gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-900;
-  }
-
   .sw-step {
     @apply flex flex-wrap items-center gap-3 text-lg font-semibold text-heading;
   }
@@ -378,12 +374,6 @@ body {
     background: #421c29;
     border-color: #9f4562;
     color: #fecdd3;
-  }
-
-  .sw-demo {
-    background: #382b18;
-    border-color: #8d6c27;
-    color: #fde68a;
   }
 }
 
