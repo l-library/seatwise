@@ -12,6 +12,7 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.ConcurrencyFailureException;
 import org.springframework.dao.DataAccessException;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -21,10 +22,11 @@ import org.springframework.transaction.support.TransactionTemplate;
 /**
  * SRS 7.2.2：预约与签到共用“用户 + IP”两个独立固定窗口计数桶。
  *
- * <p>窗口按 Unix epoch 对齐 60 秒。每个请求的两个桶 upsert、命中读取与判定在同一个
+ * <p>窗口按 Unix epoch 对齐 60 秒。每个请求的两个桶计数、命中读取与判定在同一个
  * {@code REQUIRES_NEW} 事务内按 user→ip 固定顺序完成，MySQL 行锁保证跨进程原子。
  * 未认证请求没有可信 userId，只计 IP 桶。计数事务独立提交，所以业务失败、重试与 429 本身都计数；
- * 并发首插偶发的 InnoDB 死锁最多重试 3 次；过期桶在计数事务提交后每次请求都 best-effort
+ * 优先 UPDATE，桶不存在才 INSERT，避免已有桶反复参与 upsert 的重复键锁竞争；并发首插
+ * 冲突或死锁最多尝试 3 次，每次回滚整个计数事务。过期桶在计数事务提交后每次请求都 best-effort
  * 清理一批，清理使用 {@code READ_COMMITTED} 只锁实际过期记录，避免范围扫描锁住活跃桶与计数互锁。
  */
 @Service
@@ -33,7 +35,7 @@ public class RateLimitService {
     public static final int LIMIT_PER_WINDOW = 10;
     public static final long WINDOW_SECONDS = 60;
     private static final int CLEANUP_BATCH = 2000;
-    private static final int MAX_DEADLOCK_ATTEMPTS = 3;
+    private static final int MAX_COUNT_ATTEMPTS = 3;
     private static final Logger log = LoggerFactory.getLogger(RateLimitService.class);
 
     public record Decision(boolean allowed, long retryAfterSeconds) {
@@ -99,12 +101,12 @@ public class RateLimitService {
                     return new Decision(allowed, retryAfterSeconds);
                 });
                 break;
-            } catch (ConcurrencyFailureException exception) {
-                if (attempt >= MAX_DEADLOCK_ATTEMPTS) {
+            } catch (ConcurrencyFailureException | DuplicateKeyException exception) {
+                if (attempt >= MAX_COUNT_ATTEMPTS) {
                     throw exception;
                 }
-                log.warn("rate limit deadlock, retrying attempt {}/{}",
-                        attempt, MAX_DEADLOCK_ATTEMPTS);
+                log.warn("rate limit bucket contention, retrying attempt {}/{}",
+                        attempt + 1, MAX_COUNT_ATTEMPTS);
             }
         }
         if (decision == null) {
@@ -115,17 +117,23 @@ public class RateLimitService {
     }
 
     private int recordHit(String key, long windowStart, long expiresAt) {
-        jdbc.update("""
-                INSERT INTO booking_rate_limit_bucket (bucket_key, window_start, hits, expires_at)
-                VALUES (?, ?, 1, ?)
-                ON DUPLICATE KEY UPDATE hits = hits + 1
-                """, key, windowStart, expiresAt);
+        int updated = jdbc.update("""
+                UPDATE booking_rate_limit_bucket SET hits = hits + 1
+                WHERE bucket_key = ? AND window_start = ?
+                """, key, windowStart);
+        if (updated == 0) {
+            // 首插撞车须交给外层回滚重试，不能持有重复键的共享锁再升级为写锁。
+            jdbc.update("""
+                    INSERT INTO booking_rate_limit_bucket (bucket_key, window_start, hits, expires_at)
+                    VALUES (?, ?, 1, ?)
+                    """, key, windowStart, expiresAt);
+        }
         Integer hits = jdbc.queryForObject("""
                 SELECT hits FROM booking_rate_limit_bucket
                 WHERE bucket_key = ? AND window_start = ?
                 """, Integer.class, key, windowStart);
         if (hits == null) {
-            throw new IllegalStateException("rate limit bucket row missing after upsert");
+            throw new IllegalStateException("rate limit bucket row missing after increment");
         }
         return hits;
     }

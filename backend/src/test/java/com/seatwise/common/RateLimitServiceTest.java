@@ -3,6 +3,7 @@ package com.seatwise.common;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.time.Clock;
@@ -16,6 +17,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.dao.CannotAcquireLockException;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 
 class RateLimitServiceTest {
@@ -150,12 +152,13 @@ class RateLimitServiceTest {
 
     @Test
     void retriesTransientDeadlockWithoutDoubleCounting() {
-        AtomicInteger updates = new AtomicInteger();
+        AtomicInteger ipUpdates = new AtomicInteger();
         JdbcTemplate flaky = new JdbcTemplate(dataSource) {
             @Override
             public int update(String sql, Object... args) {
-                if (updates.getAndIncrement() == 0) {
-                    throw new CannotAcquireLockException("injected deadlock");
+                if (args[0].equals(RateLimitService.bucketKey("ip", "10.0.0.10"))
+                        && ipUpdates.getAndIncrement() == 0) {
+                    throw new CannotAcquireLockException("injected deadlock after user increment");
                 }
                 return super.update(sql, args);
             }
@@ -166,6 +169,77 @@ class RateLimitServiceTest {
         assertTrue(retrying.consume("retry-user", "10.0.0.10").allowed());
         assertEquals(1, hits("user", "retry-user"));
         assertEquals(1, hits("ip", "10.0.0.10"));
+    }
+
+    @Test
+    void concurrentFirstInsertRetriesBothBucketsWithoutDoubleCounting() {
+        service.consume(null, "10.0.0.11");
+        AtomicInteger ipUpdates = new AtomicInteger();
+        JdbcTemplate racing = new JdbcTemplate(dataSource) {
+            @Override
+            public int update(String sql, Object... args) {
+                if (sql.stripLeading().startsWith("UPDATE booking_rate_limit_bucket")
+                        && args[0].equals(RateLimitService.bucketKey("ip", "10.0.0.11"))
+                        && ipUpdates.getAndIncrement() == 0) {
+                    // 模拟 UPDATE 未命中后，另一个实例已提交首插；随后的 INSERT 真实撞键。
+                    return 0;
+                }
+                return super.update(sql, args);
+            }
+        };
+        RateLimitService retrying = new RateLimitService(
+                racing, new DataSourceTransactionManager(dataSource), clock);
+
+        assertTrue(retrying.consume("insert-race-user", "10.0.0.11").allowed());
+        assertEquals(2, ipUpdates.get());
+        assertEquals(1, hits("user", "insert-race-user"));
+        assertEquals(2, hits("ip", "10.0.0.11"));
+    }
+
+    @Test
+    void persistentContentionStopsAfterThreeAttemptsAndRollsBackBothBuckets() {
+        AtomicInteger attempts = new AtomicInteger();
+        JdbcTemplate failing = new JdbcTemplate(dataSource) {
+            @Override
+            public int update(String sql, Object... args) {
+                if (args[0].equals(RateLimitService.bucketKey("ip", "10.0.0.12"))) {
+                    attempts.incrementAndGet();
+                    throw new CannotAcquireLockException("persistent injected deadlock");
+                }
+                return super.update(sql, args);
+            }
+        };
+        RateLimitService retrying = new RateLimitService(
+                failing, new DataSourceTransactionManager(dataSource), clock);
+
+        assertThrows(CannotAcquireLockException.class,
+                () -> retrying.consume("persistent-race-user", "10.0.0.12"));
+        assertEquals(3, attempts.get());
+        assertEquals(0, jdbc.queryForObject(
+                "SELECT COUNT(*) FROM booking_rate_limit_bucket", Integer.class));
+    }
+
+    @Test
+    void nonContentionErrorsAreNotRetriedOrAllowed() {
+        AtomicInteger attempts = new AtomicInteger();
+        JdbcTemplate failing = new JdbcTemplate(dataSource) {
+            @Override
+            public int update(String sql, Object... args) {
+                if (args[0].equals(RateLimitService.bucketKey("ip", "10.0.0.13"))) {
+                    attempts.incrementAndGet();
+                    throw new DataIntegrityViolationException("injected invalid bucket data");
+                }
+                return super.update(sql, args);
+            }
+        };
+        RateLimitService retrying = new RateLimitService(
+                failing, new DataSourceTransactionManager(dataSource), clock);
+
+        assertThrows(DataIntegrityViolationException.class,
+                () -> retrying.consume("invalid-bucket-user", "10.0.0.13"));
+        assertEquals(1, attempts.get());
+        assertEquals(0, jdbc.queryForObject(
+                "SELECT COUNT(*) FROM booking_rate_limit_bucket", Integer.class));
     }
 
     private long windowStart() {

@@ -125,7 +125,7 @@
 
 `POST /bookings` 与 `POST /bookings/{id}/check-in` 共用同一组用户桶和 IP 桶：用户维度按当前用户、IP 维度按客户端 IP 分别计数，每个维度 10 次/分钟；任一维度第 11 次请求返回 429 `RATE_LIMITED`。失败请求、重试请求以及返回 429 的请求本身都计数。
 
-用户桶与 IP 桶在同一个 `REQUIRES_NEW` 事务内按 user → ip 顺序执行 upsert 与读取判定，独立于随后的业务事务。认证失败（缺失或非法 token 返回 401）没有有效 userId 时，IP 桶仍计数并参与限流；IP 未超限时保持原 401，认证失败不豁免 IP 限流。
+用户桶与 IP 桶在同一个 `REQUIRES_NEW`、`READ_COMMITTED` 事务内按 user → ip 顺序计数与读取判定，独立于随后的业务事务。已有桶直接 `UPDATE hits = hits + 1`，不存在才 `INSERT`；并发首插撞键或死锁时回滚整个计数事务后重试，最多尝试 3 次，避免重复计数。认证失败（缺失或非法 token 返回 401）没有有效 userId 时，IP 桶仍计数并参与限流；IP 未超限时保持原 401，认证失败不豁免 IP 限流。
 
 窗口为固定窗口：按 Unix epoch（UTC）对齐的 60 秒窗口计数，不使用滑动窗口。计数落 MySQL，以原子操作跨实例共享，不依赖进程内计数。
 
