@@ -37,9 +37,9 @@ B3-7D 是独立模型族 `DAILY_DEMAND_7D` 的 `b3-7d-2026w51`，输入为
   的日期没有真实重叠；本路径只做同一时钟小时的 ratio transfer。
 - 不新增结果写入表，按请求计算，保持预测隔离边界（只读输入、不写业务表）。
 - B3-7D 测试集相对“上一日比例保持不变”的 persistence：7 个 horizon 平均
-  p50 MAE 比例误差 0.245524，persistence 0.524968，相对改善 0.505381；
-  p50/p90 覆盖率 0.658009 / 0.878788。相对“上周同星期比例”基线平均改善
-  0.332581。它是课程演示模型，不把测试指标外推为当前校园长期精度。
+  p50 MAE 比例误差 0.296707，persistence 0.524968，相对改善 0.400296；
+  p50/p90 覆盖率 0.671477 / 0.925445。相对“上周同星期比例”基线平均改善
+  0.192068。它是课程演示模型，不把测试指标外推为当前校园长期精度。
 - `p50_coverage` / `p90_coverage` 只作为离线诊断记录，项目没有对 B3-7D 设定
   90% 分位覆盖发布门槛；当前 g1 只检查相对 persistence 的误差改善。不要把
   SRS 中 D1 的 90% 覆盖要求或 API 的数据 `coverage` 口径当成 B3-7D 的校准门槛。
@@ -67,15 +67,25 @@ uv run python ../scripts/seed-daily-demand-history.py
 
 ```text
 ./mvnw checkstyle:check                         passed
-./mvnw -Dtest=LongHorizonForecastHttpTest test  5 tests, 0 failures, 0 errors
+./mvnw -Dtest=LongHorizonForecastHttpTest test  7 tests, 0 failures, 0 errors
 ./mvnw -Dtest=PredictionFeaturesTest test       1 test, 0 failures, 0 errors
-./mvnw test                                     308 tests, 0 failures, 0 errors, 42 skipped
+./mvnw test                                     310 tests, 0 failures, 0 errors, 42 skipped
 pnpm check:api                                  passed
 ```
 
 前端只改了 OpenAPI 生成的 `schema.d.ts` 和运维页的模型族标签；也跑了 `pnpm lint`、`pnpm test`
-（308 passed）与 `pnpm build`；ML 侧 `uv run pytest -q` 为 35 passed
+（308 passed）与 `pnpm build`；ML 侧 `uv run pytest -q` 为 36 passed
 （含 B3-7D ONNX 输入输出契约与 rollout 输出检查）。
+
+## 审查修复
+
+- 长期序列按 Asia/Shanghai 本地日期生成 hour 0..23，再转换为内部 UTC 供 D2 使用；
+  补充单日日期边界测试。
+- 所有 B3-7D、D2 计算完成后再填充响应；D2 失败时 `unavailable()` 清空
+  `demand_ratios`、`series` 和预测元数据；补充 D2 异常测试。
+- B3-7D 评估前切到 `model.eval()`，重新训练/导出 artifact；新增 V30 刷新模型
+  指标（V29 保留原迁移），更新 schema-test 与文档指标；补充 ONNX 重复推理和
+  eval-mode rollout 一致性测试。
 
 ## 后续
 

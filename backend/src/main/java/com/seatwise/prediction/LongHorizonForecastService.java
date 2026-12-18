@@ -6,6 +6,7 @@ import com.seatwise.policy.KthOccupancyHistoryService;
 import com.seatwise.policy.SimulationHistoryRepository;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
@@ -126,9 +127,14 @@ public class LongHorizonForecastService {
         if (!(anchorMean > 0.0)) {
             return unavailable(body, "NOT_READY");
         }
+        Map<String, float[]> inputs;
+        try {
+            inputs = features.b3SevenDayInputs(values, anchor);
+        } catch (IllegalStateException exception) {
+            return unavailable(body, "NOT_READY");
+        }
         List<DemandRatio> allRatios = new ArrayList<>();
         try {
-            Map<String, float[]> inputs = features.b3SevenDayInputs(values, anchor);
             float[] quantiles = scorer.quantiles(b3.artifactFile(), inputs);
             if (quantiles.length != 7 * 2) {
                 return unavailable(body, "MODEL_UNAVAILABLE");
@@ -152,6 +158,7 @@ public class LongHorizonForecastService {
                 row.put("p90_ratio", round(ratio.p90Ratio()));
                 ratioRows.add(row);
             }
+            List<Map<String, Object>> series = series(zoneId, ratios, baselines, d2);
             body.put("demand_ratios", ratioRows);
             body.put("coverage", round(coverage));
             body.put("anchor_date", anchor.toString());
@@ -162,7 +169,7 @@ public class LongHorizonForecastService {
             body.put("demand_model_version", b3.modelVersion());
             body.put("find_seat_model_version", d2.modelVersion());
             body.put("model_version", b3.modelVersion());
-            body.put("series", series(zoneId, ratios, baselines, d2));
+            body.put("series", series);
             body.put("data_notes", List.of(
                     "B3-7D ONNX 内部完成 7 天自回归 rollout；比例分母固定为锚点前 28 天平均日需求。",
                     "KTH 基线为 KTH_FAKE 过去 28 天同一时钟小时的平均/ P90 利用率和容量；"
@@ -171,8 +178,6 @@ public class LongHorizonForecastService {
                             + "不是重新校准的长期 D2 模型。",
                     "所有结果均标记 proxy_metric=true；不能作为实际校园长期预测精度或因果结论。"));
             return body;
-        } catch (IllegalStateException exception) {
-            return unavailable(body, "NOT_READY");
         } catch (Exception exception) {
             return unavailable(body, "MODEL_UNAVAILABLE");
         }
@@ -196,8 +201,16 @@ public class LongHorizonForecastService {
     private Map<String, Object> unavailable(Map<String, Object> body, String reason) {
         body.put("available", false);
         body.put("insufficient_reason", reason);
-        body.putIfAbsent("demand_ratios", List.of());
-        body.putIfAbsent("series", List.of());
+        body.put("demand_ratios", List.of());
+        body.put("series", List.of());
+        body.remove("anchor_date");
+        body.remove("anchor_mean_demand");
+        body.remove("target_start");
+        body.remove("feature_as_of");
+        body.remove("demand_model_version");
+        body.remove("find_seat_model_version");
+        body.remove("model_version");
+        body.remove("data_notes");
         return body;
     }
 
@@ -278,8 +291,8 @@ public class LongHorizonForecastService {
             Map<Integer, Baseline> baselines, ModelRepository.Row d2) throws Exception {
         List<Map<String, Object>> series = new ArrayList<>();
         for (DemandRatio ratio : ratios) {
-            for (int hour = 0; hour < HOURS; hour++) {
-                Baseline baseline = baselines.get(hour);
+            for (int localHour = 0; localHour < HOURS; localHour++) {
+                Baseline baseline = baselines.get(localHour);
                 if (baseline == null) {
                     continue;
                 }
@@ -288,7 +301,8 @@ public class LongHorizonForecastService {
                 if (p90 < p50) {
                     p90 = p50;
                 }
-                LocalDateTime slot = ratio.targetDate().atTime(hour, 0);
+                LocalDateTime localSlot = ratio.targetDate().atTime(localHour, 0);
+                LocalDateTime slot = toUtc(localSlot);
                 float[] d1Path = {
                     (float) p50, (float) p90, (float) p50, (float) p90,
                     (float) p50, (float) p90, (float) p50, (float) p90
@@ -299,7 +313,7 @@ public class LongHorizonForecastService {
                         d2.artifactFile(), inputs));
                 Map<String, Object> point = new LinkedHashMap<>();
                 point.put("slot_start", format(slot));
-                point.put("hour", PredictionScorer.local(slot).getHour());
+                point.put("hour", localHour);
                 point.put("p50", round(p50));
                 point.put("p90", round(p90));
                 point.put("find_seat_probability", round(probability));
@@ -347,6 +361,11 @@ public class LongHorizonForecastService {
     private static String format(LocalDateTime utc) {
         return utc.atOffset(ZoneOffset.UTC)
                 .atZoneSameInstant(PredictionScorer.shanghai()).format(ISO);
+    }
+
+    private static LocalDateTime toUtc(LocalDateTime shanghai) {
+        return shanghai.atZone(ZoneId.of("Asia/Shanghai"))
+                .withZoneSameInstant(ZoneOffset.UTC).toLocalDateTime();
     }
 
     private static final class DoubleList {

@@ -121,6 +121,51 @@ class LongHorizonForecastHttpTest {
     }
 
     @Test
+    void oneDayUsesShanghaiCalendarDay() throws Exception {
+        mockMvc.perform(get("/api/v1/zones/{zoneId}/long-horizon-forecast", ZONE)
+                        .param("from", "2025-06-03")
+                        .param("days", "1")
+                        .header("Authorization", TOKEN))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.available").value(true))
+                .andExpect(jsonPath("$.target_start").value("2025-06-03"))
+                .andExpect(jsonPath("$.demand_ratios[0].target_date").value("2025-06-03"))
+                .andExpect(jsonPath("$.series.length()").value(24))
+                .andExpect(jsonPath("$.series[0].slot_start")
+                        .value("2025-06-03T00:00:00+08:00"))
+                .andExpect(jsonPath("$.series[0].hour").value(0))
+                .andExpect(jsonPath("$.series[23].slot_start")
+                        .value("2025-06-03T23:00:00+08:00"))
+                .andExpect(jsonPath("$.series[23].hour").value(23));
+    }
+
+    @Test
+    void d2FailureClearsPredictionFields() throws Exception {
+        String original = jdbc.queryForObject(
+                "SELECT artifact_file FROM model_version WHERE family = 'FIND_SEAT'"
+                        + " AND status = 'ACTIVE'", String.class);
+        try {
+            jdbc.update("UPDATE model_version SET artifact_file = ?"
+                            + " WHERE family = 'FIND_SEAT' AND status = 'ACTIVE'",
+                    "b3-demand-7d-2026w51.onnx");
+            mockMvc.perform(get("/api/v1/zones/{zoneId}/long-horizon-forecast", ZONE)
+                            .header("Authorization", TOKEN))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.available").value(false))
+                    .andExpect(jsonPath("$.insufficient_reason")
+                            .value("MODEL_UNAVAILABLE"))
+                    .andExpect(jsonPath("$.demand_ratios.length()").value(0))
+                    .andExpect(jsonPath("$.series.length()").value(0))
+                    .andExpect(jsonPath("$.anchor_date").doesNotExist())
+                    .andExpect(jsonPath("$.data_notes").doesNotExist());
+        } finally {
+            jdbc.update("UPDATE model_version SET artifact_file = ?"
+                            + " WHERE family = 'FIND_SEAT' AND status = 'ACTIVE'",
+                    original);
+        }
+    }
+
+    @Test
     void missingDemandHistoryHidesNumbers() throws Exception {
         jdbc.update("DELETE FROM daily_demand_history");
         mockMvc.perform(get("/api/v1/zones/{zoneId}/long-horizon-forecast", ZONE)

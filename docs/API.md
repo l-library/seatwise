@@ -565,7 +565,7 @@
       "family": "DAILY_DEMAND_7D",
       "trained_on": { "from": "2014-02-01", "to": "2018-08-31" },
       "status": "ACTIVE",
-      "metrics": { "mae": 0.245524, "persistence_mae": 0.524968, "relative_gain": 0.505381, "relative_gain_weekly": 0.332581, "p50_coverage": 0.658009, "p90_coverage": 0.878788 },
+      "metrics": { "mae": 0.296707, "persistence_mae": 0.524968, "relative_gain": 0.400296, "relative_gain_weekly": 0.192068, "p50_coverage": 0.671477, "p90_coverage": 0.925445 },
       "gates": { "g1": "PASS" }
     },
     {

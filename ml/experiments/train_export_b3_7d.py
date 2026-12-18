@@ -150,6 +150,7 @@ def fit(sequence, target_features, y, indices, epochs, mean_s, std_s, mean_t, st
 
 def predict_ratio(model, sequence, target_features, mean_s, std_s, mean_t, std_t,
                   y_mean, y_std):
+    model.eval()
     with torch.no_grad():
         raw = rollout_raw(
             model,
@@ -192,9 +193,14 @@ def main() -> None:
     np.random.seed(7)
     model = fit(sequence, target_features, y, train, 80,
                 mean_s, std_s, mean_t, std_t, y_mean, y_std)
+    model.eval()
     validation_ratios = predict_ratio(
         model, sequence[validation], target_features[validation],
         mean_s, std_s, mean_t, std_t, y_mean, y_std)
+    if not np.array_equal(validation_ratios, predict_ratio(
+            model, sequence[validation], target_features[validation],
+            mean_s, std_s, mean_t, std_t, y_mean, y_std)):
+        raise RuntimeError("B3-7D eval-mode rollout is not deterministic")
     validation_metrics = metrics(
         validation_ratios, target_ratios[validation], persistence_flat[validation])
     validation_weekly_metrics = metrics(
@@ -203,6 +209,7 @@ def main() -> None:
     full_y_std = float(y[full_train, 0].std())
     final = fit(sequence, target_features, y, full_train, 80,
                 mean_s, std_s, mean_t, std_t, full_y_mean, full_y_std)
+    final.eval()
     test_ratios = predict_ratio(
         final, sequence[test], target_features[test],
         mean_s, std_s, mean_t, std_t, full_y_mean, full_y_std)
