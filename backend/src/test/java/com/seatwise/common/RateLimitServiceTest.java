@@ -10,10 +10,12 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.h2.jdbcx.JdbcDataSource;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.dao.CannotAcquireLockException;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 
 class RateLimitServiceTest {
@@ -21,12 +23,13 @@ class RateLimitServiceTest {
     private static final Instant START = Instant.parse("2026-01-05T10:00:17Z");
 
     private JdbcTemplate jdbc;
+    private JdbcDataSource dataSource;
     private AdjustableClock clock;
     private RateLimitService service;
 
     @BeforeEach
     void setUp() {
-        JdbcDataSource dataSource = new JdbcDataSource();
+        dataSource = new JdbcDataSource();
         dataSource.setURL("jdbc:h2:mem:rate-limit-" + System.nanoTime() + ";MODE=MySQL;DB_CLOSE_DELAY=-1");
         dataSource.setUser("sa");
         dataSource.setPassword("");
@@ -143,6 +146,26 @@ class RateLimitServiceTest {
         }
 
         assertFalse(service.consume("user-1", "10.0.0.8").allowed());
+    }
+
+    @Test
+    void retriesTransientDeadlockWithoutDoubleCounting() {
+        AtomicInteger updates = new AtomicInteger();
+        JdbcTemplate flaky = new JdbcTemplate(dataSource) {
+            @Override
+            public int update(String sql, Object... args) {
+                if (updates.getAndIncrement() == 0) {
+                    throw new CannotAcquireLockException("injected deadlock");
+                }
+                return super.update(sql, args);
+            }
+        };
+        RateLimitService retrying = new RateLimitService(
+                flaky, new DataSourceTransactionManager(dataSource), clock);
+
+        assertTrue(retrying.consume("retry-user", "10.0.0.10").allowed());
+        assertEquals(1, hits("user", "retry-user"));
+        assertEquals(1, hits("ip", "10.0.0.10"));
     }
 
     private long windowStart() {

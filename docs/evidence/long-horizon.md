@@ -69,7 +69,7 @@ uv run python ../scripts/seed-daily-demand-history.py
 ./mvnw checkstyle:check                         passed
 ./mvnw -Dtest=LongHorizonForecastHttpTest test  7 tests, 0 failures, 0 errors
 ./mvnw -Dtest=PredictionFeaturesTest test       1 test, 0 failures, 0 errors
-./mvnw test                                     310 tests, 0 failures, 0 errors, 42 skipped
+./mvnw test                                     311 tests, 0 failures, 0 errors, 42 skipped
 pnpm check:api                                  passed
 ```
 
@@ -86,6 +86,8 @@ pnpm check:api                                  passed
 - B3-7D 评估前切到 `model.eval()`，重新训练/导出 artifact；新增 V30 刷新模型
   指标（V29 保留原迁移），更新 schema-test 与文档指标；补充 ONNX 重复推理和
   eval-mode rollout 一致性测试。
+- CI 上 `BookingRateLimitMysqlTest` 并发首插出现 InnoDB 死锁；`RateLimitService`
+  现在对瞬时并发冲突最多重试 3 次（计数事务 READ_COMMITTED），并补充 H2 重试测试。
 
 ## 后续
 
