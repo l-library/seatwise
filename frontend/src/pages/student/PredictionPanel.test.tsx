@@ -135,3 +135,18 @@ test('换条件取消旧请求，迟到的预测和建议不能回填新条件',
   const cardSlot = (await screen.findAllByText('11:00–12:00')).map((text) => text.closest('p')).find((row) => row?.textContent?.includes('东区'))!
   expect(cardSlot).toBeTruthy()
 })
+
+
+test('一周入口按需加载；浏览日期不修改预约条件或触发预约', async () => {
+  const fetcher = vi.fn(mockFetch)
+  await openStudent(fetcher, '2043-03-18')
+  await screen.findByText('56%')
+  expect(fetcher.mock.calls.some(([url]) => url.includes('/long-horizon-forecast?'))).toBe(false)
+  fireEvent.click(screen.getByText('查看一周找座预测'))
+  fireEvent.click(await screen.findByRole('button', { name: '第 5 天 2025-06-07' }))
+  expect(screen.getByRole('heading', { name: '2025-06-07 10:00' })).toBeTruthy()
+  expect(screen.getByRole<HTMLSelectElement>('combobox', { name: '区域' }).value).toBe('zn_east')
+  expect(fetcher.mock.calls.filter(([url]) => url.includes('/long-horizon-forecast?'))).toHaveLength(1)
+  expect(fetcher.mock.calls.some(([url, init]) => url === '/api/v1/bookings' && init?.method === 'POST')).toBe(false)
+  expect(screen.getByText('查看随后两小时找座预测')).toBeTruthy()
+})
