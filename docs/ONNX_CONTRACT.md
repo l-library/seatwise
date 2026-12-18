@@ -1,10 +1,13 @@
 # ONNX 输入输出契约
 
-本文档冻结 2026w51 运行时 B1 / B2 / B3 / D1 / D2 / D3 的 ONNX 输入头、输出头与版本切换方式。
+本文档冻结 2026w51 运行时 B1 / B2 / B3 / B3-7D / D1 / D2 / D3 的 ONNX 输入头、输出头与版本切换方式。
 机器可读契约模板见 [`ml/artifacts/feature_contract.json`](../ml/artifacts/feature_contract.json)；
 当前运行 release 中的快照由 `ml/artifacts/CURRENT_RELEASE` 指针解析。
 
 > 后续调优原则：只要新 ONNX 的输入头名称、形状、语义和输出头名称、形状不变，**只新增 ONNX 文件和 `model_version` 行，不需要改后端 Java 代码**。
+>
+> B3-7D 是例外：它把长期需求改成 `[batch,7,2]` 比例并新增 `target_features` 头，
+> 因此使用独立模型族 `DAILY_DEMAND_7D` 和独立后端调用，不复用旧 B3 的输入输出契约。
 
 ## 1. 共同约定
 
@@ -14,13 +17,14 @@
 - 输出头：按输出名称读取：
   - B1：`stay_quantiles`、`mean_stay_minutes`
   - B2：`probabilities`
-  - B3 / D1：`quantiles`
+  - B3 / B3-7D / D1：`quantiles`
   - D2：`probabilities`
   - D3：`expected_waste_seat_minutes`
 - 当前 candidate 版本：
 
 ```text
 b3-2026w51
+b3-7d-2026w51
 d1-2026w51
 d2-2026w51
 ```
@@ -51,6 +55,7 @@ d3-waste-2026w51-mock
 | B1 | — | — | `b1-stay-2026w51-mock.onnx` |
 | B2 | — | — | `b2-noshow-2026w51-mock.onnx` |
 | B3 | `b3-demand-2026w51.onnx` | `b3-demand-persistence.onnx` | `b3-demand-2026w51-mock.onnx` |
+| B3-7D | `b3-demand-7d-2026w51.onnx` | — | — |
 | D1 | `d1-occupancy-2026w51.onnx` | `d1-occupancy-persistence.onnx` | `d1-occupancy-2026w51-mock.onnx` |
 | D2 | `d2-find-seat-2026w51.onnx` | `d2-find-seat-persistence.onnx` | `d2-find-seat-2026w51-mock.onnx` |
 | D3 | — | — | `d3-waste-2026w51-mock.onnx` |
@@ -65,6 +70,7 @@ ml/artifacts/releases/<release-id>/
   b2-noshow-2026w51-mock.onnx
   b3-demand-2026w51-mock.onnx
   b3-demand-2026w51.onnx
+  b3-demand-7d-2026w51.onnx
   b3-demand-persistence.onnx
   d1-occupancy-2026w51-mock.onnx
   d1-occupancy-2026w51.onnx
@@ -194,7 +200,47 @@ in_term / exam / week_norm
 
 ### 运行时状态
 
-B3 当前没有后端生产消费端。`timetable_context` 和 `holiday_context` 尚无后端特征来源；未来若要让新架构使用这两个头，仍需要补数据源和特征填充代码。
+Week5 起长期路径使用独立的 `B3_7D` 工件；旧 B3 保留在 `DAILY_DEMAND` 族，
+长期路径不再由后端逐日递归。B3-7D 的输入输出如下。
+
+## 4.1 B3-7D：未来 7 天需求比例
+
+### 输入头
+
+| 名称 | 形状 | 语义 | 当前模型 |
+|---|---|---|---|
+| `sequence` | `[batch, 28, 13]` | 锚点前 28 天，列与 B3 相同 | 使用 |
+| `target_features` | `[batch, 7, 14]` | 目标 D+1..D+7 的已知日历特征 | 使用 |
+| `timetable_context` | `[batch, 7]` | 课表预留输入头 | 不使用 |
+| `holiday_context` | `[batch, 2]` | 节假日预留输入头 | 不使用 |
+
+`target_features` 的 14 列：
+
+```text
+weekday one-hot 7
+in_term
+exam
+week_norm
+month_sin
+month_cos
+doy_sin
+doy_cos
+```
+
+### 输出头
+
+```text
+名称：quantiles
+形状：[batch, 7, 2]
+horizon 0..6：D+1 .. D+7
+位置 0：P50 日需求 / 锚点前 28 天平均日需求
+位置 1：P90 日需求 / 锚点前 28 天平均日需求
+单位：比例（无量纲）
+```
+
+模型在 ONNX 内执行 7 步 rollout：用 P50 回填 28 天序列，最后统一除以初始 28 天
+平均需求。后端 `GET /zones/{zone_id}/long-horizon-forecast` 只调用一次
+`quantiles`，读取 7×2 个比例；不再在后端循环调用 B3。
 
 ## 5. D1：区域占用 P50/P90
 

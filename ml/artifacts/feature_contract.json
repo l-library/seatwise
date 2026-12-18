@@ -12,6 +12,9 @@
       "persistence": "b3-2026w51-persistence",
       "mock": "b3-2026w51-mock"
     },
+    "B3_7D": {
+      "candidate": "b3-7d-2026w51"
+    },
     "D1": {
       "candidate": "d1-2026w51",
       "persistence": "d1-2026w51-persistence",
@@ -370,7 +373,7 @@
     },
     "source": "HKUST daily Wi-Fi user-count proxy; All-Floors Total is the deduplicated aggregate",
     "target": "daily distinct-user demand for All-Floors (not concurrent occupancy)",
-    "note": "B3 currently has no production consumer; heads are ready for future runtime use.",
+    "note": "Legacy one-day B3 contract; B3_7D is used by the long-horizon path.",
     "family": "DAILY_DEMAND",
     "mock_version": "b3-2026w51-mock",
     "mock_artifact": "b3-demand-2026w51-mock.onnx",
@@ -378,6 +381,101 @@
       3000.0,
       4000.0
     ]
+  },
+  "B3_7D": {
+    "candidate_artifact": "b3-demand-7d-2026w51.onnx",
+    "model_version": "b3-7d-2026w51",
+    "family": "DAILY_DEMAND_7D",
+    "input_heads": [
+      {
+        "name": "sequence",
+        "shape": [
+          28,
+          13
+        ],
+        "features": [
+          "log1p_daily_demand",
+          "weekday_0",
+          "weekday_1",
+          "weekday_2",
+          "weekday_3",
+          "weekday_4",
+          "weekday_5",
+          "weekday_6",
+          "in_term",
+          "exam",
+          "week_norm",
+          "month_sin",
+          "month_cos"
+        ]
+      },
+      {
+        "name": "target_features",
+        "shape": [
+          7,
+          14
+        ],
+        "features": [
+          "weekday_0",
+          "weekday_1",
+          "weekday_2",
+          "weekday_3",
+          "weekday_4",
+          "weekday_5",
+          "weekday_6",
+          "in_term",
+          "exam",
+          "week_norm",
+          "month_sin",
+          "month_cos",
+          "doy_sin",
+          "doy_cos"
+        ]
+      },
+      {
+        "name": "timetable_context",
+        "shape": [
+          7
+        ],
+        "reserved": true,
+        "features": [
+          "timetable_0",
+          "timetable_1",
+          "timetable_2",
+          "timetable_3",
+          "timetable_4",
+          "timetable_5",
+          "timetable_6"
+        ]
+      },
+      {
+        "name": "holiday_context",
+        "shape": [
+          2
+        ],
+        "reserved": true,
+        "features": [
+          "holiday",
+          "holiday_eve"
+        ]
+      }
+    ],
+    "output": {
+      "name": "quantiles",
+      "shape": [
+        7,
+        2
+      ],
+      "semantics": [
+        "horizon=P50 ratio of future daily demand to the preceding 28-day mean",
+        "horizon=P90 ratio of future daily demand to the preceding 28-day mean"
+      ],
+      "unit": "ratio"
+    },
+    "horizon_steps": 7,
+    "target": "future daily demand / mean(previous 28 days), fixed at forecast origin",
+    "note": "B3-7D carries the seven-step rollout inside ONNX; the backend makes one inference and receives ratio quantiles.",
+    "source": "HKUST daily Wi-Fi user-count proxy; All-Floors Total is the deduplicated aggregate"
   },
   "D1": {
     "candidate_artifact": "d1-occupancy-2026w51.onnx",

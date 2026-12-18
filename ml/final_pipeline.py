@@ -13,8 +13,9 @@ import uuid
 
 import torch
 
-from experiments import b3_quantile_data, d1_quantile_data, export_d2_final
-from experiments import export_persistence_fix, train_d2_final, train_export_b3, train_export_d1
+from experiments import b3_7d_quantile_data, b3_quantile_data, d1_quantile_data, export_d2_final
+from experiments import (export_persistence_fix, train_d2_final, train_export_b3,
+                         train_export_b3_7d, train_export_d1)
 from external import load_external
 from pipeline import PipelineInputError, _assumption_models, _write_json, run_quality
 
@@ -30,6 +31,7 @@ MOCK_ARTIFACT_FILES = (
 ARTIFACT_FILES = (
     "b3-demand-2026w51.onnx",
     "b3-demand-persistence.onnx",
+    "b3-demand-7d-2026w51.onnx",
     "d1-occupancy-2026w51.onnx",
     "d1-occupancy-persistence.onnx",
     "d2-find-seat-2026w51.onnx",
@@ -41,9 +43,12 @@ ARTIFACT_FILES = (
 
 def _configure_paths(work_dir: Path) -> None:
     b3_experiment = work_dir / "b3-experiments"
+    b3_7d_experiment = work_dir / "b3-7d-experiments"
     d1_experiment = work_dir / "d1-experiments"
     train_export_b3.OUTPUT = work_dir
     train_export_b3.EXPERIMENT = b3_experiment
+    train_export_b3_7d.OUTPUT = work_dir
+    train_export_b3_7d.EXPERIMENT = b3_7d_experiment
     train_export_d1.OUTPUT = work_dir
     train_export_d1.EXPERIMENT = d1_experiment
     train_d2_final.OUTPUT = d1_experiment
@@ -58,8 +63,10 @@ def _train(data_dir: Path, work_dir: Path) -> None:
     torch.set_num_threads(threads)
     started = time.time()
     b3_quantile_data.build(data_dir, work_dir / "b3-experiments")
+    b3_7d_quantile_data.build(data_dir, work_dir / "b3-7d-experiments")
     d1_quantile_data.build(data_dir, work_dir / "d1-experiments")
     train_export_b3.main()
+    train_export_b3_7d.main()
     train_export_d1.main()
     train_d2_final.main()
     export_d2_final.main()
@@ -82,6 +89,8 @@ def _external(data_dir: Path) -> dict | None:
 
 def _report(data_dir: Path, work_dir: Path) -> dict:
     b3 = json.loads((work_dir / "b3-experiments" / "final_metrics.json").read_text(
+        encoding="utf-8"))
+    b3_7d = json.loads((work_dir / "b3-7d-experiments" / "final_metrics.json").read_text(
         encoding="utf-8"))
     d1 = json.loads((work_dir / "d1-experiments" / "final_metrics.json").read_text(
         encoding="utf-8"))
@@ -130,6 +139,21 @@ def _report(data_dir: Path, work_dir: Path) -> dict:
             "artifact_exported": True,
         },
         {
+            "model": "B3-7D",
+            "model_version": "b3-7d-2026w51",
+            "train_rows": b3_7d["train_rows"],
+            "test_rows": b3_7d["test_rows"],
+            "test_window": b3_7d["test_window"],
+            "mae": b3_7d["test"]["mean"]["p50_mae"],
+            "persistence_mae": b3_7d["test"]["mean"]["persistence_mae"],
+            "relative_improvement": b3_7d["test"]["mean"]["relative_improvement"],
+            "relative_improvement_weekly": b3_7d["test_weekly_persistence"]["mean"]["relative_improvement"],
+            "p50_coverage": b3_7d["test"]["mean"]["p50_coverage"],
+            "p90_coverage": b3_7d["test"]["mean"]["p90_coverage"],
+            "gate": "PASS" if b3_7d["test"]["mean"]["relative_improvement"] >= 0.20 else "FAIL",
+            "artifact_exported": True,
+        },
+        {
             "model": "D2",
             "model_version": "d2-2026w51",
             "train_rows": d2["validation"]["n"],
@@ -152,7 +176,7 @@ def _report(data_dir: Path, work_dir: Path) -> dict:
         "models": models,
         "evaluated_models": len(models),
         "passed_models": passed,
-        "candidate_artifacts": 6,
+        "candidate_artifacts": 7,
         "publishable_models": passed,
         "baseline_models": 3,
         "assumption_models": assumptions,
@@ -173,6 +197,7 @@ def _report(data_dir: Path, work_dir: Path) -> dict:
                 "test 2018-09-01..2019-06-30",
             ],
             "D1/D2": "chronological 55%/15%/30% split by full timestamps; capacity uses training timestamps only; 4-step label windows that cross a partition boundary are dropped",
+            "B3-7D": "train targets before 2017-09-01; validation 2017-09-01..2018-08-31; test 2018-09-01..2019-06-30; all 7 target dates stay in the same split",
         },
     }
 

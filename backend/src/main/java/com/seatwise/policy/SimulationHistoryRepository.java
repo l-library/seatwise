@@ -153,6 +153,26 @@ public class SimulationHistoryRepository {
                 rs.getInt("open_minutes")));
     }
 
+    public record KthObservation(LocalDateTime slotStart, double capacity, double occupied) {
+    }
+
+    /** The legacy KTH 30-minute occupancy table remains the long-horizon v1 baseline source. */
+    public List<KthObservation> kthOccupancy(String zoneId, LocalDate from, LocalDate toExclusive) {
+        return requireReader().query("""
+                SELECT slot_start, capacity, occupied
+                FROM simulation_history_log
+                WHERE zone_id = ? AND source = 'KTH_FAKE'
+                  AND slot_start >= ? AND slot_start < ?
+                ORDER BY slot_start
+                """, (rs, rowNum) -> new KthObservation(
+                rs.getTimestamp("slot_start").toLocalDateTime(),
+                rs.getDouble("capacity"),
+                rs.getDouble("occupied")),
+                zoneId,
+                Timestamp.valueOf(from.atStartOfDay()),
+                Timestamp.valueOf(toExclusive.atStartOfDay()));
+    }
+
     private JdbcTemplate requireReader() {
         if (reader == null) {
             throw new IllegalStateException("simulation reader account is not configured");

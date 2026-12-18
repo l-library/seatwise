@@ -161,6 +161,7 @@
 | GET | `/zones/{zone_id}/find-seat-probability` | 学生 | UC-01 | 3 |
 | GET | `/zones/{zone_id}/alternatives` | 学生 | UC-09 | 3 |
 | GET | `/zones/{zone_id}/occupancy-timeline` | 学生 | UC-01 | 3 |
+| GET | `/zones/{zone_id}/long-horizon-forecast` | 学生 | UC-01 | 5 |
 | POST | `/bookings` | 学生 | UC-02 | 2 |
 | GET | `/bookings` | 学生 | UC-08 | 2 |
 | GET | `/bookings/{booking_id}` | 学生（本人）、管理员 | UC-03/08 | 2 |
@@ -290,6 +291,10 @@
 ```
 
 `GET /zones/{zone_id}/occupancy-timeline?from=...&to=...` 返回 30 分钟粒度的 D1 区域占用轨迹，含 `proxy_metric`、`context` 与 `series[]`。每个点返回 D1 占用 `p50`、`p90` 和 `band`；`band` 表示占用分档，不能冒充 D2 找座成功率，也不能推断单座状态。旧的 `series.probability` 字段已废弃，固定为 null；未来两小时的 D2 趋势按每个半小时分别查询 `find-seat-probability`，每个结果独立校验六项口径。
+
+`GET /zones/{zone_id}/long-horizon-forecast?from=2025-06-03&days=7&granularity=hour` 是系统设计演示路径，不是重新训练的长期占用模型。它调用已导出的 B3-7D ONNX 一次，由模型内部的 7 天自回归 rollout 输出每天相对锚点前 28 天平均日需求的 P50/P90 比例；再把比例乘到 KTH `simulation_history_log` 中过去 28 天同一时钟小时的平均/P90 占用基线，得到长期占用 P50/P90；最后把长期占用交给当前 D2 做代理“找座概率”。`from` 省略时使用最新日需求数据的次日；提供 `from` 时锚点是它的前一天；`days` 取 1～7。每个 `series` 点带 `slot_start`、`p50`/`p90`、`find_seat_probability`、`band` 及 KTH 基线值；响应固定带 `proxy_metric=true`、`demand_model_version`、`find_seat_model_version`、`anchor_date`、`anchor_mean_demand`、`target_start`、`coverage` 与 `data_notes`，`available=false` 时不返回数字。
+
+该路径依赖 `daily_demand_history`（B3 日需求历史）与 KTH 4 周演示占用；两者没有真实日期重叠，只用“同一时钟小时”连接，属于跨数据集 ratio transfer。当前 D2 未按长期占用重训，所以 `find_seat_probability` 只能作为演示映射，不能作为实际长期找座精度。
 
 ### 3.3 预约与使用
 
@@ -556,6 +561,14 @@
       "gates": { "g1": "PASS" }
     },
     {
+      "model_version": "b3-7d-2026w51",
+      "family": "DAILY_DEMAND_7D",
+      "trained_on": { "from": "2014-02-01", "to": "2018-08-31" },
+      "status": "ACTIVE",
+      "metrics": { "mae": 0.245524, "persistence_mae": 0.524968, "relative_gain": 0.505381, "relative_gain_weekly": 0.332581, "p50_coverage": 0.658009, "p90_coverage": 0.878788 },
+      "gates": { "g1": "PASS" }
+    },
+    {
       "model_version": "d2-2026w51",
       "family": "FIND_SEAT",
       "trained_on": { "from": "2024-12-09", "to": "2025-07-31" },
@@ -567,9 +580,11 @@
 }
 ```
 
-日粒度看 `relative_gain ≥ 0.20`，30 分钟前瞻看相对 persistence 不劣 10% 与校准偏差，两条闸门不共用口径（R8）。
+日粒度（旧 B3 与 B3-7D）看 `relative_gain ≥ 0.20`，30 分钟前瞻看相对 persistence 不劣 10% 与校准偏差，两条闸门不共用口径（R8）。B3-7D 的指标分母是过去 28 天均值，和旧 B3 的人次 MAE 不同，不能直接横向比较。
 
-模型按 `family`（`DAILY_DEMAND` / `OCCUPANCY` / `FIND_SEAT` / `STAY_DURATION` / `NO_SHOW` / `WASTE`）各有一个生效指针。`metrics` 字段单位：`relative_gain`、`coverage` 为比例；`calibration_gap_pp` 为百分点（`3.1` = 3.1 pp，G2 上限 5 pp）；日需求 MAE 为人次，占用 MAE 为比例，找座 MAE 为概率误差。缺失指标显示未提供，不填零。发布资格由服务端 `gates` 决定，日粒度需 g1，另外两族需 g2、g3，缺失或任一 FAIL 均不可发布；`metrics.baseline=true` 标识 persistence 对比版本，可由服务端按基线验收策略切换，但只作对照，批处理与查询仍按 `ModelGatePolicy` 校验，gates 未通过时不生成数字/返回 `MODEL_UNAVAILABLE`。`metrics.assumption_only=true` 的 B1/B2/D3 mock 仅用于内部批量计算和演示，不生成用户可见的正式数字。模型列表同时返回服务端计算的 `release_eligible` 字段。
+模型按 `family`（`DAILY_DEMAND` / `DAILY_DEMAND_7D` / `OCCUPANCY` / `FIND_SEAT` / `STAY_DURATION` / `NO_SHOW` / `WASTE`）各有一个生效指针。`metrics` 字段单位：`relative_gain`、`coverage` 为比例；`calibration_gap_pp` 为百分点（`3.1` = 3.1 pp，G2 上限 5 pp）；原日需求 MAE 为人次，B3-7D 的 MAE 为相对 28 天均值的比例误差，占用 MAE 为比例，找座 MAE 为概率误差。缺失指标显示未提供，不填零。发布资格由服务端 `gates` 决定，日粒度需 g1，另外两族需 g2、g3，缺失或任一 FAIL 均不可发布；`metrics.baseline=true` 标识 persistence 对比版本，可由服务端按基线验收策略切换，但只作对照，批处理与查询仍按 `ModelGatePolicy` 校验，gates 未通过时不生成数字/返回 `MODEL_UNAVAILABLE`。`metrics.assumption_only=true` 的 B1/B2/D3 mock 仅用于内部批量计算和演示，不生成用户可见的正式数字。模型列表同时返回服务端计算的 `release_eligible` 字段。
+
+B3-7D 的 `p50_coverage` / `p90_coverage` 是离线诊断指标，不设 90% 分位覆盖硬门槛；当前 g1 只按相对 persistence 的误差改善判定。R8 的 90% 覆盖要求是 D1 短时占用与数据覆盖口径，不等于 B3-7D 的分位校准目标。
 
 `POST /admin/models/{model_version}/activate` 带 `{"reason": "...", "confirm": true}` 和必填 UUID v7 `Idempotency-Key`，仅运维可切换目标模型所属族的生效指针，不影响其他族。理由拒绝纯空白，并去除首尾空白后入指纹；服务端校验发布闸门，未通过返回 400 `VALIDATION_FAILED`；带 `metrics.baseline=true` 的 persistence 对比版本可按基线验收策略切换，但仅用于对照，批处理与查询仍按 gates 降级。同一逻辑操作失败重试复用 key，返回首次 snapshot；同 key 异 actor 403，改目标、reason 或 confirm 为 400，无副作用。新切换或回滚使用新 key，回滚同样校验闸门，≤ 10 分钟（7.3.5）。`GET /admin/drift` 的滚动 MAE、区域份额位移与校历端口健康已实现按需只读检测（7.3.6）：滚动 MAE 连续 5 天超阈、最近 7 日区域预约份额相对前 7 日位移超阈、校历有效期届满后连续未更新满 7 天时返回触发码；有效期内即使 `as_of` 较早也不视为失联。当前份额仅到区域级代理指标，不含楼层或用户群体拆分；检测仅告警、不自动回滚。只读账号不可用、模型未通过发布闸门或观测不足时明确返回不可用/数据不足，不补数字。
 

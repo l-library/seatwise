@@ -233,6 +233,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/zones/{zone_id}/long-horizon-forecast": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 长期占用与找座预测（代理）
+         * @description 未来 1～7 天、小时粒度的长期演示。用 B3-7D 单次 ONNX 推理得到相对过去 28 天 平均日需求的 7 天比例，再乘 KTH 过去 28 天同一时钟小时的占用基线；找座概率由当前 D2 代理映射。KTH 为演示基线数据，不是当前校园实测；结果不是重新校准的长期模型。
+         */
+        get: operations["longHorizonForecast"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/bookings": {
         parameters: {
             query?: never;
@@ -1467,6 +1487,62 @@ export interface components {
             insufficient_reason?: components["schemas"]["InsufficientReason"] | null;
             series: components["schemas"]["TimelinePoint"][];
         };
+        LongHorizonDemandRatio: {
+            /** Format: date */
+            target_date: string;
+            /** @description B3 预测 P50 日需求 / 锚点前 28 天平均日需求。 */
+            p50_ratio: number;
+            /** @description B3 预测 P90 日需求 / 锚点前 28 天平均日需求。 */
+            p90_ratio: number;
+        };
+        LongHorizonPoint: {
+            /** Format: date-time */
+            slot_start: string;
+            hour: number;
+            /** @description KTH 基线 P50 × B3 P50 比例，限制在 [0,1]。 */
+            p50: number;
+            /** @description KTH 基线 P90 × B3 P90 比例，限制在 [0,1]。 */
+            p90: number;
+            /** @description 当前 D2 对长期占用 P50/P90 的代理映射，不是长期重训结果。 */
+            find_seat_probability: number;
+            band: components["schemas"]["Band"];
+            baseline_p50: number;
+            baseline_p90: number;
+            baseline_capacity: number;
+        };
+        /** @description 长期 v1 代理结果。B3 比例与 KTH 基线来自不同数据集/日期窗口，只能作为 ratio transfer 系统设计演示；不是实际校园长期预测精度或因果结论。 */
+        LongHorizonForecast: {
+            zone: components["schemas"]["ZoneRef"];
+            available: boolean;
+            horizon_days: number;
+            /** @enum {string} */
+            granularity: "hour";
+            /** @description 本路径始终为 true，界面必须标「代理 / 估算」。 */
+            proxy_metric: boolean;
+            /** @example KTH_FAKE */
+            baseline_source: string;
+            /** @example b3_ratio_transfer_kth_baseline */
+            method: string;
+            insufficient_reason?: components["schemas"]["InsufficientReason"] | null;
+            /** Format: date */
+            requested_from?: string | null;
+            /** Format: date */
+            anchor_date?: string | null;
+            /** @description 锚点前 28 天实际平均日需求；B3-7D 的比例分母在 ONNX 内固定使用它。 */
+            anchor_mean_demand?: number | null;
+            /** Format: date */
+            target_start?: string | null;
+            /** Format: date-time */
+            feature_as_of?: string | null;
+            coverage?: number;
+            demand_model_version?: string | null;
+            find_seat_model_version?: string | null;
+            /** @description 当前生效的 B3-7D 版本（如 b3-7d-2026w51）。 */
+            model_version?: string | null;
+            demand_ratios: components["schemas"]["LongHorizonDemandRatio"][];
+            series: components["schemas"]["LongHorizonPoint"][];
+            data_notes?: string[];
+        };
         /**
          * @description 六状态（SRS 5.6）。
          * @enum {string}
@@ -2161,8 +2237,8 @@ export interface components {
             data_notes?: string[];
         };
         /** @enum {string} */
-        ModelFamily: "DAILY_DEMAND" | "OCCUPANCY" | "FIND_SEAT" | "STAY_DURATION" | "NO_SHOW" | "WASTE";
-        /** @description 缺失指标不填零。日需求 MAE 单位为人次，占用 MAE 为比例，找座 MAE 为概率误差；不同族不可混比。 */
+        ModelFamily: "DAILY_DEMAND" | "DAILY_DEMAND_7D" | "OCCUPANCY" | "FIND_SEAT" | "STAY_DURATION" | "NO_SHOW" | "WASTE";
+        /** @description 缺失指标不填零。原日需求 MAE 单位为人次，B3-7D 的 MAE 单位是比例且分母为过去 28 天均值；占用 MAE 为比例，找座 MAE 为概率误差；不同族不可混比。 */
         ModelMetrics: {
             /** @description true 表示可切换的 persistence 对比版本，不是发布候选；即使切换，查询和批处理仍按 gates 降级。 */
             baseline?: boolean;
@@ -2193,7 +2269,7 @@ export interface components {
             };
             status: components["schemas"]["ModelStatus"];
             metrics: components["schemas"]["ModelMetrics"];
-            /** @description 统一发布判定。DAILY_DEMAND 必须含 g1；OCCUPANCY 和 FIND_SEAT 必须含 g2、g3；STAY_DURATION、NO_SHOW、WASTE 必须含 contract（工件输入输出契约检查）。缺失或任一 FAIL 均不可发布。名称、mock、assumption_only 和 baseline 元数据不改变校验、激活、推理或查询路径。 */
+            /** @description 统一发布判定。DAILY_DEMAND 与 DAILY_DEMAND_7D 必须含 g1；OCCUPANCY 和 FIND_SEAT 必须含 g2、g3；STAY_DURATION、NO_SHOW、WASTE 必须含 contract（工件输入输出契约检查）。缺失或任一 FAIL 均不可发布。名称、mock、assumption_only 和 baseline 元数据不改变校验、激活、推理或查询路径。 */
             gates: {
                 [key: string]: "PASS" | "FAIL";
             };
@@ -2805,6 +2881,54 @@ export interface operations {
             /** @description 无令牌或令牌过期（UNAUTHENTICATED） */
             401: components["responses"]["Unauthenticated"];
             /** @description 资源不存在（NOT_FOUND） */
+            404: components["responses"]["NotFound"];
+        };
+    };
+    longHorizonForecast: {
+        parameters: {
+            query?: {
+                /**
+                 * @description 目标起始日期（含）；省略时使用最新日需求数据的次日。
+                 * @example
+                 */
+                from?: string;
+                /**
+                 * @description 预测天数，1～7。
+                 * @example
+                 */
+                days?: number;
+                /**
+                 * @description 当前仅支持 hour。
+                 * @example
+                 */
+                granularity?: "hour";
+            };
+            header?: never;
+            path: {
+                /**
+                 * @description 区域 ID。
+                 * @example
+                 */
+                zone_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 长期代理预测；数据或模型不可用时 available=false 且不返回序列。 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LongHorizonForecast"];
+                };
+            };
+            /** @description 参数格式错误（VALIDATION_FAILED） */
+            400: components["responses"]["BadRequest"];
+            /** @description 无令牌或令牌过期（UNAUTHENTICATED） */
+            401: components["responses"]["Unauthenticated"];
+            /** @description 区域不存在（NOT_FOUND） */
             404: components["responses"]["NotFound"];
         };
     };

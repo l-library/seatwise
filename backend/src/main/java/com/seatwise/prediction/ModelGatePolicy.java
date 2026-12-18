@@ -19,7 +19,7 @@ public class ModelGatePolicy {
     public boolean publishable(ModelRepository.Row row) {
         Map<String, Object> gates = parse(row.gates());
         List<String> required = switch (row.family()) {
-            case "DAILY_DEMAND" -> List.of("g1");
+            case "DAILY_DEMAND", "DAILY_DEMAND_7D" -> List.of("g1");
             case "OCCUPANCY", "FIND_SEAT" -> List.of("g2", "g3");
             default -> List.of("contract");
         };
