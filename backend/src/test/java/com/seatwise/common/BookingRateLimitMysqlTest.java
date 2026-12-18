@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.time.Clock;
 import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
@@ -58,6 +59,7 @@ class BookingRateLimitMysqlTest {
         registry.add("spring.datasource.username", () -> "seatwise_app");
         registry.add("spring.datasource.password", () -> "seatwise_app");
         registry.add("spring.datasource.driver-class-name", () -> "com.mysql.cj.jdbc.Driver");
+        registry.add("spring.datasource.hikari.maximum-pool-size", () -> "20");
         registry.add("spring.sql.init.mode", () -> "never");
         registry.add("spring.flyway.enabled", () -> "true");
         registry.add("spring.flyway.url", MYSQL::getJdbcUrl);
@@ -106,6 +108,26 @@ class BookingRateLimitMysqlTest {
         assertEquals(20, totalHits("user", "mysql-pinned-user"));
         assertEquals(20, totalHits("ip", "10.23.0.1"));
         assertFalse(rateLimitService.consume("mysql-pinned-user", "10.23.0.1").allowed());
+    }
+
+    @Test
+    void repeatedColdStartsAcrossInstancesCountEveryRequestExactlyOnce() throws Exception {
+        Clock fixed = Clock.fixed(Instant.parse("2026-01-05T10:00:17Z"), ZoneOffset.UTC);
+        RateLimitService first = new RateLimitService(jdbcTemplate, transactionManager, fixed);
+        RateLimitService second = new RateLimitService(jdbcTemplate, transactionManager, fixed);
+        for (int round = 0; round < 30; round++) {
+            resetBuckets();
+            String user = "mysql-pinned-user";
+            String ip = "10.23.0.1";
+            List<Boolean> results = race(20, index -> {
+                RateLimitService instance = index % 2 == 0 ? first : second;
+                return instance.consume(user, ip).allowed();
+            });
+
+            assertEquals(10, allowed(results), "round " + round);
+            assertEquals(20, totalHits("user", user), "round " + round);
+            assertEquals(20, totalHits("ip", ip), "round " + round);
+        }
     }
 
     @Test
