@@ -5,6 +5,7 @@
 
 # Env
 .env
+.env.demo
 
 # Local scratch (extracted reference material, not part of the repo)
 tmp/

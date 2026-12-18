@@ -8,6 +8,7 @@ import { useQuery, useWrite } from '../requestState'
 import { displayTime } from '../time'
 
 type Zone = components['schemas']['Zone']
+const zoneStatuses = { ACTIVE: '正常开放', CLOSED: '已关闭' }
 type ManagedSeat = components['schemas']['ManagedSeat']
 const loadZones = (signal: AbortSignal) => apiGet('/zones', authOptions(signal))
 const validClock = (value: string) => /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value)
@@ -47,19 +48,19 @@ function ZoneForm({ zone, saved }: { zone?: Zone; saved: (name: string) => void 
     <fieldset className="grid gap-2 sm:grid-cols-2" disabled={write.pending}>
       <label className="sw-field">区域名称<input name="name" defaultValue={zone?.name} required /></label>
       <div>
-        <label className="sw-field">{zone ? '新容量（可选）' : '容量'}<input type="number" name="capacity" min="1" step="1" required={!zone}
+        <label className="sw-field">容量（座）<input type="number" name="capacity" min="1" step="1" required={!zone}
           defaultValue={zone?.capacity} aria-describedby={zone ? 'zone-capacity-hint' : undefined} /></label>
-        {zone && <p id="zone-capacity-hint">当前容量{zone.capacity === undefined ? '未返回；留空不变。' : ` ${zone.capacity}；留空不变。`}</p>}
+        {zone && <p id="zone-capacity-hint" className="sw-muted text-xs">当前容量{zone.capacity === undefined ? '保持不变' : `为 ${zone.capacity}`}，留空不修改。</p>}
       </div>
       <label className="sw-field">开放起点<input name="from" type="time" defaultValue={zone?.open_from} required /></label>
       <label className="sw-field">开放终点<input name="to" type="time" defaultValue={zone?.open_to} required /></label>
       {zone && <div>
-        <label className="sw-field">设置区域状态（可选）<select name="status" defaultValue={zone.status ?? ''} aria-describedby="zone-status-hint">
+        <label className="sw-field">区域状态<select name="status" defaultValue={zone.status ?? ''} aria-describedby="zone-status-hint">
           <option value="">保持不变</option>
-          <option value="ACTIVE">ACTIVE · 开放</option>
-          <option value="CLOSED">CLOSED · 关闭</option>
+          <option value="ACTIVE">正常开放</option>
+          <option value="CLOSED">已关闭</option>
         </select></label>
-        <p id="zone-status-hint">当前状态{zone.status === undefined ? '未返回，留空不变。' : ` ${zone.status}；留空不变。`}关闭区域只阻止新预约，不释放已有预约。</p>
+        <p id="zone-status-hint" className="sw-muted text-xs">当前状态{zone.status === undefined ? '保持不变' : `为 ${zoneStatuses[zone.status]}`}，留空不修改。关闭后暂停接收新预约。</p>
       </div>}
       <label className="sw-field">维护理由<input name="reason" required /></label>
       <button className="sw-primary w-fit self-end">{write.pending ? '保存中…' : '保存区域'}</button>
@@ -97,14 +98,13 @@ function SeatMaintenance({ zone, imported }: { zone: Zone; imported: () => void 
   }
 
   return <div className="sw-card">
-    <h3 className="font-semibold text-heading">{zone.name} · 座位维护</h3>
-    <p>启停是设施状态，不等于该时段可预约。停用不会释放现有预约。</p>
+    <h3 className="text-base font-semibold text-heading">座位维护：{zone.name}</h3>
     {notice && <p role="status">{notice}</p>}
     {seats.loading ? <p role="status">正在读取维护座位…</p> : 'error' in seats ?
       <RequestError error={seats.error} retry={() => setRevision((value) => value + 1)} /> : <>
         {!seats.data.items.length && <p>此区域暂无座位。</p>}
-        <ul className="grid gap-2 sm:grid-cols-2">{seats.data.items.map((seat) => <li key={seat.id} className="flex flex-wrap items-center justify-between gap-1 rounded-lg border border-line p-2">
-          <span>{seat.label} · {seat.status === 'ACTIVE' ? '启用' : '停用'}</span>
+        <ul className="grid gap-2 sm:grid-cols-2">{seats.data.items.map((seat) => <li key={seat.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-code px-3 py-2">
+          <span className="flex items-center gap-2"><span className="font-medium text-heading">{seat.label}</span><span className="rounded-full bg-canvas px-2.5 py-0.5 text-xs font-medium text-content">{seat.status === 'ACTIVE' ? '启用' : '停用'}</span></span>
           <button type="button" className="sw-button" disabled={write.pending} aria-pressed={selected?.id === seat.id} onClick={() => {
             if (seat.id !== selected?.id) { setSelected(seat); setValidation(''); write.edited() }
           }}>{seat.status === 'ACTIVE' ? '停用' : '启用'} {seat.label}</button>
@@ -142,11 +142,18 @@ export default function FacilitiesPage() {
     {result.loading ? <p role="status">正在读取区域…</p> : 'error' in result ?
       <RequestError error={result.error} retry={() => setRevision((value) => value + 1)} /> : <>
         {!zones.length && <p>暂无区域。</p>}
-        <ul className="grid gap-2 sm:grid-cols-2">{zones.map((zone) => <li key={zone.id} className="sw-card">
-          <h3 className="font-semibold text-heading">{zone.name}</h3>
-          <p>开放时段：{zone.open_from}–{zone.open_to} · 座位数 {zone.seat_total} · 容量 {zone.capacity ?? '按启用座位数'} · 状态 {zone.status ?? 'ACTIVE'}</p>
-          <div className="flex flex-wrap gap-2">
-            <Link className="sw-button" to={`/admin/facilities/${encodeURIComponent(zone.id)}/layout`}>座位布局 · {zone.name}</Link>
+        <ul className="grid gap-3 lg:grid-cols-2">{zones.map((zone) => <li key={zone.id} className="sw-card">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="font-semibold text-heading">{zone.name}</h3>
+            <span className="rounded-full bg-canvas px-2.5 py-0.5 text-xs font-medium text-content">{zoneStatuses[zone.status ?? 'ACTIVE']}</span>
+          </div>
+          <dl className="grid grid-cols-3 gap-x-4 gap-y-2 text-sm">
+            <div><dt className="sw-muted text-xs">开放时段</dt><dd className="mt-0.5 font-medium text-heading">{zone.open_from}–{zone.open_to}</dd></div>
+            <div><dt className="sw-muted text-xs">座位数</dt><dd className="mt-0.5 font-medium text-heading">{zone.seat_total}</dd></div>
+            <div><dt className="sw-muted text-xs">容量</dt><dd className="mt-0.5 font-medium text-heading">{zone.capacity ?? '按启用座位数'}</dd></div>
+          </dl>
+          <div className="flex flex-wrap gap-2 border-t border-line pt-4">
+            <Link className="sw-button" to={`/admin/facilities/${encodeURIComponent(zone.id)}/layout`}>座位布局：{zone.name}</Link>
             <button type="button" className="sw-button" disabled={Boolean(editing) || creating} onClick={() => { setManaged(undefined); setClosing(undefined); setEditing(zone.id) }}>编辑 {zone.name}</button>
             <button type="button" className="sw-button" disabled={Boolean(editing) || creating} aria-pressed={managed?.id === zone.id} onClick={() => { setClosing(undefined); setManaged(zone) }}>维护 {zone.name} 座位</button>
             <button type="button" className="sw-button" disabled={Boolean(editing) || creating} aria-pressed={closing?.id === zone.id} onClick={() => { setManaged(undefined); setClosing(zone) }}>临时关闭 {zone.name}</button>
@@ -214,7 +221,6 @@ function ClosureForm({ zone }: { zone: Zone }) {
   }
   return <form className="sw-card" onSubmit={submit} onChange={() => { write.edited(); setResult(undefined); setValidation('') }}>
     <h3 className="font-semibold text-heading">临时闭馆：{zone.name}</h3>
-    <p>使用北京时间。闭馆期间不接受重叠的新预约；不自动释放已有预约。</p>
     <fieldset className="grid gap-2 sm:grid-cols-2" disabled={write.pending}>
       <label className="sw-field">闭馆开始<input name="from" type="datetime-local" required /></label>
       <label className="sw-field">闭馆结束<input name="to" type="datetime-local" required /></label>
@@ -223,6 +229,6 @@ function ClosureForm({ zone }: { zone: Zone }) {
     </fieldset>
     {validation && <p className="sw-error" role="alert">{validation}</p>}
     <RequestError error={write.error} />
-    {result && <p role="status">闭馆已保存：{displayTime(result.from)} 至 {displayTime(result.to)} · {result.reason}</p>}
+    {result && <p role="status">闭馆已保存：{displayTime(result.from)} 至 {displayTime(result.to)}，理由：{result.reason}</p>}
   </form>
 }

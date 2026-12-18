@@ -70,6 +70,8 @@ type IdempotencyOptions<Op> =
 
 interface RequestOptions {
   token?: string
+  /** 签到设备令牌，只通过 X-Device-Token 发送，不占用用户 Authorization 通道。 */
+  deviceToken?: string
   /** 路径参数，替换 path 里的 {placeholder}；刻意保持松类型，不做逐段泛型替换。 */
   pathParams?: Record<string, string>
   query?: Record<string, string>
@@ -130,6 +132,7 @@ async function performRequest(
     Accept: `${accept}, application/problem+json`,
   }
   if (opts.token) headers.Authorization = `Bearer ${opts.token}`
+  if (opts.deviceToken) headers['X-Device-Token'] = opts.deviceToken
   if (opts.idempotencyKey) headers['Idempotency-Key'] = opts.idempotencyKey
   const multipart = body instanceof FormData
   if (body !== undefined && !multipart) headers['Content-Type'] = 'application/json'

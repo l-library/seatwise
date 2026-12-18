@@ -43,6 +43,7 @@ tags:
   - name: 9 政策模拟
   - name: 10 运维
   - name: 11 系统
+  - name: 12 签到设备
 paths:
   /auth/login:
     post:
@@ -123,6 +124,88 @@ paths:
           description: 无令牌或令牌过期（UNAUTHENTICATED）
       security:
         - bearerAuth: []
+  /device/auth/login:
+    post:
+      summary: 签到设备登录
+      deprecated: false
+      description: |
+        签到终端使用设备代码与设备密钥登录，签发 12 小时不透明设备令牌；令牌只存哈希。
+        设备令牌只通过 X-Device-Token 使用，与用户会话完全隔离。
+        限流 5 次/分钟/IP，连续失败 5 次锁 15 分钟；错误不区分设备是否存在或已停用。
+      operationId: deviceLogin
+      tags:
+        - 12 签到设备
+      parameters: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DeviceLoginRequest'
+      responses:
+        '200':
+          description: 设备登录成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeviceSession'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+          description: 设备代码或密钥缺失（VALIDATION_FAILED）
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+          description: 设备代码或密钥错误，或设备已停用（UNAUTHENTICATED）
+        '423':
+          $ref: '#/components/responses/AccountLocked'
+          description: 设备连续登录失败被锁定（ACCOUNT_LOCKED）
+        '429':
+          $ref: '#/components/responses/RateLimited'
+          description: 触发限流（RATE_LIMITED）
+      security: []
+  /device/auth/logout:
+    post:
+      summary: 签到设备登出
+      deprecated: false
+      description: 使当前设备令牌失效；重复登出返回 401。
+      operationId: deviceLogout
+      tags:
+        - 12 签到设备
+      parameters: []
+      responses:
+        '204':
+          description: 已登出
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+          description: 设备令牌缺失、过期、无效或设备已停用（UNAUTHENTICATED）
+      security:
+        - deviceToken: []
+  /device/qr-token:
+    post:
+      summary: 签发当前区域签到二维码
+      deprecated: false
+      description: |
+        仅为设备绑定的区域签发短时（60 秒）带签名二维码令牌，含随机 nonce 与独立类型前缀。
+        令牌在有效期内可由该区域内多名学生重复扫描；设备不能指定其他区域。
+        限流 30 次/分钟/设备。
+      operationId: issueDeviceQrToken
+      tags:
+        - 12 签到设备
+      parameters: []
+      responses:
+        '200':
+          description: 签到二维码令牌
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeviceQrToken'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+          description: 设备令牌缺失、过期、无效、设备已停用或携带了用户会话（UNAUTHENTICATED）
+        '429':
+          $ref: '#/components/responses/RateLimited'
+          description: 触发限流（RATE_LIMITED）
+      security:
+        - deviceToken: []
   /zones:
     get:
       summary: 区域列表
@@ -531,7 +614,8 @@ paths:
       summary: 签到
       deprecated: false
       description: |
-        PENDING_CHECKIN → IN_USE；服务端校验座位码签名、有效期与座位一致（SRS 7.2.2）。
+        PENDING_CHECKIN → IN_USE；请求体必须且只能提供 seat_code 或 qr_token 之一。
+        服务端校验座位码签名、有效期与座位一致，或校验签到设备二维码的类型、签名、有效期与预约所属区域一致（SRS 7.2.2）。
         幂等键 (booking_id, CHECK_IN, policy_version)。
       operationId: checkIn
       tags:
@@ -586,7 +670,7 @@ paths:
           description: 资源不存在（NOT_FOUND）
         '409':
           $ref: '#/components/responses/BookingConflict'
-          description: 尚未到预约开始时间（CHECK_IN_TOO_EARLY）、当前状态不允许该迁移（BOOKING_STATE_CONFLICT）、座位码无效（SEAT_CODE_INVALID）或历史首次结果不可恢复（IDEMPOTENCY_RESULT_UNAVAILABLE）
+          description: 尚未到预约开始时间（CHECK_IN_TOO_EARLY）、当前状态不允许该迁移（BOOKING_STATE_CONFLICT）、座位码无效（SEAT_CODE_INVALID）、二维码无效（QR_TOKEN_INVALID）、二维码已过期（QR_TOKEN_EXPIRED）、二维码不属于预约区域（QR_TOKEN_ZONE_MISMATCH）或历史首次结果不可恢复（IDEMPOTENCY_RESULT_UNAVAILABLE）
         '429':
           $ref: '#/components/responses/RateLimited'
           description: 触发限流（RATE_LIMITED）
@@ -1152,9 +1236,9 @@ paths:
         - bearerAuth: []
   /appeals/{appeal_id}:
     get:
-      summary: 申诉详情（未验证）
+      summary: 申诉详情
       deprecated: false
-      description: 状态：未验证（契约未与实现联调）。仅本人或有权管理员可读；详情可返回事件发生时的 evidence。
+      description: 学生仅可读取本人的申诉；管理员可读取申诉；运维无读取权限。详情包含事件发生时的计分事实与规则。
       operationId: getAppeal
       tags:
         - 5 信用与申诉
@@ -2215,17 +2299,46 @@ paths:
           headers: {}
       security:
         - bearerAuth: []
+  /admin/simulations/window:
+    get:
+      summary: 查询可用于政策模拟的历史区间
+      operationId: simulationWindow
+      tags:
+        - 8 管理端
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 可用历史范围；to 为开区间终点，无历史时两个日期均为 null。
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [from, to]
+                properties:
+                  from:
+                    type: string
+                    format: date
+                    nullable: true
+                  to:
+                    type: string
+                    format: date
+                    nullable: true
+        '403':
+          $ref: '#/components/responses/Forbidden'
   /admin/simulations:
     post:
       summary: 发起政策模拟
       deprecated: false
       description: |
-        当前已实现 KTH 30→60 离线演示路径：baseline=current、candidate_params.grace_period_minutes=60、
-        window=2025-05-05..2025-06-02 时返回预置 simulation_id=sim_demo_30_60 与 status=DONE；
-        当前仅支持当前政策宽限期 30 → 候选 60 的在线路径；该路径使用 simulation_history_log
-        中的 KTH 假日志重放，有数据时写入 DONE 报告，无数据时写入 FAILED 任务。
-        不支持的候选参数或宽限值返回 400。执行是同步的，成功受理返回 202、simulation_id 与轮询间隔。
-        模拟结果只写 simulation_report，不生效；生效只能走 activate（DESIGN 4.2）。
+        按所选历史窗口重放已记录的预约、状态事件与区域容量，比较当前生效政策（baseline=current）与叠加
+        candidate_params 后的候选政策。candidate_params 只提交要改的键，仅支持
+        grace_period_minutes（5..60）、away_timeout_minutes（5..60）、
+        max_booking_minutes.single（30..240）、max_booking_minutes.daily（60..720）；
+        至少一项须与当前生效政策不同，其他键、非整数或超范围返回 400 VALIDATION_FAILED。
+        窗口 from<to、最长 93 天，to 为右开边界且不得晚于 UTC 今日。所选窗口无预约历史时写入
+        FAILED 任务并在 data_notes 说明可操作原因。执行是同步的，受理返回 202、simulation_id
+        与轮询间隔；结果只写 simulation_report，不生效，生效只能走治理政策确认流程（DESIGN 4.2）。
       operationId: createSimulation
       tags:
         - 9 政策模拟
@@ -2238,7 +2351,7 @@ paths:
         required: true
       responses:
         '202':
-          description: 已受理
+          description: 已受理（同步完成时 status 为 DONE 或 FAILED）
           content:
             application/json:
               schema:
@@ -2264,7 +2377,7 @@ paths:
     get:
       summary: 模拟结果
       deprecated: false
-      description: direction_only=true 表示数据不足，只给方向不给数值；当前 demo 报告为 KTH 合成行为层的 MEDIUM 置信度场景。
+      description: 读取模拟任务及结果。DONE 返回基线、候选与四个由历史重放计算出的指标；FAILED 的 data_notes 说明原因（如所选日期无预约记录）。direction_only 为兼容保留字段，新任务恒为 false；历史 DONE 报告仍可读取。
       operationId: getSimulation
       tags:
         - 9 政策模拟
@@ -2302,7 +2415,7 @@ paths:
       deprecated: false
       description: >
         只做上线前后对比，不做 DID 的平行趋势检验，结论标注为方向性（method=before_after,
-        causal_claim=false）。当前实现读取已存 KTH 演示模拟报告的前后对比，不代表上线后实测；
+        causal_claim=false）。当前实现读取已存模拟报告中的基线/候选对比，不代表上线后实测；
         from/to 必须成对出现且 from < to，都不传时取该政策版本最新 DONE 报告。
       operationId: attribution
       tags:
@@ -2664,6 +2777,9 @@ components:
         - IDEMPOTENCY_RESULT_UNAVAILABLE
         - RULE_VIOLATION
         - SEAT_CODE_INVALID
+        - QR_TOKEN_INVALID
+        - QR_TOKEN_EXPIRED
+        - QR_TOKEN_ZONE_MISMATCH
         - WAITLIST_FULL
         - APPEAL_ALREADY_OPEN
         - ACCOUNT_LOCKED
@@ -2757,6 +2873,71 @@ components:
           $ref: '#/components/schemas/Role'
         user:
           $ref: '#/components/schemas/User'
+    DeviceLoginRequest:
+      type: object
+      required:
+        - device_code
+        - secret
+      properties:
+        device_code:
+          type: string
+          maxLength: 64
+          example: terminal-zone-1
+        secret:
+          type: string
+          format: password
+    DeviceSummary:
+      type: object
+      required:
+        - id
+        - device_code
+        - zone
+      properties:
+        id:
+          type: string
+          example: dev_zone_1
+        device_code:
+          type: string
+          example: terminal-zone-1
+        zone:
+          $ref: '#/components/schemas/ZoneRef'
+    DeviceSession:
+      type: object
+      required:
+        - device_token
+        - expires_at
+        - device
+      properties:
+        device_token:
+          type: string
+        expires_at:
+          type: string
+          format: date-time
+          example: '2026-11-24T02:00:00+08:00'
+        device:
+          $ref: '#/components/schemas/DeviceSummary'
+    DeviceQrToken:
+      type: object
+      required:
+        - qr_token
+        - issued_at
+        - expires_at
+        - ttl_seconds
+        - zone
+      properties:
+        qr_token:
+          type: string
+        issued_at:
+          type: string
+          format: date-time
+        expires_at:
+          type: string
+          format: date-time
+        ttl_seconds:
+          type: integer
+          example: 60
+        zone:
+          $ref: '#/components/schemas/ZoneRef'
     MeResponse:
       type: object
       required:
@@ -3172,6 +3353,53 @@ components:
           example: '2026-11-23T09:41:12+08:00'
         actions:
           $ref: '#/components/schemas/BookingActions'
+        credit_entries:
+          type: array
+          description: >-
+            该预约在信用账本上的有效计分结果，按发生时间倒序；没有计分记录时为空数组。
+            冲正只追加账本条目，这里合并进原条目并标记 reversed=true，不单列冲正行；
+            该字段面向学生预约界面，不包含 policy_version。
+          items:
+            $ref: '#/components/schemas/BookingCreditEntry'
+    BookingCreditEntry:
+      type: object
+      description: >-
+        预约卡片展示的单条有效计分结果。id 为原始账本条目的标识；若发生申诉撤销，
+        同一 id 的 reversed=true，该条最终净分为 0，退回分值等于原始 delta 的绝对值。
+      required:
+        - id
+        - occurred_at
+        - reason_code
+        - delta
+        - reversed
+        - appealable
+      properties:
+        id:
+          type: string
+          example: cle_5531
+        occurred_at:
+          type: string
+          format: date-time
+        reason_code:
+          $ref: '#/components/schemas/SettleReason'
+        delta:
+          type: integer
+          description: 原始记账分值（负数为扣分，正数为加分）；reversed=true 时该条最终净分为 0。
+          example: -5
+        description:
+          type: string
+          example: 超过宽限期未签到
+        reversed:
+          type: boolean
+          description: 原条目是否已被冲正（例如申诉通过退分）；冲正行不单独出现在 credit_entries 中。
+        appealable:
+          type: boolean
+          description: 按服务端申诉规则该条目本身是否具备申诉资格；已冲正的条目为 false。已有申诉状态时界面按 appeal_status 展示并隐藏重复申诉入口。
+        appeal_status:
+          allOf:
+            - $ref: '#/components/schemas/AppealStatus'
+          nullable: true
+          description: 该条目最近一次申诉的状态；没有申诉记录时为 null 或省略。
     BookingCreate:
       type: object
       required:
@@ -3192,13 +3420,21 @@ components:
           example: 120
     CheckInRequest:
       type: object
-      required:
-        - seat_code
+      description: seat_code 与 qr_token 必须且只能提供一个；同时提供或都不提供返回 400 VALIDATION_FAILED。
       properties:
         seat_code:
           type: string
           description: 含签名与有效期的座位码，服务端校验签名、有效期与座位一致（SRS 7.2.2）。
           example: eyJ...sig
+        qr_token:
+          type: string
+          description: 签到设备签发的短时区域二维码令牌；服务端校验类型、签名、有效期与预约所属区域一致（SRS 7.2.2）。
+          example: SWQR1...
+      oneOf:
+        - required:
+            - seat_code
+        - required:
+            - qr_token
     ForceReleaseRequest:
       type: object
       required:
@@ -3314,6 +3550,9 @@ components:
       properties:
         score:
           type: integer
+          minimum: 0
+          maximum: 100
+          description: clamp(100 + 最近180天账本分值合计, 0, 100)；原始加减分保留在只追加账本中。
           example: 92
         tier:
           type: string
@@ -3357,6 +3596,9 @@ components:
           example: -5
         score_after:
           type: integer
+          minimum: 0
+          maximum: 100
+          description: 该条目发生时最近180天账本分值合计加100，限制在0至100；同一时刻按条目ID排序。
           example: 87
         booking_id:
           type: string
@@ -3752,6 +3994,63 @@ components:
           type: integer
         total:
           type: integer
+    BookingLimitsDraft:
+      type: object
+      description: 草稿只提交要修改的单次/单日上限，未提交的项继承当前生效版本。
+      properties:
+        single:
+          type: integer
+          minimum: 30
+          maximum: 240
+          description: 单次预约时长上限（分钟）。
+          example: 90
+        daily:
+          type: integer
+          minimum: 60
+          maximum: 720
+          description: 当日累计时长上限（分钟）。
+          example: 300
+    PolicyDraftParams:
+      type: object
+      minProperties: 1
+      description: 草稿至少提交一项参数，其余键（含未给出的上限项）继承当前生效版本。
+      properties:
+        grace_period_minutes:
+          type: integer
+          minimum: 5
+          maximum: 60
+          example: 20
+        away_timeout_minutes:
+          type: integer
+          minimum: 5
+          maximum: 60
+          example: 30
+        max_booking_minutes:
+          $ref: '#/components/schemas/BookingLimitsDraft'
+        credit_threshold:
+          type: integer
+          example: 60
+        oversell_ratio_max:
+          type: number
+          example: 0.05
+        waitlist_capacity_per_slot:
+          type: integer
+          example: 20
+        waitlist_confirm_timeout_minutes:
+          type: integer
+          example: 10
+        credit_priority_tiers:
+          type: array
+          items:
+            $ref: '#/components/schemas/CreditPriorityTier'
+        peak_rotation_interval_minutes:
+          type: integer
+          example: 120
+        credit_rule_deltas:
+          type: object
+          description: 计分规则整数分值，以 GET /credit/rules 的 code 为白名单；未提交的规则值继承当前生效版本。草稿不改变生效规则。
+          additionalProperties:
+            type: integer
     PolicyDraftRequest:
       type: object
       required:
@@ -3759,7 +4058,7 @@ components:
         - reason
       properties:
         params:
-          $ref: '#/components/schemas/PolicyParams'
+          $ref: '#/components/schemas/PolicyDraftParams'
         reason:
           type: string
     PolicyDraftResponse:
@@ -3813,6 +4112,7 @@ components:
             - waste_seat_minutes
             - find_seat_failure_rate
             - floor_imbalance
+          description: floor_imbalance 保留兼容字段名，表示区域利用率最高值与最低值之差（0–1）。
         value:
           type: number
           example: 0.712
@@ -3884,6 +4184,11 @@ components:
               format: date
         group_by:
           type: string
+        column_labels:
+          type: object
+          additionalProperties:
+            type: string
+          description: 列键到中文显示名（含单位）的映射，页面和导出共用。
         rows:
           type: array
           items:
@@ -4063,6 +4368,36 @@ components:
           format: date-time
         reason:
           type: string
+    SimulationCandidateParams:
+      type: object
+      minProperties: 1
+      description: 仅提交要覆盖当前生效政策的参数；四项之外的键会被拒绝。至少一项须产生实际变化。
+      properties:
+        grace_period_minutes:
+          type: integer
+          minimum: 5
+          maximum: 60
+          description: 候选签到宽限期（分钟），默认当前生效值。
+        away_timeout_minutes:
+          type: integer
+          minimum: 5
+          maximum: 60
+          description: 候选暂离超时（分钟），默认当前生效值。
+        max_booking_minutes:
+          type: object
+          minProperties: 1
+          description: 候选预约时长上限，可只提交 single 或 daily；未提交的键继承当前生效值。
+          properties:
+            single:
+              type: integer
+              minimum: 30
+              maximum: 240
+              description: 单次预约时长上限（分钟）。
+            daily:
+              type: integer
+              minimum: 60
+              maximum: 720
+              description: 当日累计预约时长上限（分钟）。
     SimulationCreateRequest:
       type: object
       required:
@@ -4071,7 +4406,7 @@ components:
         - window
       properties:
         candidate_params:
-          $ref: '#/components/schemas/PolicyParams'
+          $ref: '#/components/schemas/SimulationCandidateParams'
         baseline:
           type: string
           enum:
@@ -4086,9 +4421,11 @@ components:
             from:
               type: string
               format: date
+              description: 起始日（UTC，含）。
             to:
               type: string
               format: date
+              description: 结束日（UTC，不含）；必须晚于 from、不晚于 UTC 今日，间隔最长 93 天。
     SimulationStatus:
       type: string
       enum:
@@ -4118,31 +4455,31 @@ components:
         - baseline
         - candidate
         - delta
+        - unit
       properties:
         key:
           type: string
           enum:
             - effective_utilization
             - waste_seat_minutes
-            - find_seat_failure_rate
-            - reject_rate
+            - missed_check_in_rate
+            - rejected_booking_rate
+          description: |
+            effective_utilization 为实际在座分钟占区域容量分钟（启用座位数 × 开放分钟 × 窗口天数）的比例；
+            waste_seat_minutes 为容量分钟减实际在座分钟；missed_check_in_rate 为通过时长限值但未在宽限期内
+            签到的预约占比；rejected_booking_rate 为因单次或当日时长限值被拒的预约占比。
         baseline:
           type: number
         candidate:
           type: number
         delta:
           type: number
+          description: candidate - baseline，四舍五入到 6 位小数。
         unit:
           type: string
           enum:
             - ratio
             - seat_minutes
-        confidence:
-          type: string
-          enum:
-            - HIGH
-            - MEDIUM
-            - LOW
     Simulation:
       type: object
       required:
@@ -4183,9 +4520,10 @@ components:
             $ref: '#/components/schemas/SimulationResultRow'
         direction_only:
           type: boolean
-          description: true 表示数据不足，只给方向不给数值（UC-14）。
+          description: 兼容保留字段，新任务恒为 false；数据不足时任务为 FAILED 而非隐藏数值。
         coverage:
           type: number
+          description: 窗口内有预约记录的 UTC 日期占窗口天数比例（0..1）。
         data_notes:
           type: array
           items:
@@ -4381,12 +4719,15 @@ components:
           $ref: '#/components/schemas/ModelMetrics'
         gates:
           type: object
-          description: 服务端发布判定。DAILY_DEMAND 必须含 g1；OCCUPANCY 和 FIND_SEAT 必须含 g2、g3。缺失或任一 FAIL 均不可发布；metrics.baseline=true 的 persistence 对比版本可按基线验收策略切换，但只用于对照，查询/批处理仍按 gates 降级。metrics.assumption_only=true 的 mock 版本只能用于 B1/B2/D3 内部计算，不能生成用户可见的正式数字。
+          description: 统一发布判定。DAILY_DEMAND 必须含 g1；OCCUPANCY 和 FIND_SEAT 必须含 g2、g3；STAY_DURATION、NO_SHOW、WASTE 必须含 contract（工件输入输出契约检查）。缺失或任一 FAIL 均不可发布。名称、mock、assumption_only 和 baseline 元数据不改变校验、激活、推理或查询路径。
           additionalProperties:
             type: string
             enum:
               - PASS
               - FAIL
+        previous_stable:
+          type: boolean
+          description: 该族最近实际生效过、当前校验与工件均可用的回退版本。
         release_eligible:
           type: boolean
           description: 由服务端按 gates 计算；persistence 对比版本即使可切换，gates 失败时仍为 false，查询不返回数字。
@@ -4779,6 +5120,11 @@ components:
       scheme: bearer
       bearerFormat: JWT
       description: Authorization - Bearer <access_token>，有效期 8 小时（API.md 1.2）。
+    deviceToken:
+      type: apiKey
+      in: header
+      name: X-Device-Token
+      description: 签到设备不透明令牌（设备登录签发，12 小时有效）；仅用于 /device 端点，不可替代用户 Bearer 会话。
   parameters:
     Page:
       name: page

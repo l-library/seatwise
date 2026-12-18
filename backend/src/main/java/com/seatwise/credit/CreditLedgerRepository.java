@@ -3,6 +3,9 @@ package com.seatwise.credit;
 import java.sql.Timestamp;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.dao.DuplicateKeyException;
@@ -20,10 +23,14 @@ public class CreditLedgerRepository {
     }
 
     private static final String SELECT_WITH_SCORE = """
-            SELECT id, user_id, reason, rule_code, booking_id, policy_version, delta,
-                   reversal_of, description, at,
-                   SUM(delta) OVER (PARTITION BY user_id ORDER BY at, id) + 100 AS score_after
-            FROM credit_ledger
+            SELECT l.id, l.user_id, l.reason, l.rule_code, l.booking_id, l.policy_version, l.delta,
+                   l.reversal_of, l.description, l.at,
+                   LEAST(100, GREATEST(0, 100 + (
+                       SELECT COALESCE(SUM(p.delta), 0) FROM credit_ledger p
+                       WHERE p.user_id = l.user_id AND p.at >= TIMESTAMPADD(DAY, -180, l.at)
+                         AND (p.at < l.at OR (p.at = l.at AND p.id <= l.id))
+                   ))) AS score_after
+            FROM credit_ledger l
             """;
 
     private static final RowMapper<Row> MAPPER = (rs, index) -> new Row(
@@ -75,6 +82,35 @@ public class CreditLedgerRepository {
         return count != null && count > 0;
     }
 
+    /**
+     * 批量读取某个学生若干预约的账本行（含冲正行）；既按 booking_id 直接匹配，
+     * 也纳入 reversal_of 指向这些预约原条目的冲正行，避免冲正行缺少 booking_id 时漏判。
+     */
+    public List<Row> findByUserIdAndBookingIds(String userId, Collection<String> bookingIds) {
+        if (bookingIds.isEmpty()) {
+            return List.of();
+        }
+        String placeholders = String.join(", ", Collections.nCopies(bookingIds.size(), "?"));
+        String sql = """
+                SELECT l.id, l.user_id, l.reason, l.rule_code, l.booking_id, l.policy_version,
+                       l.delta, l.reversal_of, l.description, l.at, 0 AS score_after
+                FROM credit_ledger l
+                WHERE l.user_id = ?
+                  AND (l.booking_id IN (%s)
+                       OR l.reversal_of IN (
+                           SELECT o.id FROM credit_ledger o
+                           WHERE o.user_id = ? AND o.booking_id IN (%s)
+                       ))
+                ORDER BY l.at DESC, l.id DESC
+                """.formatted(placeholders, placeholders);
+        List<Object> args = new ArrayList<>();
+        args.add(userId);
+        args.addAll(bookingIds);
+        args.add(userId);
+        args.addAll(bookingIds);
+        return jdbc.query(sql, MAPPER, args.toArray());
+    }
+
     public List<Row> page(String userId, int limit, int offset) {
         String sql = "SELECT * FROM (" + SELECT_WITH_SCORE + ") t WHERE t.user_id = ? "
                 + "ORDER BY t.at DESC, t.id DESC LIMIT ? OFFSET ?";
@@ -94,7 +130,7 @@ public class CreditLedgerRepository {
                 FROM credit_ledger
                 WHERE user_id = ? AND at >= ?
                 """, Integer.class, userId, cutoff);
-        return 100 + (sum == null ? 0 : sum);
+        return Math.clamp(100 + (sum == null ? 0 : sum), 0, 100);
     }
 
     public Optional<LocalDateTime> lastAt(String userId) {

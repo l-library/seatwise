@@ -70,6 +70,11 @@ public class RateLimitService {
         return consume(dimension, null, remoteAddress, limit);
     }
 
+    /** 通用 subject 维度的固定窗口限流，例如设备每 30 次/分钟签发二维码。 */
+    public Decision consumeSubject(String dimension, String subject, int limit) {
+        return consume(dimension, null, subject, limit);
+    }
+
     private Decision consume(String ipDimension, String userId, String remoteAddress, int limit) {
         Instant now = clock.instant();
         long epochSecond = now.getEpochSecond();

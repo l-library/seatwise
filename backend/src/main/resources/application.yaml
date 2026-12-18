@@ -28,6 +28,9 @@ seatwise:
       interval-ms: 15000
     oversell:
       enabled: false
+  device:
+    qr-secret: ${SEATWISE_DEVICE_QR_SECRET:}
+    qr-ttl-seconds: ${SEATWISE_DEVICE_QR_TTL_SECONDS:60}
   prediction:
     enabled: ${SEATWISE_PREDICTION_ENABLED:true}
     interval-ms: 900000
@@ -45,3 +48,9 @@ seatwise:
     walking-minutes:
       zn_east: 4
       zn_north: 7
+      "[Ångdomen]": 3
+      "[KTH Library]": 5
+      "[Newton]": 7
+      "[North Gallery]": 4
+      "[South Gallery]": 6
+      "[South-East Gallery]": 8

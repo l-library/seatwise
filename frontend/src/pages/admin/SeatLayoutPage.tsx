@@ -163,8 +163,14 @@ function LayoutEditor({ zoneId, initial, zone, reload }: { zoneId: string; initi
   return <section className="space-y-4">
     <Link className="sw-link" to="/admin/facilities">返回区域与座位</Link>
     <div className="sw-card">
-      <h2 className="sw-title">{zone?.name ?? zoneId} · 座位布局</h2>
-      <p>座位 {draft.seats.length} 席（启用 {draft.seats.filter((item) => item.status === 'ACTIVE').length}） · 未定位 {unplaced.length} · 预约配额 {zone?.capacity ?? '按启用座位数'} · 版本 {committed.version}</p>
+      <h2 className="sw-title">座位布局：{zone?.name ?? zoneId}</h2>
+      <dl className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
+        <div className="rounded-xl border border-line bg-code px-3 py-2"><dt className="sw-muted text-xs">座位数</dt><dd className="mt-0.5 font-semibold text-heading">{draft.seats.length} 席</dd></div>
+        <div className="rounded-xl border border-line bg-code px-3 py-2"><dt className="sw-muted text-xs">已启用</dt><dd className="mt-0.5 font-semibold text-heading">{draft.seats.filter((item) => item.status === 'ACTIVE').length} 席</dd></div>
+        <div className="rounded-xl border border-line bg-code px-3 py-2"><dt className="sw-muted text-xs">未定位</dt><dd className="mt-0.5 font-semibold text-heading">{unplaced.length} 席</dd></div>
+        <div className="rounded-xl border border-line bg-code px-3 py-2"><dt className="sw-muted text-xs">预约配额</dt><dd className="mt-0.5 font-semibold text-heading">{zone?.capacity ?? '按启用座位数'}</dd></div>
+        <div className="rounded-xl border border-line bg-code px-3 py-2"><dt className="sw-muted text-xs">版本</dt><dd className="mt-0.5 font-semibold text-heading">{committed.version}</dd></div>
+      </dl>
       <p className="sw-muted text-sm">新增座位保存后默认启用；不会自动提高已设置配额。停用座位请返回原维护入口。</p>
       <div className="flex flex-wrap gap-2">
         {!editing ? <button type="button" className="sw-primary" onClick={() => setEditing(true)}>编辑布局</button> : <>
@@ -220,7 +226,7 @@ function LayoutEditor({ zoneId, initial, zone, reload }: { zoneId: string; initi
     <div className="sw-card">
       <h3 className="font-semibold">全部座位 / 精确定位</h3>
       <label className="sw-field">选择维护座位<select value={seat?.id ?? ''} disabled={locked} onChange={(event) => setSelected(event.target.value)}>
-        <option value="">请选择座位</option>{draft.seats.map((item) => <option key={item.id} value={item.id}>{item.label} · {item.x == null ? '未定位' : '已定位'} · {item.status === 'ACTIVE' ? '启用' : '停用'}</option>)}
+        <option value="">请选择座位</option>{draft.seats.map((item) => <option key={item.id} value={item.id}>{item.label}（{item.x == null ? '未定位' : '已定位'}，{item.status === 'ACTIVE' ? '启用' : '停用'}）</option>)}
       </select></label>
       {seat && <fieldset className="grid gap-3 sm:grid-cols-2" disabled={!editing || locked}>
         <label className="sw-field">座位名称<input value={seat.label} maxLength={32} onChange={(event) => changeSeat(seat.id, { label: event.target.value })} /></label>

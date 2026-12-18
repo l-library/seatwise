@@ -13,20 +13,20 @@ import org.springframework.stereotype.Repository;
 public class InsightRepository {
 
     public record SummaryRow(LocalDate day, String zoneId, long bookedMinutes, long usedMinutes,
-            long noShowMinutes, long cancelledMinutes, long violationCount) {
+            long noShowMinutes, long cancelledMinutes, long violationCount, long wasteMinutes) {
     }
 
     public record ZoneCapacity(String zoneId, long activeSeats, long openMinutes) {
     }
 
     private static final RowMapper<SummaryRow> SUMMARY_MAPPER = (rs, index) -> new SummaryRow(
-            rs.getDate("day").toLocalDate(),
+            rs.getDate("metric_day").toLocalDate(),
             rs.getString("zone_id"),
             rs.getLong("booked_minutes"),
             rs.getLong("used_minutes"),
             rs.getLong("no_show_minutes"),
             rs.getLong("cancelled_minutes"),
-            rs.getLong("violation_count"));
+            rs.getLong("violation_count"), rs.getLong("waste_minutes"));
 
     private final JdbcTemplate jdbc;
 
@@ -36,12 +36,13 @@ public class InsightRepository {
 
     public List<SummaryRow> summary(LocalDate from, LocalDate to, String zoneId) {
         StringBuilder sql = new StringBuilder("""
-                SELECT DATE(slot_start) AS day, zone_id,
+                SELECT DATE(slot_start) AS metric_day, zone_id,
                        SUM(booked_count * duration_minutes) AS booked_minutes,
-                       SUM(used_count * duration_minutes) AS used_minutes,
+                       SUM(used_minutes) AS used_minutes,
                        SUM(no_show_count * duration_minutes) AS no_show_minutes,
                        SUM(cancelled_count * duration_minutes) AS cancelled_minutes,
-                       SUM(violation_count) AS violation_count
+                       SUM(violation_count) AS violation_count,
+                       SUM(waste_minutes) AS waste_minutes
                 FROM zone_slot_metrics
                 WHERE slot_start >= ? AND slot_start < ?
                 """);
@@ -52,7 +53,7 @@ public class InsightRepository {
             sql.append(" AND zone_id = ?");
             args.add(zoneId);
         }
-        sql.append(" GROUP BY DATE(slot_start), zone_id ORDER BY day, zone_id");
+        sql.append(" GROUP BY DATE(slot_start), zone_id ORDER BY metric_day, zone_id");
         return jdbc.query(sql.toString(), SUMMARY_MAPPER, args.toArray());
     }
 

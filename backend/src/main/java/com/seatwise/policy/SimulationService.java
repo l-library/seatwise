@@ -13,7 +13,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import tools.jackson.databind.ObjectMapper;
 
-/** UC-14: stored demo report plus online KTH fake-log replay for other requests. */
+/** UC-14: replay the selected history window through the same policy engine. */
 @Service
 public class SimulationService {
 
@@ -27,10 +27,12 @@ public class SimulationService {
     public record Accepted(String simulationId, String status, int pollAfterSeconds) {
     }
 
-    public static final String DEMO_ID = "sim_demo_30_60";
-    public static final LocalDate DEMO_FROM = LocalDate.of(2025, 5, 5);
-    public static final LocalDate DEMO_TO = LocalDate.of(2025, 6, 2);
-    private static final Set<String> ONLINE_CANDIDATE_KEYS = Set.of("grace_period_minutes");
+    private static final Set<String> ONLINE_CANDIDATE_KEYS = Set.of(
+            "grace_period_minutes", "away_timeout_minutes", "max_booking_minutes");
+    private static final String SUPPORTED_PARAMETER_NAMES =
+            "grace_period_minutes、away_timeout_minutes、max_booking_minutes.single、"
+                    + "max_booking_minutes.daily";
+    private static final int DEFAULT_AWAY_TIMEOUT_MINUTES = 30;
 
     private final PolicyRepository policies;
     private final SimulationRepository reports;
@@ -57,8 +59,9 @@ public class SimulationService {
         }
         LocalDate from = date(request.window().from(), "window.from");
         LocalDate to = date(request.window().to(), "window.to");
-        if (!from.isBefore(to)) {
-            throw problem("window.from 必须早于 window.to");
+        if (!from.isBefore(to) || ChronoUnit.DAYS.between(from, to) > 93
+                || to.isAfter(LocalDate.now(ZoneOffset.UTC))) {
+            throw problem("请选择过去的历史区间，每次最多比较93天");
         }
         PolicyRepository.Row current = policies.findActive()
                 .orElseThrow(() -> problem("没有生效政策版本"));
@@ -66,27 +69,29 @@ public class SimulationService {
             throw problem("必须提供 candidate_params");
         }
         Map<String, Object> candidate = request.candidate_params();
-        validateCandidate(current, candidate);
-        if (isDemo(current, candidate, from, to)) {
-            SimulationRepository.Row report = reports.find(DEMO_ID).orElse(null);
-            if (report != null && "DONE".equals(report.status())
-                    && report.baselinePolicyVersion() == current.version()
-                    && from.equals(report.windowFrom()) && to.equals(report.windowTo())) {
-                return new Accepted(DEMO_ID, "DONE", 1);
-            }
+        validateCandidateShape(candidate);
+        Map<String, Object> baseline = new LinkedHashMap<>(parseMap(current.params()));
+        baseline.putIfAbsent("away_timeout_minutes", DEFAULT_AWAY_TIMEOUT_MINUTES);
+        Map<String, Object> merged = mergeCandidate(baseline, candidate);
+        List<Map<String, String>> errors = PolicyValidator.validate(merged);
+        if (!errors.isEmpty()) {
+            throw new ProblemException(HttpStatus.BAD_REQUEST, "VALIDATION_FAILED",
+                    "候选政策参数不合法",
+                    Map.of("errors", errors));
         }
+        OnlineSimulationEngine.ReplayPolicy baselinePolicy = replayPolicy(baseline);
+        OnlineSimulationEngine.ReplayPolicy candidatePolicy = replayPolicy(merged);
+        if (baselinePolicy.equals(candidatePolicy)) {
+            throw problem("候选参数与当前生效政策一致，至少修改一项可模拟参数："
+                    + SUPPORTED_PARAMETER_NAMES);
+        }
+        OnlineSimulationEngine.Run run = engine
+                .simulate(from, to, baselinePolicy, candidatePolicy).orElse(null);
         String simulationId = "sim_" + UUID.randomUUID().toString()
                 .replace("-", "").substring(0, 12);
-        Map<String, Object> baseline = parseMap(current.params());
-        Integer candidateGrace = candidate.get("grace_period_minutes") instanceof Number number
-                ? number.intValue() : null;
-        Integer baselineGrace = baseline.get("grace_period_minutes") instanceof Number number
-                ? number.intValue() : null;
-        OnlineSimulationEngine.Run run = engine
-                .simulate(from, to, baselineGrace, candidateGrace).orElse(null);
         if (run == null) {
             writer.insertFailed(simulationId, current.version(), json(candidate), from, to,
-                    json(List.of("模拟窗口内没有 KTH 假日志；请先执行 KTH simulation history seed。")),
+                    json(List.of("所选日期没有可重放的预约历史，请调整日期区间后重试。")),
                     operator);
             return new Accepted(simulationId, "FAILED", 1);
         }
@@ -96,33 +101,90 @@ public class SimulationService {
         return new Accepted(simulationId, "DONE", 1);
     }
 
-    private void validateCandidate(PolicyRepository.Row current,
-            Map<String, Object> candidate) {
+    private void validateCandidateShape(Map<String, Object> candidate) {
         for (String key : candidate.keySet()) {
             if (!ONLINE_CANDIDATE_KEYS.contains(key)) {
-                throw problem("当前模拟仅支持 candidate_params.grace_period_minutes");
+                throw problem("不支持的候选参数：" + key + "；当前模拟支持："
+                        + SUPPORTED_PARAMETER_NAMES);
             }
         }
-        Object value = candidate.get("grace_period_minutes");
-        if (!(value instanceof Number number)
-                || number.doubleValue() != number.intValue()) {
-            throw problem("grace_period_minutes 必须是整数");
+        if (candidate.containsKey("grace_period_minutes")) {
+            requireInteger(candidate.get("grace_period_minutes"), "grace_period_minutes");
         }
-        Number graceNumber = (Number) value;
-        Map<String, Object> merged = new LinkedHashMap<>(parseMap(current.params()));
-        merged.putAll(candidate);
-        List<Map<String, String>> errors = PolicyValidator.validate(merged);
-        if (!errors.isEmpty()) {
-            throw new ProblemException(HttpStatus.BAD_REQUEST, "VALIDATION_FAILED",
-                    "候选政策参数不合法",
-                    Map.of("errors", errors));
+        if (candidate.containsKey("away_timeout_minutes")) {
+            requireInteger(candidate.get("away_timeout_minutes"), "away_timeout_minutes");
         }
-        Object baselineValue = parseMap(current.params()).get("grace_period_minutes");
-        if (!(baselineValue instanceof Number baseline)
-                || baseline.intValue() != 30
-                || graceNumber.intValue() != 60) {
-            throw problem("当前在线模拟仅支持 30→60 分钟宽限期");
+        if (candidate.containsKey("max_booking_minutes")) {
+            Object value = candidate.get("max_booking_minutes");
+            if (!(value instanceof Map<?, ?> limits)) {
+                throw problem("max_booking_minutes 必须是仅含 single、daily 的对象；当前模拟支持："
+                        + SUPPORTED_PARAMETER_NAMES);
+            }
+            for (Object key : limits.keySet()) {
+                if (!"single".equals(key) && !"daily".equals(key)) {
+                    throw problem("不支持的候选参数：max_booking_minutes." + key
+                            + "；当前模拟支持：" + SUPPORTED_PARAMETER_NAMES);
+                }
+            }
+            if (limits.containsKey("single")) {
+                requireInteger(limits.get("single"), "max_booking_minutes.single");
+            }
+            if (limits.containsKey("daily")) {
+                requireInteger(limits.get("daily"), "max_booking_minutes.daily");
+            }
         }
+    }
+
+    private static void requireInteger(Object value, String field) {
+        if (!(value instanceof Number number)) {
+            throw problem(field + " 必须是整数");
+        }
+        double parsed = number.doubleValue();
+        if (!Double.isFinite(parsed) || parsed != Math.rint(parsed)
+                || parsed < Integer.MIN_VALUE || parsed > Integer.MAX_VALUE) {
+            throw problem(field + " 必须是整数");
+        }
+    }
+
+    private static Map<String, Object> mergeCandidate(Map<String, Object> baseline,
+            Map<String, Object> candidate) {
+        Map<String, Object> merged = new LinkedHashMap<>(baseline);
+        if (candidate.containsKey("grace_period_minutes")) {
+            merged.put("grace_period_minutes", candidate.get("grace_period_minutes"));
+        }
+        if (candidate.containsKey("away_timeout_minutes")) {
+            merged.put("away_timeout_minutes", candidate.get("away_timeout_minutes"));
+        }
+        if (candidate.get("max_booking_minutes") instanceof Map<?, ?> overrides) {
+            Map<String, Object> limits = new LinkedHashMap<>();
+            if (baseline.get("max_booking_minutes") instanceof Map<?, ?> existing) {
+                for (Map.Entry<?, ?> entry : existing.entrySet()) {
+                    limits.put(String.valueOf(entry.getKey()), entry.getValue());
+                }
+            }
+            for (Map.Entry<?, ?> entry : overrides.entrySet()) {
+                limits.put(String.valueOf(entry.getKey()), entry.getValue());
+            }
+            merged.put("max_booking_minutes", limits);
+        }
+        return merged;
+    }
+
+    private static OnlineSimulationEngine.ReplayPolicy replayPolicy(
+            Map<String, Object> params) {
+        Map<?, ?> limits = (Map<?, ?>) params.get("max_booking_minutes");
+        return new OnlineSimulationEngine.ReplayPolicy(
+                policyInt(params.get("grace_period_minutes"), "grace_period_minutes"),
+                policyInt(params.get("away_timeout_minutes"), "away_timeout_minutes"),
+                policyInt(limits.get("single"), "max_booking_minutes.single"),
+                policyInt(limits.get("daily"), "max_booking_minutes.daily"));
+    }
+
+    private static int policyInt(Object value, String field) {
+        if (!(value instanceof Number number)) {
+            throw new IllegalStateException("policy parameter is invalid: " + field);
+        }
+        return number.intValue();
     }
 
     public Map<String, Object> get(String simulationId) {
@@ -153,17 +215,8 @@ public class SimulationService {
         return body;
     }
 
-    private boolean isDemo(PolicyRepository.Row current,
-            Map<String, Object> candidate, LocalDate from, LocalDate to) {
-        if (current.version() != 2 || !DEMO_FROM.equals(from) || !DEMO_TO.equals(to)) {
-            return false;
-        }
-        if (candidate.size() != 1 || !(candidate.get("grace_period_minutes") instanceof Number n)) {
-            return false;
-        }
-        Map<String, Object> baseline = parseMap(current.params());
-        return n.intValue() == 60 && baseline.get("grace_period_minutes") instanceof Number b
-                && b.intValue() == 30;
+    public Map<String, Object> historyWindow() {
+        return engine.historyWindow();
     }
 
     private Map<String, Object> window(LocalDate from, LocalDate to) {

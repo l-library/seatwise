@@ -21,9 +21,9 @@ test('三种报表按契约携带身份下载 CSV、使用安全文件名并回�
   vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) { names.push(this.download) })
   render(<MemoryRouter><OverviewPage /></MemoryRouter>)
   await screen.findByRole('heading', { name: '有效利用率' })
-  await screen.findByRole('heading', { name: '楼层利用不均衡' })
-  expect(screen.getByText(/比值$/)).toBeTruthy()
-  expect(screen.getAllByText(/覆盖率：/)).toHaveLength(4)
+  await screen.findByRole('heading', { name: '区域利用率差距' })
+  expect(screen.getByText(/个百分点$/)).toBeTruthy()
+  expect(screen.getAllByText(/有记录的日期：/)).toHaveLength(4)
   const select = screen.getByRole('combobox', { name: '报表类型' })
   for (const [key, label] of [['utilization', '利用率'], ['waste', '浪费'], ['violation', '违规分布']]) {
     fireEvent.change(select, { target: { value: key } })

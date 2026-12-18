@@ -23,7 +23,7 @@ function plan() {
   const plane = screen.getByAltText('区域平面图').parentElement!
   vi.spyOn(viewport, 'getBoundingClientRect').mockReturnValue({ left: 0, top: 0, width: 800, height: 480 } as DOMRect)
   vi.spyOn(plane, 'getBoundingClientRect').mockReturnValue({ left: 0, top: 40, right: 800, bottom: 440, width: 800, height: 400 } as DOMRect)
-  return { viewport, select, place, move, seat: screen.getByRole('button', { name: 'A-01 · 启用' }) }
+  return { viewport, select, place, move, seat: screen.getByRole('button', { name: 'A-01，启用' }) }
 }
 
 test('点击空白生成归一化坐标，平移不误增座位', () => {
@@ -68,4 +68,39 @@ test('双指缩放取消拖点，不误增或移动座位', () => {
   expect(move).not.toHaveBeenCalled()
   fireEvent.click(screen.getByRole('button', { name: '适应画面' }))
   expect(screen.getByText(/100%/)).toBeTruthy()
+})
+
+test('公开视图用不带文字的圆点标记显示状态，窄视口保留不重叠的最小宽度', () => {
+  vi.stubGlobal('PointerEvent', TestPointerEvent)
+  const select = vi.fn()
+  render(<SeatPlan src="blob:plan" width={400} height={300} selected="a" onSelect={select} seats={[
+    { id: 'a', label: 'A-01', status: 'AVAILABLE', x: 0.2, y: 0.5 },
+    { id: 'b', label: 'A-02', status: 'AVAILABLE', x: 0.24, y: 0.5 },
+    { id: 'c', label: 'A-03', status: 'BOOKED', x: 0.5, y: 0.5 },
+    { id: 'd', label: 'A-04', status: 'CLOSED', x: 0.6, y: 0.5 },
+  ]} />)
+  const viewport = screen.getByRole('region', { name: '座位平面图' })
+  expect(viewport.style.minWidth).toBe('740px')
+  expect(viewport.style.minHeight).toBe('565px')
+  expect(viewport.parentElement?.classList.contains('overflow-x-auto')).toBe(true)
+  const selected = screen.getByRole('button', { name: 'A-01，可预约' })
+  expect(selected.className).toBe('sw-seat-marker')
+  expect(selected.textContent).toBe('')
+  expect(selected.getAttribute('data-state')).toBe('selected')
+  expect(selected.getAttribute('data-label')).toBe('A-01')
+  expect(selected.getAttribute('aria-pressed')).toBe('true')
+  expect(selected.getAttribute('title')).toBe('A-01，可预约')
+  const available = screen.getByRole<HTMLButtonElement>('button', { name: 'A-02，可预约' })
+  expect(available.getAttribute('data-state')).toBe('available')
+  expect(available.disabled).toBe(false)
+  expect(available.textContent).toBe('')
+  fireEvent.click(available)
+  expect(select).toHaveBeenCalledWith('b')
+  const booked = screen.getByRole<HTMLButtonElement>('button', { name: 'A-03，已占用' })
+  expect(booked.getAttribute('data-state')).toBe('occupied')
+  expect(booked.disabled).toBe(true)
+  expect(booked.textContent).toBe('')
+  const closed = screen.getByRole<HTMLButtonElement>('button', { name: 'A-04，暂不可用' })
+  expect(closed.getAttribute('data-state')).toBe('unavailable')
+  expect(closed.disabled).toBe(true)
 })

@@ -1,6 +1,7 @@
 import { createBrowserRouter, redirect, type RouteObject } from 'react-router'
 import SessionBoundary from './SessionBoundary'
 import AdminShell from '../pages/AdminShell'
+import DevicePage from '../pages/DevicePage'
 import LoginPage from '../pages/LoginPage'
 import NotFoundPage from '../pages/NotFoundPage'
 import OpsShell from '../pages/OpsShell'
@@ -16,6 +17,7 @@ import SeatBookingPage from '../pages/student/SeatBookingPage'
 export const routes: RouteObject[] = [
   { path: '/', loader: () => redirect('/login') },
   { path: '/login', Component: LoginPage },
+  { path: '/device', Component: DevicePage },
   {
     Component: SessionBoundary,
     HydrateFallback: () => <p role="status">正在加载页面…</p>,

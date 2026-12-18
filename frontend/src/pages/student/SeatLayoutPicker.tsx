@@ -43,15 +43,16 @@ export default function SeatLayoutPicker({ zoneId, seats, selected, disabled, se
         <h3 className="font-semibold">未定位座位</h3>
         <ul aria-label="未定位座位列表" className="flex flex-wrap gap-2">{unplaced.map((seat) => <li key={seat.id}>
           <button type="button" className="sw-button" disabled={disabled || seat.status !== 'AVAILABLE'} aria-pressed={selected === seat.id}
-            onClick={() => choose(seat.id)}>{seat.label} · {seat.status === 'AVAILABLE' ? '可约' : seat.status === 'BOOKED' ? '已占' : '暂不开放'}</button>
+            aria-label={`${seat.label}，${seat.status === 'AVAILABLE' ? '可预约' : seat.status === 'BOOKED' ? '已占用' : '暂不可用'}`}
+            onClick={() => choose(seat.id)}><span>{seat.label}</span><span className="sw-muted text-xs font-normal">{seat.status === 'AVAILABLE' ? '可预约' : seat.status === 'BOOKED' ? '已占用' : '暂不可用'}</span></button>
         </li>)}</ul>
       </div>}
     </> : <>
-      {result.loading && <p className="sw-muted text-xs" role="status">正在读取平面图；可先通过列表选座。</p>}
-      {('error' in result || Boolean(src && src === brokenSrc)) && <p className="sw-muted text-xs" role="status">平面图加载失败，仍可通过列表预约。
-        <button type="button" className="sw-link" onClick={() => { setBrokenSrc(''); setRevision((value) => value + 1) }}>重试平面图</button>
+      {result.loading && <p className="sw-muted text-xs" role="status">正在读取平面图…</p>}
+      {('error' in result || Boolean(src && src === brokenSrc)) && <p className="sw-muted text-xs" role="status">平面图加载失败。
+        <button type="button" className="sw-button ml-2" onClick={() => { setBrokenSrc(''); setRevision((value) => value + 1) }}>重试平面图</button>
       </p>}
-      {data && !data.layout.image && <p className="sw-muted text-xs">此区域尚未配置平面图，以下为座位列表，不代表空间位置。</p>}
+      {data && !data.layout.image && <p className="sw-muted text-xs">列表选座</p>}
       {list}
     </>}
   </div>

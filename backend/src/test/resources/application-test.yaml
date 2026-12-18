@@ -21,3 +21,6 @@ seatwise:
     enabled: false
   booking:
     seat-code-secret: 12345678901234567890123456789012
+  device:
+    qr-secret: 12345678901234567890123456789012
+    qr-ttl-seconds: 60

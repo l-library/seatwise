@@ -453,44 +453,47 @@
 
 ### 3.8 政策模拟
 
-`POST /admin/simulations` 当前同步执行。当前已接入固定的 KTH 30→60 离线演示报告；请求以下 demo 参数时直接返回该报告，不执行在线重放：
+`POST /admin/simulations` 基于当前生效政策与所选历史窗口执行确定性重放（模型版本 `booking-replay-v1`）。`candidate_params` 只提交要改的键，可用字段为 `grace_period_minutes`（5..60）、`away_timeout_minutes`（5..60）、`max_booking_minutes.single`（30..240）、`max_booking_minutes.daily`（60..720）；其余字段继承当前生效政策，至少一项须产生有效变化，否则返回 400 `VALIDATION_FAILED`。不支持字段、非整数或超范围返回 400 `VALIDATION_FAILED`，错误中会列出支持字段。
+
+窗口 `from` / `to` 为 UTC 日期，`from < to`、`to <= UTC 今日`、跨度不超过 93 天；`to` 为右开边界。重放只读取独立只读账号下的 V27 视图（预约与状态事件已伪匿名化、区域容量），窗口与容量按 UTC 日边界切分，单次/单日上限按 Asia/Shanghai 自然日累计（跨日预约拆分分钟），把实际记录的 `STATE_IN_USE` / `STATE_AWAY` / `STATE_FINISHED` / `STATE_NO_SHOW` 重放到当前与候选政策下（取消预约不计入），不构造需求、到达或爽约数据。无历史时写入 `FAILED` 报告并在 `data_notes` 给出可操作原因，不会回退到旧预置报告。请求同步执行，返回 `202`、`simulation_id` 与 `poll_after_seconds`；结果只写 `simulation_report`，不生效，生效只能走 `POST /policies/{version}/activate`。
+
+请求示例：
 
 ```json
 {
-  "candidate_params": { "grace_period_minutes": 60 },
   "baseline": "current",
-  "window": { "from": "2025-05-05", "to": "2025-06-02" }
+  "candidate_params": {
+    "grace_period_minutes": 20,
+    "away_timeout_minutes": 20
+  },
+  "window": { "from": "2026-11-19", "to": "2026-12-17" }
 }
 ```
 
-当前生效政策宽限期为 30 分钟。demo 请求返回 `202`，`simulation_id` 为 `sim_demo_30_60`，`status` 为 `DONE`。在线路径当前只支持当前宽限期 30 → 候选 60；其他候选宽限期、其他候选参数或非整数宽限期返回 400 `VALIDATION_FAILED`。有效在线请求从 `simulation_history_log` 读取 KTH 假日志做同步重放，有日志时写入 `DONE` 报告，无日志时创建 `FAILED` 任务。日志表当前由 `scripts/seed-kth-simulation-log.py` 导入，来源标记为 `KTH_FAKE`，不是实际预约日志。只传要改的参数，其余继承基线。
-
-`GET /admin/simulations/sim_demo_30_60` 返回：
+`GET /admin/simulations/{simulation_id}` 返回任务与报告。DONE 报告的 `baseline` 为当前政策快照、`candidate` 为请求提交的候选覆盖项（未提交的键沿用基线），`results` 包含四项带 `baseline`、`candidate`、`delta`（候选−基线）与 `unit` 的指标：`effective_utilization`（有效利用率）、`waste_seat_minutes`（未使用座位分钟）、`missed_check_in_rate`（未按时签到率）、`rejected_booking_rate`（规则拒绝预约率）。`coverage` 为窗口内有预约记录的 UTC 天数占窗口天数比例；`direction_only` 仅为兼容保留且新任务恒为 false；历史已存 DONE 报告仍可读取。
 
 ```json
 {
-  "simulation_id": "sim_demo_30_60",
+  "simulation_id": "sim_2c1",
   "status": "DONE",
-  "baseline": { "policy_version": 2, "params": { "grace_period_minutes": 30 } },
-  "candidate": { "params": { "grace_period_minutes": 60 } },
-  "window": { "from": "2025-05-05", "to": "2025-06-02", "weeks": 4 },
+  "baseline": { "policy_version": 2, "params": { "grace_period_minutes": 30, "away_timeout_minutes": 30, "max_booking_minutes": { "single": 240, "daily": 480 } } },
+  "candidate": { "params": { "grace_period_minutes": 20, "away_timeout_minutes": 20 } },
+  "window": { "from": "2026-11-19", "to": "2026-12-17" },
   "results": [
-    { "key": "effective_utilization", "baseline": 0.220293, "candidate": 0.220707, "delta": 0.000414, "unit": "ratio", "confidence": "MEDIUM" },
-    { "key": "waste_seat_minutes", "baseline": 571252.059721, "candidate": 526408.759808, "delta": -44843.299913, "unit": "seat_minutes", "confidence": "MEDIUM" },
-    { "key": "find_seat_failure_rate", "baseline": 0.134733, "candidate": 0.142272, "delta": 0.007539, "unit": "ratio", "confidence": "MEDIUM" },
-    { "key": "reject_rate", "baseline": 0.192434, "candidate": 0.203393, "delta": 0.010959, "unit": "ratio", "confidence": "MEDIUM" }
+    { "key": "effective_utilization", "baseline": 0.412, "candidate": 0.405, "delta": -0.007, "unit": "ratio" },
+    { "key": "waste_seat_minutes", "baseline": 2928000, "candidate": 2964000, "delta": 36000, "unit": "seat_minutes" },
+    { "key": "missed_check_in_rate", "baseline": 0.0, "candidate": 0.04, "delta": 0.04, "unit": "ratio" },
+    { "key": "rejected_booking_rate", "baseline": 0.0, "candidate": 0.0, "delta": 0.0, "unit": "ratio" }
   ],
   "direction_only": false,
-  "coverage": 0.999256,
-  "data_notes": ["离线 KTH 演示报告：2025-05-05 至 2025-06-02；KTH 只提供占用背景，预约/签到/爽约行为为合成假设，置信度不代表真实用户验证。"],
-  "model_version": "kth-demo-2026w51",
-  "created_at": "2026-11-23T14:02:10+08:00"
+  "coverage": 1.0,
+  "data_notes": ["按所选日期重放已记录的预约与使用事件。"],
+  "model_version": "booking-replay-v1",
+  "created_at": "2026-12-18T00:00:00Z"
 }
 ```
 
-`direction_only: true` 表示数据不足，只给方向不给数值（UC-14、DESIGN 8.5）。演示报告的置信度规则先于运行固定：窗口不足 4 周、窗口完整度 <95%、coverage <95%、KTH 样本量 <2000 或模拟事件数 <2000 时只给方向且置信度 LOW；`ASSUMPTION_ONLY` 报告最高为 MEDIUM。模拟结果只写 `simulation_report`，不生效；生效只能走 `POST /policies/{version}/activate`。
-
-`GET /admin/attribution?policy_version=2&from=2025-05-05&to=2025-06-02` 当前返回已存 KTH 演示模拟报告的前后对比，字段有 `method: "before_after"` 与 `causal_claim: false`，并带 `source: "simulation_report"`；这是本轮的方法边界（只做前后对比，不做 DID 的平行趋势检验），也不是上线后实测。`from`/`to` 必须成对出现且 `from < to`，只传一个或顺序错误返回 400；都不传时取该政策版本最新 DONE 报告。
+`GET /admin/attribution?policy_version=2&from=...&to=...` 读取已存模拟报告做 `before_after` 前后对比，字段有 `method: "before_after"` 与 `causal_claim: false`，并带 `source: "simulation_report"`；不做 DID 的平行趋势检验，也不是上线后实测。`from`/`to` 必须成对出现且 `from < to`，只传一个或顺序错误返回 400；都不传时取该政策版本最新 DONE 报告。
 
 ### 3.8.1 C1 配额与超发建议
 

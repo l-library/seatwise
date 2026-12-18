@@ -36,7 +36,8 @@ test.each([undefined, 'STUDENT', 'ADMIN', 'OPERATOR'] as const)('错误原因直
     const summary = screen.getByText('技术信息')
     expect(summary.closest('details')?.open).toBe(false)
     fireEvent.click(summary)
-    expect(screen.getByText('HTTP 409 · BOOKING_STATE_CONFLICT').closest('details')?.open).toBe(true)
+    expect(screen.getByText('HTTP 409').closest('details')?.open).toBe(true)
+    expect(screen.getByText('错误码：BOOKING_STATE_CONFLICT')).toBeTruthy()
     expect(screen.getByText('追踪编号：trace-secret')).toBeTruthy()
   } else {
     expect(screen.queryByText('技术信息')).toBeNull()
@@ -46,9 +47,28 @@ test.each([undefined, 'STUDENT', 'ADMIN', 'OPERATOR'] as const)('错误原因直
   }
 })
 
+test('技术信息中的申诉编号使用短号，无法解析时使用中文兜底且不泄露内部 ID', () => {
+  writeSession({ role: 'OPERATOR', access_token: 'token', expires_at: new Date(Date.now() + 3_600_000).toISOString(), user: { id: 'operator', display_name: '运维', credit_score: 100 } })
+  const makeError = (appealId: string) => new ApiError({ status: 409, title: '重复申诉', code: 'APPEAL_ALREADY_OPEN',
+    detail: '该扣分记录已有待处理申诉。', trace_id: 'trace-appeal',
+    problem: { type: 'about:blank', title: '重复申诉', status: 409, code: 'APPEAL_ALREADY_OPEN',
+      detail: '该扣分记录已有待处理申诉。', trace_id: 'trace-appeal', appeal_id: appealId } })
+  const view = render(<MemoryRouter><RequestError error={makeError('ap_7')} /></MemoryRouter>)
+  fireEvent.click(screen.getByText('技术信息'))
+  expect(screen.getByText('已有申诉：申诉 #7')).toBeTruthy()
+  expect(view.container.textContent).not.toContain('ap_7')
+
+  view.rerender(<MemoryRouter><RequestError error={makeError('ap_custom')} /></MemoryRouter>)
+  expect(screen.getByText('已有申诉：申诉记录')).toBeTruthy()
+  expect(view.container.textContent).not.toContain('ap_custom')
+})
+
 test.each([
   ['SEAT_TAKEN', 409, '该座位已被占用，请选择备选座位或重新选座。'],
   ['SEAT_CODE_INVALID', 409, '座位码不正确，请核对现场座位码后重新输入。'],
+  ['QR_TOKEN_EXPIRED', 409, '二维码已过期，请扫描设备刷新后的二维码。'],
+  ['QR_TOKEN_INVALID', 409, '二维码无效，请重新扫描设备上的二维码。'],
+  ['QR_TOKEN_ZONE_MISMATCH', 409, '该二维码不属于当前预约区域，请前往对应区域扫码。'],
   ['CHECK_IN_TOO_EARLY', 409, '还没到签到时间，请在预约开始时再签到。'],
   ['RATE_LIMITED', 429, '操作太频繁，请稍后重试。'],
   ['SERVICE_UNAVAILABLE', 503, '服务暂时不可用，请稍后重试。'],
@@ -68,10 +88,19 @@ test('学生遇到未知错误码时使用通用中文兜底，不泄露英文 d
 
 test('无服务端原因时仍提供可执行的重试建议', () => {
   render(<MemoryRouter><RequestError error={new Error('Network error')} /></MemoryRouter>)
-  expect(screen.getByText('请求未完成。请检查服务连接后重试。')).toBeTruthy()
+  expect(screen.getByText('请求未完成，请重试。')).toBeTruthy()
   expect(screen.queryByText('Network error')).toBeNull()
 })
 
+
+test.each(['ADMIN', 'OPERATOR'] as const)('业务校验错误给出具体操作，网络诊断不进入正文：%s', (role) => {
+  writeSession({ role, access_token: 'token', expires_at: new Date(Date.now() + 3_600_000).toISOString(), user: { id: 'staff', display_name: '用户', credit_score: 100 } })
+  const view = render(<MemoryRouter><RequestError error={new Error('模拟结果不完整，请重新计算。')} /></MemoryRouter>)
+  expect(screen.getByText('模拟结果不完整，请重新计算。')).toBeTruthy()
+  view.rerender(<MemoryRouter><RequestError error={new TypeError('Failed to fetch')} /></MemoryRouter>)
+  expect(screen.getByText('请求未完成。请稍后重试。')).toBeTruthy()
+  expect(screen.getByRole('alert').querySelector('p')?.textContent).not.toContain('Failed to fetch')
+})
 
 test('429 无可用原因时不暴露 HTTP 诊断，保留手动重试', () => {
   let retries = 0
@@ -88,18 +117,21 @@ test.each([undefined, 'STUDENT', 'ADMIN', 'OPERATOR'] as const)('历史首次结
   render(<MemoryRouter><RequestError error={new ApiError({ status: 409, title: '原操作结果不可恢复', code: 'IDEMPOTENCY_RESULT_UNAVAILABLE', detail: '历史首次结果无法恢复。', trace_id: 'legacy-secret' })} retry={() => { retries++ }} /></MemoryRouter>)
   if (role === 'ADMIN' || role === 'OPERATOR') expect(screen.getByText('历史首次结果无法恢复。')).toBeTruthy()
   else expect(screen.getByText('暂时无法确认原操作结果。')).toBeTruthy()
-  expect(screen.getByText('原操作可能已发生，请先核对原操作结果或联系管理员，不要重复提交。')).toBeTruthy()
+  expect(screen.getByText('请查看对应记录确认操作结果，或联系管理员协助查询。')).toBeTruthy()
   expect(screen.queryByRole('button', { name: '重试' })).toBeNull()
   expect(screen.queryByText(/后重试|后再操作/)).toBeNull()
   expect(retries).toBe(0)
   if (!role || role === 'STUDENT') expect(screen.queryByText(/HTTP|IDEMPOTENCY_RESULT_UNAVAILABLE|legacy-secret/)).toBeNull()
-  if (role === 'OPERATOR') expect(screen.getByText('HTTP 409 · IDEMPOTENCY_RESULT_UNAVAILABLE').closest('details')?.open).toBe(false)
+  if (role === 'OPERATOR') {
+    expect(screen.getByText('HTTP 409').closest('details')?.open).toBe(false)
+    expect(screen.getByText('错误码：IDEMPOTENCY_RESULT_UNAVAILABLE')).toBeTruthy()
+  }
 })
 
 test('历史结果不可恢复且没有 detail 时不泄露工程标题或建议重复提交', () => {
   render(<MemoryRouter><RequestError error={new ApiError({ status: 409, title: 'IDEMPOTENCY_RESULT_UNAVAILABLE', code: 'IDEMPOTENCY_RESULT_UNAVAILABLE' })} /></MemoryRouter>)
   expect(screen.getByText('暂时无法确认原操作结果。')).toBeTruthy()
-  expect(screen.getByText('原操作可能已发生，请先核对原操作结果或联系管理员，不要重复提交。')).toBeTruthy()
+  expect(screen.getByText('请查看对应记录确认操作结果，或联系管理员协助查询。')).toBeTruthy()
   expect(screen.queryByText(/IDEMPOTENCY_RESULT_UNAVAILABLE|重试|后再操作/)).toBeNull()
 })
 

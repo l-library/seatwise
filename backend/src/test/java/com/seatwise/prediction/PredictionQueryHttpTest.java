@@ -155,7 +155,7 @@ class PredictionQueryHttpTest {
                 .andExpect(jsonPath("$.items.length()").value(1))
                 .andExpect(jsonPath("$.items[0].zone.id").value("zn_north"))
                 .andExpect(jsonPath("$.items[0].walking_minutes").value(7))
-                .andExpect(jsonPath("$.items[0].reason").isString())
+                .andExpect(jsonPath("$.items[0].reason").value("预计找座机会85%，当前区域70%"))
                 .andExpect(jsonPath("$.items[0].probability").value(0.85));
     }
 

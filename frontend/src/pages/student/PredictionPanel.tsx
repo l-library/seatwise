@@ -3,41 +3,43 @@ import { apiGet } from '../../api/client'
 import type { components } from '../../api/schema'
 import { authOptions } from '../../auth/session'
 import { useQuery } from '../requestState'
-import { displayClock, displayDate, displayTime } from '../time'
+import { displayClock, displayTime } from '../time'
 import { band, bandLabels, context, rankPredictions, ratio, readAlternatives, readPrediction, record, reliable, text, timestamp, type Prediction, type PredictionSearch } from './prediction'
 
 type Alternative = components['schemas']['Alternative']
 const reasons: Record<string, string> = {
-  PREDICTION_DISABLED: '预测已关闭，仍可查看座位并预约。',
-  COVERAGE_INSUFFICIENT: '数据覆盖不足，请以座位图为准。',
-  MODEL_UNAVAILABLE: '模型数据更新中，请以座位图为准。',
-  NOT_READY: '预测尚未准备好，请以座位图为准。',
+  PREDICTION_DISABLED: '预测已关闭',
+  COVERAGE_INSUFFICIENT: '本时段数据不足',
+  MODEL_UNAVAILABLE: '预测暂不可用',
+  NOT_READY: '本时段暂无预测',
 }
 function options(signal: AbortSignal, search: PredictionSearch) {
   return { ...authOptions(AbortSignal.any([signal, AbortSignal.timeout(5_000)])), pathParams: { zone_id: search.zoneId },
     query: { slot_start: search.start, duration_minutes: String(search.duration) } }
 }
 function Unavailable({ reason }: { reason?: string | null }) {
-  return <div className="rounded-xl bg-canvas p-3" role="status"><p className="font-medium text-heading">暂无可靠预测</p>
-    <p className="sw-muted text-xs">{reason && Object.hasOwn(reasons, reason) ? reasons[reason] : '预测口径不完整或服务暂不可用，请以座位图为准。'}</p></div>
+  return <div className="rounded-xl bg-canvas p-3" role="status"><p className="font-medium text-heading">{reason && Object.hasOwn(reasons, reason) ? reasons[reason] : '暂无预测'}</p></div>
 }
-function Metadata({ value }: { value: Prediction }) {
-  return <div className="space-y-1 break-words text-xs sw-muted">
-    <p>{value.zone.name} · {displayTime(value.slot.start)} – {displayDate(value.slot.start) !== displayDate(value.slot.end) && `${displayDate(value.slot.end)} `}{displayClock(value.slot.end)}</p>
-    <p>数据时间：{displayTime(value.feature_as_of)} · 模型：{value.model_version} · 覆盖率：{Math.round(value.coverage * 100)}%</p>
-    {value.proxy_metric && <p className="font-medium text-heading">估算／代理口径：含 WiFi、门禁或传感器推断特征，不等于座位实际占用。</p>}
-    <p>数据来源：{value.context.data_sources.join('、')}</p><p>假设：{value.context.assumptions}</p>
-  </div>
+function Metadata({ value }: { value: Pick<Prediction, 'feature_as_of' | 'model_version' | 'coverage' | 'proxy_metric' | 'context'> }) {
+  const sources = value.context.data_sources.map((source) => source.includes('campus booking') ? '本馆预约汇总'
+    : source.includes('KTH library occupancy') ? 'KTH图书馆占用数据'
+    : source.includes('KTH term calendar') ? '校历' : source.includes('B1/B2') ? '停留与到场参数' : source)
+  return <details className="break-words text-xs sw-muted"><summary className="sw-link">数据说明</summary>
+    <div className="space-y-1 pt-2"><p>更新于 {displayTime(value.feature_as_of)}</p>
+      <p>模型版本：{value.model_version}</p><p>数据覆盖：{Math.round(value.coverage * 100)}%</p>
+      <p>数据类型：{value.proxy_metric ? '聚合估算' : '直接观测'}</p><p>来源：{sources.join('、')}</p>
+    </div></details>
 }
 export function PredictionCard({ value, showProbability = true }: { value: Prediction | undefined; showProbability?: boolean }) {
   if (!value || !reliable(value)) return <Unavailable reason={value?.insufficient_reason} />
   return <div className="space-y-2">
     <p className="flex flex-wrap items-center gap-2 font-semibold text-heading">
       <span aria-hidden="true" className="tracking-widest text-brand">{{ LOW: '●○○', MEDIUM: '●●○', HIGH: '●●●' }[value.band]}</span>
-      <span>置信分档：{bandLabels[value.band]}</span>
+      <span>{value.proxy_metric ? '估算' : ''}找座机会：{{ LOW: '较少', MEDIUM: '一般', HIGH: '较多' }[value.band]}</span>
       {showProbability && value.probability != null && <span className="rounded-full bg-brand-soft px-3 py-1 text-lg">{Math.round(value.probability * 100)}%</span>}
     </p>
-    {value.probability == null && <p className="text-xs sw-muted">仅提供分档，暂无通过校准闸门的数值预测。</p>}
+    <p className="flex flex-wrap items-center gap-x-3 text-sm"><span className="font-medium text-heading">{value.zone.name}</span><span className="sw-muted">{displayClock(value.slot.start)}–{displayClock(value.slot.end)}</span></p>
+    <p className="text-xs sw-muted">更新于 {displayTime(value.feature_as_of)}</p>
     <Metadata value={value} />
   </div>
 }
@@ -53,7 +55,7 @@ function Forecast({ search }: { search: PredictionSearch }) {
   })), [search])
   const forecast = useQuery(load)
   return <div className="space-y-3 pt-3">
-    <p className="text-xs sw-muted">每半小时一个到达时点，预约时长沿用当前条件；预测不是有座保证。</p>
+
     {forecast.loading ? <p role="status">正在读取随后两小时预测…</p> : 'data' in forecast && <ul className="grid gap-3 sm:grid-cols-2">
       {forecast.data.map(({ start, value }) => <li className="rounded-xl border border-line p-3" key={start}>
         <h4 className="mb-2 font-medium text-heading">{displayTime(start)} 到达</h4><PredictionCard value={value} />
@@ -75,13 +77,13 @@ function RegionRanking({ search, zones, current }: { search: PredictionSearch; z
   const ranked = rankPredictions(values.flatMap(({ value }) => value ? [value] : []))
   const unranked = values.filter(({ zone }) => !ranked.some((item) => item.zone.id === zone.id))
   return <div className="space-y-3 pt-3">
-    <p className="text-xs sw-muted">仅按同模型、同数据时间与同时段的可靠概率降序排列；分档不是成功率，不参与排序。</p>
+
     {result.loading ? <p role="status">正在比较区域…</p> : <>
-      {!ranked.length && <p>暂无至少两个同口径的可靠数字预测，暂不排序。</p>}
+      {!ranked.length && <p>区域比较更新中。</p>}
       <ol aria-label="区域找座概率排序" className="space-y-3">{ranked.map((value, index) => <li className="rounded-xl border border-line p-3" key={value.zone.id}>
-        <h4 className="mb-2 font-medium text-heading">第 {index + 1} 位 · {value.zone.name}</h4><PredictionCard value={value} />
+        <h4 className="mb-2 flex flex-wrap items-baseline gap-x-2 font-medium text-heading"><span className="sw-muted text-xs">第 {index + 1} 位</span><span>{value.zone.name}</span></h4><PredictionCard value={value} />
       </li>)}</ol>
-      {!!unranked.length && <><p className="text-xs sw-muted">以下区域预测缺失、仅有分档或口径不同，不参与比较。</p>
+      {!!unranked.length && <><p className="text-xs sw-muted">其他区域</p>
         <ul aria-label="不参与排序的区域" className="space-y-3">{unranked.map(({ zone, value }) => <li className="rounded-xl border border-line p-3" key={zone.id}>
           <h4 className="mb-2 font-medium text-heading">{zone.name}</h4><PredictionCard value={value} />
         </li>)}</ul></>}
@@ -103,14 +105,13 @@ function Occupancy({ search }: { search: PredictionSearch }) {
   const result = useQuery(load)
   const timeline = 'data' in result ? result.data : undefined
   return <div className="space-y-2 pt-3">
-    <p className="text-xs sw-muted">区域占用分档，不是找座成功率，也不代表单个座位状态。</p>
+
     {result.loading ? <p role="status">正在读取区域占用趋势…</p> : !timeline ? <Unavailable /> : <>
-      <p>{timeline.zone.name} · 模型：{timeline.model_version}</p>
-      <p className="text-xs sw-muted">数据时间：{displayTime(timeline.feature_as_of)} · 覆盖率：{Math.round(timeline.coverage * 100)}%</p>
-      {timeline.proxy_metric && <p>估算／代理口径，不等于座位实际占用。</p>}
-      <p className="text-xs sw-muted">数据来源：{timeline.context.data_sources.join('、')} · 假设：{timeline.context.assumptions}</p>
-      <ul className="grid grid-cols-2 gap-2 sm:grid-cols-4">{timeline.series.map((point) => <li className="rounded-lg border border-line p-2" key={point.slot_start}>
-        {displayTime(point.slot_start)} · 占用{bandLabels[point.band]}<span className="block text-xs sw-muted">覆盖率：{Math.round(point.coverage * 100)}%</span>
+      <p className="flex flex-wrap items-center gap-x-2"><span className="font-medium text-heading">{timeline.zone.name}</span><span className="sw-muted text-sm">{timeline.proxy_metric ? '估算占用' : '区域占用'}</span></p>
+      <Metadata value={timeline} />
+      <ul className="grid grid-cols-2 gap-2 sm:grid-cols-4">{timeline.series.map((point) => <li className="space-y-0.5 rounded-lg border border-line p-2" key={point.slot_start}>
+        <span className="block sw-muted text-xs">{displayTime(point.slot_start)}</span>
+        <span className="block font-medium text-heading">占用{bandLabels[point.band]}</span>
       </li>)}</ul>
     </>}
   </div>
@@ -141,12 +142,11 @@ export default function PredictionPanel({ search, zones, disabled, accept }: {
       <button type="button" className="sw-button" disabled={prediction.loading || suggestions.loading || disabled} onClick={() => {
         setIgnored([]); setRevision((previous) => previous + 1)
       }}>重新读取预测</button></div>
-    <p className="text-xs sw-muted">预测仅作参考，预约以实时座位与确定性规则为准。</p>
-    {prediction.loading ? <p role="status">正在读取预测，不影响查看座位…</p> : <PredictionCard value={value} />}
+    {prediction.loading ? <p role="status">正在读取预测…</p> : <PredictionCard value={value} />}
     {!closed && <section className="space-y-3 border-t border-line pt-3" aria-labelledby="suggestions-title">
       <div className="flex items-center justify-between gap-2"><h3 id="suggestions-title" className="font-semibold text-heading">错峰／换区建议</h3>
         <button type="button" className="sw-button" onClick={() => setClosed(true)}>关闭建议</button></div>
-      {suggestions.loading ? <p role="status">正在读取建议…</p> : !visible.length ? <p className="sw-muted">暂无可靠建议，可继续按当前条件选座。</p> :
+      {suggestions.loading ? <p role="status">正在读取建议…</p> : !visible.length ? <p className="sw-muted">暂无换区建议。</p> :
         <ul className="grid gap-3 lg:grid-cols-3">{visible.map(({ item, index }) => <li className="min-w-0 space-y-3 rounded-xl border border-line p-3" key={index}>
           <PredictionCard value={item} showProbability={false} />
           <p>步行约 {item.walking_minutes} 分钟</p><p className="break-words text-sm">依据：{item.reason}</p>
@@ -157,6 +157,6 @@ export default function PredictionPanel({ search, zones, disabled, accept }: {
     {closed && <button type="button" className="sw-button" onClick={() => setClosed(false)}>显示建议</button>}
     <details onToggle={(event) => setRankingOpen(event.currentTarget.open)}><summary className="sw-link py-2">查看更可能有座的区域排序</summary>{rankingOpen && <RegionRanking key={revision} search={search} zones={zones} current={value} />}</details>
     <details onToggle={(event) => setForecastOpen(event.currentTarget.open)}><summary className="sw-link py-2">查看随后两小时找座预测</summary>{forecastOpen && <Forecast key={revision} search={search} />}</details>
-    <details onToggle={(event) => setOccupancyOpen(event.currentTarget.open)}><summary className="sw-link py-2">查看区域占用趋势（D1）</summary>{occupancyOpen && <Occupancy key={revision} search={search} />}</details>
+    <details onToggle={(event) => setOccupancyOpen(event.currentTarget.open)}><summary className="sw-link py-2">查看区域占用趋势</summary>{occupancyOpen && <Occupancy key={revision} search={search} />}</details>
   </section>
 }

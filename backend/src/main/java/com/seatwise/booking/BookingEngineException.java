@@ -43,7 +43,8 @@ public class BookingEngineException extends ProblemException {
             case "FORBIDDEN" -> HttpStatus.FORBIDDEN;
             case "NOT_FOUND" -> HttpStatus.NOT_FOUND;
             case "SEAT_TAKEN", "BOOKING_STATE_CONFLICT", "CHECK_IN_TOO_EARLY", "RULE_VIOLATION",
-                    "SEAT_CODE_INVALID", "WAITLIST_FULL", "WAITLIST_ALREADY_JOINED",
+                    "SEAT_CODE_INVALID", "QR_TOKEN_INVALID", "QR_TOKEN_EXPIRED",
+                    "QR_TOKEN_ZONE_MISMATCH", "WAITLIST_FULL", "WAITLIST_ALREADY_JOINED",
                     "IDEMPOTENCY_RESULT_UNAVAILABLE" -> HttpStatus.CONFLICT;
             default -> HttpStatus.INTERNAL_SERVER_ERROR;
         };

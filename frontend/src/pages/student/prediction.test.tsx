@@ -14,18 +14,18 @@ const value: components['schemas']['Prediction'] = {
 }
 afterEach(cleanup)
 
-test('完整口径与查询匹配才显示概率，包含数据来源、假设和代理提示', () => {
+test('主视图给出找座机会，来源进入数据说明且不显示假设或免责声明', () => {
   render(<PredictionCard value={readPrediction(value, search)} />)
-  for (const label of ['71%', '置信分档：高', '数据来源：区域聚合信号', '假设：开放安排不变，不保证有座。']) expect(screen.getByText(label)).toBeTruthy()
-  expect(screen.getByText(/估算／代理口径/)).toBeTruthy()
-  expect(screen.getByText(/calibrated-v1.*94%/)).toBeTruthy()
+  for (const label of ['71%', '估算找座机会：较多', '来源：区域聚合信号', '模型版本：calibrated-v1', '数据覆盖：94%']) expect(screen.getByText(label)).toBeTruthy()
+  expect(screen.getByText('数据说明').closest('details')?.open).toBe(false)
+  expect(screen.queryByText(/不保证|假设：|置信分档/)).toBeNull()
 })
 
 test.each(['zone', 'slot', 'feature_as_of', 'model_version', 'band', 'coverage', 'proxy_metric', 'context'] as const)('缺失 %s 不展示任何预测数字', (field) => {
   const missing: Record<string, unknown> = { ...value }
   delete missing[field]
   render(<PredictionCard value={readPrediction(missing, search)} />)
-  expect(screen.getByText('暂无可靠预测')).toBeTruthy()
+  expect(screen.getByText('暂无预测')).toBeTruthy()
   expect(screen.queryByText(/71%|94%|calibrated-v1/)).toBeNull()
 })
 
@@ -43,13 +43,13 @@ test.each([
 
 test.each([{ available: false }, { coverage: 0.8999 }, { insufficient_reason: 'MODEL_UNAVAILABLE' }, { insufficient_reason: 'PREDICTION_DISABLED' }])('闸门降级隐藏数字：%j', (patch) => {
   render(<PredictionCard value={readPrediction({ ...value, ...patch }, search)} />)
-  expect(screen.getByText('暂无可靠预测')).toBeTruthy()
+  expect(screen.getByText('insufficient_reason' in patch ? patch.insufficient_reason === 'MODEL_UNAVAILABLE' ? '预测暂不可用' : '预测已关闭' : '暂无预测')).toBeTruthy()
   expect(screen.queryByText(/71%|94%|calibrated-v1/)).toBeNull()
 })
 
 test('G2 失败只保留分档，零概率与零步行时间不被误判缺失', () => {
   const { rerender } = render(<PredictionCard value={readPrediction({ ...value, probability: null }, search)} />)
-  expect(screen.getByText('置信分档：高')).toBeTruthy()
+  expect(screen.getByText('估算找座机会：较多')).toBeTruthy()
   expect(screen.queryByText('71%')).toBeNull()
   rerender(<PredictionCard value={readPrediction({ ...value, probability: 0 }, search)} />)
   expect(screen.getByText('0%')).toBeTruthy()

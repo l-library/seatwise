@@ -66,6 +66,70 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/device/auth/login": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 签到设备登录
+         * @description 签到终端使用设备代码与设备密钥登录，签发 12 小时不透明设备令牌；令牌只存哈希。
+         *     设备令牌只通过 X-Device-Token 使用，与用户会话完全隔离。
+         *     限流 5 次/分钟/IP，连续失败 5 次锁 15 分钟；错误不区分设备是否存在或已停用。
+         */
+        post: operations["deviceLogin"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/device/auth/logout": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 签到设备登出
+         * @description 使当前设备令牌失效；重复登出返回 401。
+         */
+        post: operations["deviceLogout"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/device/qr-token": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 签发当前区域签到二维码
+         * @description 仅为设备绑定的区域签发短时（60 秒）带签名二维码令牌，含随机 nonce 与独立类型前缀。
+         *     令牌在有效期内可由该区域内多名学生重复扫描；设备不能指定其他区域。
+         *     限流 30 次/分钟/设备。
+         */
+        post: operations["issueDeviceQrToken"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/zones": {
         parameters: {
             query?: never;
@@ -226,7 +290,8 @@ export interface paths {
         put?: never;
         /**
          * 签到
-         * @description PENDING_CHECKIN → IN_USE；服务端校验座位码签名、有效期与座位一致（SRS 7.2.2）。
+         * @description PENDING_CHECKIN → IN_USE；请求体必须且只能提供 seat_code 或 qr_token 之一。
+         *     服务端校验座位码签名、有效期与座位一致，或校验签到设备二维码的类型、签名、有效期与预约所属区域一致（SRS 7.2.2）。
          *     幂等键 (booking_id, CHECK_IN, policy_version)。
          */
         post: operations["checkIn"];
@@ -475,8 +540,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * 申诉详情（未验证）
-         * @description 状态：未验证（契约未与实现联调）。仅本人或有权管理员可读；详情可返回事件发生时的 evidence。
+         * 申诉详情
+         * @description 学生仅可读取本人的申诉；管理员可读取申诉；运维无读取权限。详情包含事件发生时的计分事实与规则。
          */
         get: operations["getAppeal"];
         put?: never;
@@ -923,6 +988,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/simulations/window": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 查询可用于政策模拟的历史区间 */
+        get: operations["simulationWindow"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/simulations": {
         parameters: {
             query?: never;
@@ -934,12 +1016,14 @@ export interface paths {
         put?: never;
         /**
          * 发起政策模拟
-         * @description 当前已实现 KTH 30→60 离线演示路径：baseline=current、candidate_params.grace_period_minutes=60、
-         *     window=2025-05-05..2025-06-02 时返回预置 simulation_id=sim_demo_30_60 与 status=DONE；
-         *     当前仅支持当前政策宽限期 30 → 候选 60 的在线路径；该路径使用 simulation_history_log
-         *     中的 KTH 假日志重放，有数据时写入 DONE 报告，无数据时写入 FAILED 任务。
-         *     不支持的候选参数或宽限值返回 400。执行是同步的，成功受理返回 202、simulation_id 与轮询间隔。
-         *     模拟结果只写 simulation_report，不生效；生效只能走 activate（DESIGN 4.2）。
+         * @description 按所选历史窗口重放已记录的预约、状态事件与区域容量，比较当前生效政策（baseline=current）与叠加
+         *     candidate_params 后的候选政策。candidate_params 只提交要改的键，仅支持
+         *     grace_period_minutes（5..60）、away_timeout_minutes（5..60）、
+         *     max_booking_minutes.single（30..240）、max_booking_minutes.daily（60..720）；
+         *     至少一项须与当前生效政策不同，其他键、非整数或超范围返回 400 VALIDATION_FAILED。
+         *     窗口 from<to、最长 93 天，to 为右开边界且不得晚于 UTC 今日。所选窗口无预约历史时写入
+         *     FAILED 任务并在 data_notes 说明可操作原因。执行是同步的，受理返回 202、simulation_id
+         *     与轮询间隔；结果只写 simulation_report，不生效，生效只能走治理政策确认流程（DESIGN 4.2）。
          */
         post: operations["createSimulation"];
         delete?: never;
@@ -957,7 +1041,7 @@ export interface paths {
         };
         /**
          * 模拟结果
-         * @description direction_only=true 表示数据不足，只给方向不给数值；当前 demo 报告为 KTH 合成行为层的 MEDIUM 置信度场景。
+         * @description 读取模拟任务及结果。DONE 返回基线、候选与四个由历史重放计算出的指标；FAILED 的 data_notes 说明原因（如所选日期无预约记录）。direction_only 为兼容保留字段，新任务恒为 false；历史 DONE 报告仍可读取。
          */
         get: operations["getSimulation"];
         put?: never;
@@ -977,7 +1061,7 @@ export interface paths {
         };
         /**
          * 上线前后归因
-         * @description 只做上线前后对比，不做 DID 的平行趋势检验，结论标注为方向性（method=before_after, causal_claim=false）。当前实现读取已存 KTH 演示模拟报告的前后对比，不代表上线后实测； from/to 必须成对出现且 from < to，都不传时取该政策版本最新 DONE 报告。
+         * @description 只做上线前后对比，不做 DID 的平行趋势检验，结论标注为方向性（method=before_after, causal_claim=false）。当前实现读取已存模拟报告中的基线/候选对比，不代表上线后实测； from/to 必须成对出现且 from < to，都不传时取该政策版本最新 DONE 报告。
          */
         get: operations["attribution"];
         put?: never;
@@ -1148,7 +1232,7 @@ export interface components {
             suggested_slots?: components["schemas"]["Slot"][];
         };
         /** @enum {string} */
-        ErrorCode: "VALIDATION_FAILED" | "POLICY_PARAM_OUT_OF_RANGE" | "CONFIRMATION_REQUIRED" | "UNAUTHENTICATED" | "FORBIDDEN" | "NOT_FOUND" | "SEAT_TAKEN" | "WAITLIST_ALREADY_JOINED" | "BOOKING_STATE_CONFLICT" | "LAYOUT_CONFLICT" | "CHECK_IN_TOO_EARLY" | "IDEMPOTENCY_RESULT_UNAVAILABLE" | "RULE_VIOLATION" | "SEAT_CODE_INVALID" | "WAITLIST_FULL" | "APPEAL_ALREADY_OPEN" | "ACCOUNT_LOCKED" | "RATE_LIMITED" | "INTERNAL" | "SERVICE_UNAVAILABLE";
+        ErrorCode: "VALIDATION_FAILED" | "POLICY_PARAM_OUT_OF_RANGE" | "CONFIRMATION_REQUIRED" | "UNAUTHENTICATED" | "FORBIDDEN" | "NOT_FOUND" | "SEAT_TAKEN" | "WAITLIST_ALREADY_JOINED" | "BOOKING_STATE_CONFLICT" | "LAYOUT_CONFLICT" | "CHECK_IN_TOO_EARLY" | "IDEMPOTENCY_RESULT_UNAVAILABLE" | "RULE_VIOLATION" | "SEAT_CODE_INVALID" | "QR_TOKEN_INVALID" | "QR_TOKEN_EXPIRED" | "QR_TOKEN_ZONE_MISMATCH" | "WAITLIST_FULL" | "APPEAL_ALREADY_OPEN" | "ACCOUNT_LOCKED" | "RATE_LIMITED" | "INTERNAL" | "SERVICE_UNAVAILABLE";
         FieldError: {
             /** @example duration_minutes */
             field: string;
@@ -1188,6 +1272,38 @@ export interface components {
             expires_at: string;
             role: components["schemas"]["Role"];
             user: components["schemas"]["User"];
+        };
+        DeviceLoginRequest: {
+            /** @example terminal-zone-1 */
+            device_code: string;
+            /** Format: password */
+            secret: string;
+        };
+        DeviceSummary: {
+            /** @example dev_zone_1 */
+            id: string;
+            /** @example terminal-zone-1 */
+            device_code: string;
+            zone: components["schemas"]["ZoneRef"];
+        };
+        DeviceSession: {
+            device_token: string;
+            /**
+             * Format: date-time
+             * @example 2026-11-24T02:00:00+08:00
+             */
+            expires_at: string;
+            device: components["schemas"]["DeviceSummary"];
+        };
+        DeviceQrToken: {
+            qr_token: string;
+            /** Format: date-time */
+            issued_at: string;
+            /** Format: date-time */
+            expires_at: string;
+            /** @example 60 */
+            ttl_seconds: number;
+            zone: components["schemas"]["ZoneRef"];
         };
         MeResponse: {
             user: components["schemas"]["User"];
@@ -1393,6 +1509,29 @@ export interface components {
              */
             created_at: string;
             actions: components["schemas"]["BookingActions"];
+            /** @description 该预约在信用账本上的有效计分结果，按发生时间倒序；没有计分记录时为空数组。 冲正只追加账本条目，这里合并进原条目并标记 reversed=true，不单列冲正行； 该字段面向学生预约界面，不包含 policy_version。 */
+            credit_entries?: components["schemas"]["BookingCreditEntry"][];
+        };
+        /** @description 预约卡片展示的单条有效计分结果。id 为原始账本条目的标识；若发生申诉撤销， 同一 id 的 reversed=true，该条最终净分为 0，退回分值等于原始 delta 的绝对值。 */
+        BookingCreditEntry: {
+            /** @example cle_5531 */
+            id: string;
+            /** Format: date-time */
+            occurred_at: string;
+            reason_code: components["schemas"]["SettleReason"];
+            /**
+             * @description 原始记账分值（负数为扣分，正数为加分）；reversed=true 时该条最终净分为 0。
+             * @example -5
+             */
+            delta: number;
+            /** @example 超过宽限期未签到 */
+            description?: string;
+            /** @description 原条目是否已被冲正（例如申诉通过退分）；冲正行不单独出现在 credit_entries 中。 */
+            reversed: boolean;
+            /** @description 按服务端申诉规则该条目本身是否具备申诉资格；已冲正的条目为 false。已有申诉状态时界面按 appeal_status 展示并隐藏重复申诉入口。 */
+            appealable: boolean;
+            /** @description 该条目最近一次申诉的状态；没有申诉记录时为 null 或省略。 */
+            appeal_status?: components["schemas"]["AppealStatus"] | null;
         };
         BookingCreate: {
             /** @example st_17 */
@@ -1405,13 +1544,19 @@ export interface components {
             /** @example 120 */
             duration_minutes: number;
         };
+        /** @description seat_code 与 qr_token 必须且只能提供一个；同时提供或都不提供返回 400 VALIDATION_FAILED。 */
         CheckInRequest: {
             /**
              * @description 含签名与有效期的座位码，服务端校验签名、有效期与座位一致（SRS 7.2.2）。
              * @example eyJ...sig
              */
-            seat_code: string;
-        };
+            seat_code?: string;
+            /**
+             * @description 签到设备签发的短时区域二维码令牌；服务端校验类型、签名、有效期与预约所属区域一致（SRS 7.2.2）。
+             * @example SWQR1...
+             */
+            qr_token?: string;
+        } & (unknown | unknown);
         ForceReleaseRequest: {
             /** @example 设备维修 */
             reason: string;
@@ -1459,7 +1604,10 @@ export interface components {
             total: number;
         };
         CreditAccount: {
-            /** @example 92 */
+            /**
+             * @description clamp(100 + 最近180天账本分值合计, 0, 100)；原始加减分保留在只追加账本中。
+             * @example 92
+             */
             score: number;
             /**
              * @description 档位由政策的 credit_priority_tiers 推导；示例为普通档。
@@ -1486,7 +1634,10 @@ export interface components {
             reason_code: components["schemas"]["SettleReason"];
             /** @example -5 */
             delta: number;
-            /** @example 87 */
+            /**
+             * @description 该条目发生时最近180天账本分值合计加100，限制在0至100；同一时刻按条目ID排序。
+             * @example 87
+             */
             score_after: number;
             booking_id?: string | null;
             /** @example 12 */
@@ -1670,8 +1821,44 @@ export interface components {
             size: number;
             total: number;
         };
+        /** @description 草稿只提交要修改的单次/单日上限，未提交的项继承当前生效版本。 */
+        BookingLimitsDraft: {
+            /**
+             * @description 单次预约时长上限（分钟）。
+             * @example 90
+             */
+            single?: number;
+            /**
+             * @description 当日累计时长上限（分钟）。
+             * @example 300
+             */
+            daily?: number;
+        };
+        /** @description 草稿至少提交一项参数，其余键（含未给出的上限项）继承当前生效版本。 */
+        PolicyDraftParams: {
+            /** @example 20 */
+            grace_period_minutes?: number;
+            /** @example 30 */
+            away_timeout_minutes?: number;
+            max_booking_minutes?: components["schemas"]["BookingLimitsDraft"];
+            /** @example 60 */
+            credit_threshold?: number;
+            /** @example 0.05 */
+            oversell_ratio_max?: number;
+            /** @example 20 */
+            waitlist_capacity_per_slot?: number;
+            /** @example 10 */
+            waitlist_confirm_timeout_minutes?: number;
+            credit_priority_tiers?: components["schemas"]["CreditPriorityTier"][];
+            /** @example 120 */
+            peak_rotation_interval_minutes?: number;
+            /** @description 计分规则整数分值，以 GET /credit/rules 的 code 为白名单；未提交的规则值继承当前生效版本。草稿不改变生效规则。 */
+            credit_rule_deltas?: {
+                [key: string]: number;
+            };
+        };
         PolicyDraftRequest: {
-            params: components["schemas"]["PolicyParams"];
+            params: components["schemas"]["PolicyDraftParams"];
             reason: string;
         };
         PolicyDraftResponse: {
@@ -1691,7 +1878,10 @@ export interface components {
             effective_at: string;
         };
         Metric: {
-            /** @enum {string} */
+            /**
+             * @description floor_imbalance 保留兼容字段名，表示区域利用率最高值与最低值之差（0–1）。
+             * @enum {string}
+             */
             key: "effective_utilization" | "waste_seat_minutes" | "find_seat_failure_rate" | "floor_imbalance";
             /** @example 0.712 */
             value: number;
@@ -1727,6 +1917,10 @@ export interface components {
                 to?: string;
             };
             group_by: string;
+            /** @description 列键到中文显示名（含单位）的映射，页面和导出共用。 */
+            column_labels?: {
+                [key: string]: string;
+            };
             rows: components["schemas"]["ReportRow"][];
         };
         ZoneCreateRequest: {
@@ -1826,17 +2020,37 @@ export interface components {
             to: string;
             reason: string;
         };
+        /** @description 仅提交要覆盖当前生效政策的参数；四项之外的键会被拒绝。至少一项须产生实际变化。 */
+        SimulationCandidateParams: {
+            /** @description 候选签到宽限期（分钟），默认当前生效值。 */
+            grace_period_minutes?: number;
+            /** @description 候选暂离超时（分钟），默认当前生效值。 */
+            away_timeout_minutes?: number;
+            /** @description 候选预约时长上限，可只提交 single 或 daily；未提交的键继承当前生效值。 */
+            max_booking_minutes?: {
+                /** @description 单次预约时长上限（分钟）。 */
+                single?: number;
+                /** @description 当日累计预约时长上限（分钟）。 */
+                daily?: number;
+            };
+        };
         SimulationCreateRequest: {
-            candidate_params: components["schemas"]["PolicyParams"];
+            candidate_params: components["schemas"]["SimulationCandidateParams"];
             /**
              * @example current
              * @enum {string}
              */
             baseline: "current";
             window: {
-                /** Format: date */
+                /**
+                 * Format: date
+                 * @description 起始日（UTC，含）。
+                 */
                 from: string;
-                /** Format: date */
+                /**
+                 * Format: date
+                 * @description 结束日（UTC，不含）；必须晚于 from、不晚于 UTC 今日，间隔最长 93 天。
+                 */
                 to: string;
             };
         };
@@ -1850,15 +2064,19 @@ export interface components {
             poll_after_seconds: number;
         };
         SimulationResultRow: {
-            /** @enum {string} */
-            key: "effective_utilization" | "waste_seat_minutes" | "find_seat_failure_rate" | "reject_rate";
+            /**
+             * @description effective_utilization 为实际在座分钟占区域容量分钟（启用座位数 × 开放分钟 × 窗口天数）的比例；
+             *     waste_seat_minutes 为容量分钟减实际在座分钟；missed_check_in_rate 为通过时长限值但未在宽限期内
+             *     签到的预约占比；rejected_booking_rate 为因单次或当日时长限值被拒的预约占比。
+             * @enum {string}
+             */
+            key: "effective_utilization" | "waste_seat_minutes" | "missed_check_in_rate" | "rejected_booking_rate";
             baseline: number;
             candidate: number;
+            /** @description candidate - baseline，四舍五入到 6 位小数。 */
             delta: number;
             /** @enum {string} */
-            unit?: "ratio" | "seat_minutes";
-            /** @enum {string} */
-            confidence?: "HIGH" | "MEDIUM" | "LOW";
+            unit: "ratio" | "seat_minutes";
         };
         Simulation: {
             simulation_id: string;
@@ -1878,8 +2096,9 @@ export interface components {
                 weeks?: number;
             };
             results: components["schemas"]["SimulationResultRow"][];
-            /** @description true 表示数据不足，只给方向不给数值（UC-14）。 */
+            /** @description 兼容保留字段，新任务恒为 false；数据不足时任务为 FAILED 而非隐藏数值。 */
             direction_only?: boolean;
+            /** @description 窗口内有预约记录的 UTC 日期占窗口天数比例（0..1）。 */
             coverage?: number;
             data_notes?: string[];
             model_version?: string | null;
@@ -1974,10 +2193,12 @@ export interface components {
             };
             status: components["schemas"]["ModelStatus"];
             metrics: components["schemas"]["ModelMetrics"];
-            /** @description 服务端发布判定。DAILY_DEMAND 必须含 g1；OCCUPANCY 和 FIND_SEAT 必须含 g2、g3。缺失或任一 FAIL 均不可发布；metrics.baseline=true 的 persistence 对比版本可按基线验收策略切换，但只用于对照，查询/批处理仍按 gates 降级。metrics.assumption_only=true 的 mock 版本只能用于 B1/B2/D3 内部计算，不能生成用户可见的正式数字。 */
+            /** @description 统一发布判定。DAILY_DEMAND 必须含 g1；OCCUPANCY 和 FIND_SEAT 必须含 g2、g3；STAY_DURATION、NO_SHOW、WASTE 必须含 contract（工件输入输出契约检查）。缺失或任一 FAIL 均不可发布。名称、mock、assumption_only 和 baseline 元数据不改变校验、激活、推理或查询路径。 */
             gates: {
                 [key: string]: "PASS" | "FAIL";
             };
+            /** @description 该族最近实际生效过、当前校验与工件均可用的回退版本。 */
+            previous_stable?: boolean;
             /** @description 由服务端按 gates 计算；persistence 对比版本即使可切换，gates 失败时仍为 false，查询不返回数字。 */
             release_eligible?: boolean;
         };
@@ -2324,6 +2545,82 @@ export interface operations {
             401: components["responses"]["Unauthenticated"];
         };
     };
+    deviceLogin: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeviceLoginRequest"];
+            };
+        };
+        responses: {
+            /** @description 设备登录成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeviceSession"];
+                };
+            };
+            /** @description 设备代码或密钥缺失（VALIDATION_FAILED） */
+            400: components["responses"]["BadRequest"];
+            /** @description 设备代码或密钥错误，或设备已停用（UNAUTHENTICATED） */
+            401: components["responses"]["Unauthenticated"];
+            /** @description 设备连续登录失败被锁定（ACCOUNT_LOCKED） */
+            423: components["responses"]["AccountLocked"];
+            /** @description 触发限流（RATE_LIMITED） */
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    deviceLogout: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已登出 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 设备令牌缺失、过期、无效或设备已停用（UNAUTHENTICATED） */
+            401: components["responses"]["Unauthenticated"];
+        };
+    };
+    issueDeviceQrToken: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 签到二维码令牌 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeviceQrToken"];
+                };
+            };
+            /** @description 设备令牌缺失、过期、无效、设备已停用或携带了用户会话（UNAUTHENTICATED） */
+            401: components["responses"]["Unauthenticated"];
+            /** @description 触发限流（RATE_LIMITED） */
+            429: components["responses"]["RateLimited"];
+        };
+    };
     listZones: {
         parameters: {
             query?: {
@@ -2664,7 +2961,7 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             /** @description 资源不存在（NOT_FOUND） */
             404: components["responses"]["NotFound"];
-            /** @description 尚未到预约开始时间（CHECK_IN_TOO_EARLY）、当前状态不允许该迁移（BOOKING_STATE_CONFLICT）、座位码无效（SEAT_CODE_INVALID）或历史首次结果不可恢复（IDEMPOTENCY_RESULT_UNAVAILABLE） */
+            /** @description 尚未到预约开始时间（CHECK_IN_TOO_EARLY）、当前状态不允许该迁移（BOOKING_STATE_CONFLICT）、座位码无效（SEAT_CODE_INVALID）、二维码无效（QR_TOKEN_INVALID）、二维码已过期（QR_TOKEN_EXPIRED）、二维码不属于预约区域（QR_TOKEN_ZONE_MISMATCH）或历史首次结果不可恢复（IDEMPOTENCY_RESULT_UNAVAILABLE） */
             409: components["responses"]["BookingConflict"];
             /** @description 触发限流（RATE_LIMITED） */
             429: components["responses"]["RateLimited"];
@@ -3950,6 +4247,32 @@ export interface operations {
             };
         };
     };
+    simulationWindow: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 可用历史范围；to 为开区间终点，无历史时两个日期均为 null。 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** Format: date */
+                        from: string | null;
+                        /** Format: date */
+                        to: string | null;
+                    };
+                };
+            };
+            403: components["responses"]["Forbidden"];
+        };
+    };
     createSimulation: {
         parameters: {
             query?: never;
@@ -3963,7 +4286,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description 已受理 */
+            /** @description 已受理（同步完成时 status 为 DONE 或 FAILED） */
             202: {
                 headers: {
                     Location?: string;

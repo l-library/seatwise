@@ -336,14 +336,10 @@ public class PredictionQueryService {
     private static String reason(Map<String, Object> candidate, Map<String, Object> current) {
         if (candidate.get("probability") instanceof Number candidateProbability
                 && current != null && current.get("probability") instanceof Number currentProbability) {
-            return "同模型同时段预测概率 " + Math.round(candidateProbability.doubleValue() * 100)
-                    + "% 高于当前区域的 " + Math.round(currentProbability.doubleValue() * 100) + "%";
+            return "预计找座机会" + Math.round(candidateProbability.doubleValue() * 100)
+                    + "%，当前区域" + Math.round(currentProbability.doubleValue() * 100) + "%";
         }
-        if (current != null) {
-            return "同模型同时段分档 " + candidate.get("band") + "（当前区域 "
-                    + current.get("band") + "）";
-        }
-        return "同模型同时段预测可用性排名靠前";
+        return "这个时段可考虑这个区域";
     }
 
     private static double round(double value) {

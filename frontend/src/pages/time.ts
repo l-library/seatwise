@@ -1,5 +1,13 @@
+export function shiftDate(value: string, days: number) {
+  return new Date(Date.parse(`${value}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10)
+}
+
 export function shanghaiToday() {
   return new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai', dateStyle: 'short' }).format(new Date())
+}
+
+export function utcToday() {
+  return new Date().toISOString().slice(0, 10)
 }
 
 export function displayDate(value: string) {
