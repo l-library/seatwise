@@ -4,6 +4,7 @@ import type { components } from '../../api/schema'
 import { authOptions } from '../../auth/session'
 import { useQuery } from '../requestState'
 import { displayClock, displayTime } from '../time'
+import LongHorizonForecast from './LongHorizonForecast'
 import { band, bandLabels, context, rankPredictions, ratio, readAlternatives, readPrediction, record, reliable, text, timestamp, type Prediction, type PredictionSearch } from './prediction'
 
 type Alternative = components['schemas']['Alternative']
@@ -124,6 +125,7 @@ export default function PredictionPanel({ search, zones, disabled, accept }: {
   const [ignored, setIgnored] = useState<number[]>([])
   const [forecastOpen, setForecastOpen] = useState(false)
   const [occupancyOpen, setOccupancyOpen] = useState(false)
+  const [weeklyOpen, setWeeklyOpen] = useState(false)
   const [rankingOpen, setRankingOpen] = useState(false)
   const load = useCallback(async (signal: AbortSignal) => readPrediction(
     await apiGet('/zones/{zone_id}/find-seat-probability', options(signal, search)), search,
@@ -158,5 +160,6 @@ export default function PredictionPanel({ search, zones, disabled, accept }: {
     <details onToggle={(event) => setRankingOpen(event.currentTarget.open)}><summary className="sw-link py-2">查看更可能有座的区域排序</summary>{rankingOpen && <RegionRanking key={revision} search={search} zones={zones} current={value} />}</details>
     <details onToggle={(event) => setForecastOpen(event.currentTarget.open)}><summary className="sw-link py-2">查看随后两小时找座预测</summary>{forecastOpen && <Forecast key={revision} search={search} />}</details>
     <details onToggle={(event) => setOccupancyOpen(event.currentTarget.open)}><summary className="sw-link py-2">查看区域占用趋势</summary>{occupancyOpen && <Occupancy key={revision} search={search} />}</details>
+    <details onToggle={(event) => setWeeklyOpen(event.currentTarget.open)}><summary className="sw-link py-2">查看一周找座预测</summary>{weeklyOpen && <LongHorizonForecast key={revision} zoneId={search.zoneId} />}</details>
   </section>
 }
