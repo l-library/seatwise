@@ -1,5 +1,6 @@
 package com.seatwise.prediction;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
@@ -7,7 +8,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-/** Builds the named B1/B2/D1/D2/D3 input heads from the exported feature contract. */
+/** Builds the named B1/B2/B3-7D/D1/D2/D3 input heads from the exported feature contract. */
 public final class PredictionFeatures {
 
     private static final int LOOKBACK = 24;
@@ -88,6 +89,60 @@ public final class PredictionFeatures {
         inputs.put("target_features", targetFeatures);
         inputs.put("zone_features", zoneFeatures);
         inputs.put("d1_path", d1Path.clone());
+        return inputs;
+    }
+
+    /**
+     * B3-7D takes 28 completed days plus seven known future day-feature rows.
+     * The ONNX artifact performs the seven-step rollout and returns ratio quantiles.
+     */
+    public Map<String, float[]> b3SevenDayInputs(List<Double> history, LocalDate anchorDate) {
+        if (history == null || history.size() != 28) {
+            throw new IllegalArgumentException("B3-7D requires exactly 28 historical days.");
+        }
+        if (anchorDate == null) {
+            throw new IllegalArgumentException("B3-7D requires an anchor date.");
+        }
+        float[] sequence = new float[28 * 13];
+        for (int index = 0; index < 28; index++) {
+            LocalDate date = anchorDate.minusDays(27 - index);
+            double[] calendarFeatures = calendar.features(date)
+                    .orElseThrow(() -> new IllegalStateException(
+                            "calendar unavailable for B3-7D history date " + date));
+            int offset = index * 13;
+            sequence[offset] = (float) Math.log1p(Math.max(0.0, history.get(index)));
+            sequence[offset + 1 + date.getDayOfWeek().getValue() - 1] = 1.0f;
+            sequence[offset + 8] = (float) calendarFeatures[0];
+            sequence[offset + 9] = (float) calendarFeatures[1];
+            sequence[offset + 10] = (float) calendarFeatures[2];
+            sequence[offset + 11] = (float) Math.sin(2 * Math.PI * date.getMonthValue() / 12.0);
+            sequence[offset + 12] = (float) Math.cos(2 * Math.PI * date.getMonthValue() / 12.0);
+        }
+        float[] targetFeatures = new float[7 * 14];
+        for (int horizon = 0; horizon < 7; horizon++) {
+            LocalDate date = anchorDate.plusDays(horizon + 1L);
+            double[] calendarFeatures = calendar.features(date)
+                    .orElseThrow(() -> new IllegalStateException(
+                            "calendar unavailable for B3-7D target date " + date));
+            int offset = horizon * 14;
+            targetFeatures[offset + date.getDayOfWeek().getValue() - 1] = 1.0f;
+            targetFeatures[offset + 7] = (float) calendarFeatures[0];
+            targetFeatures[offset + 8] = (float) calendarFeatures[1];
+            targetFeatures[offset + 9] = (float) calendarFeatures[2];
+            targetFeatures[offset + 10] =
+                    (float) Math.sin(2 * Math.PI * date.getMonthValue() / 12.0);
+            targetFeatures[offset + 11] =
+                    (float) Math.cos(2 * Math.PI * date.getMonthValue() / 12.0);
+            targetFeatures[offset + 12] =
+                    (float) Math.sin(2 * Math.PI * date.getDayOfYear() / 365.25);
+            targetFeatures[offset + 13] =
+                    (float) Math.cos(2 * Math.PI * date.getDayOfYear() / 365.25);
+        }
+        Map<String, float[]> inputs = new LinkedHashMap<>();
+        inputs.put("sequence", sequence);
+        inputs.put("target_features", targetFeatures);
+        inputs.put("timetable_context", new float[7]);
+        inputs.put("holiday_context", new float[2]);
         return inputs;
     }
 

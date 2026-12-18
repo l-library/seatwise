@@ -10,6 +10,7 @@ import { useQuery, useWrite } from './requestState'
 type Model = components['schemas']['ModelInfo']
 const families = {
   DAILY_DEMAND: '日需求',
+  DAILY_DEMAND_7D: '7天需求比例',
   OCCUPANCY: '区域占用',
   FIND_SEAT: '找座概率',
   STAY_DURATION: '停留时长',

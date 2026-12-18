@@ -463,6 +463,74 @@ paths:
           description: 资源不存在（NOT_FOUND）
       security:
         - bearerAuth: []
+  /zones/{zone_id}/long-horizon-forecast:
+    get:
+      summary: 长期占用与找座预测（代理）
+      deprecated: false
+      description: >-
+        未来 1～7 天、小时粒度的长期演示。用 B3-7D 单次 ONNX 推理得到相对过去 28 天
+        平均日需求的 7 天比例，再乘 KTH 过去 28 天同一时钟小时的占用基线；找座概率由当前 D2
+        代理映射。KTH 为演示基线数据，不是当前校园实测；结果不是重新校准的长期模型。
+      operationId: longHorizonForecast
+      tags:
+        - 2 找座与预测
+      parameters:
+        - name: zone_id
+          in: path
+          description: 区域 ID。
+          required: true
+          example: ''
+          schema:
+            type: string
+            example: Ångdomen
+        - name: from
+          in: query
+          description: 目标起始日期（含）；省略时使用最新日需求数据的次日。
+          required: false
+          example: ''
+          schema:
+            type: string
+            format: date
+            example: '2025-06-03'
+        - name: days
+          in: query
+          description: 预测天数，1～7。
+          required: false
+          example: ''
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 7
+            default: 7
+        - name: granularity
+          in: query
+          description: 当前仅支持 hour。
+          required: false
+          example: ''
+          schema:
+            type: string
+            enum:
+              - hour
+            default: hour
+      responses:
+        '200':
+          description: 长期代理预测；数据或模型不可用时 available=false 且不返回序列。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LongHorizonForecast'
+          headers: {}
+        '400':
+          $ref: '#/components/responses/BadRequest'
+          description: 参数格式错误（VALIDATION_FAILED）
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+          description: 无令牌或令牌过期（UNAUTHENTICATED）
+        '404':
+          $ref: '#/components/responses/NotFound'
+          description: 区域不存在（NOT_FOUND）
+      security:
+        - bearerAuth: []
   /bookings:
     get:
       summary: 我的预约列表
@@ -3268,6 +3336,158 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/TimelinePoint'
+    LongHorizonDemandRatio:
+      type: object
+      required:
+        - target_date
+        - p50_ratio
+        - p90_ratio
+      properties:
+        target_date:
+          type: string
+          format: date
+        p50_ratio:
+          type: number
+          description: B3 预测 P50 日需求 / 锚点前 28 天平均日需求。
+        p90_ratio:
+          type: number
+          description: B3 预测 P90 日需求 / 锚点前 28 天平均日需求。
+    LongHorizonPoint:
+      type: object
+      required:
+        - slot_start
+        - hour
+        - p50
+        - p90
+        - find_seat_probability
+        - band
+        - baseline_p50
+        - baseline_p90
+        - baseline_capacity
+      properties:
+        slot_start:
+          type: string
+          format: date-time
+        hour:
+          type: integer
+          minimum: 0
+          maximum: 23
+        p50:
+          type: number
+          minimum: 0
+          maximum: 1
+          description: KTH 基线 P50 × B3 P50 比例，限制在 [0,1]。
+        p90:
+          type: number
+          minimum: 0
+          maximum: 1
+          description: KTH 基线 P90 × B3 P90 比例，限制在 [0,1]。
+        find_seat_probability:
+          type: number
+          minimum: 0
+          maximum: 1
+          description: 当前 D2 对长期占用 P50/P90 的代理映射，不是长期重训结果。
+        band:
+          $ref: '#/components/schemas/Band'
+        baseline_p50:
+          type: number
+          minimum: 0
+          maximum: 1
+        baseline_p90:
+          type: number
+          minimum: 0
+          maximum: 1
+        baseline_capacity:
+          type: number
+          minimum: 0
+    LongHorizonForecast:
+      type: object
+      description: >-
+        长期 v1 代理结果。B3 比例与 KTH 基线来自不同数据集/日期窗口，只能作为
+        ratio transfer 系统设计演示；不是实际校园长期预测精度或因果结论。
+      required:
+        - zone
+        - available
+        - horizon_days
+        - granularity
+        - proxy_metric
+        - baseline_source
+        - method
+        - demand_ratios
+        - series
+      properties:
+        zone:
+          $ref: '#/components/schemas/ZoneRef'
+        available:
+          type: boolean
+        horizon_days:
+          type: integer
+          minimum: 1
+          maximum: 7
+        granularity:
+          type: string
+          enum:
+            - hour
+        proxy_metric:
+          type: boolean
+          description: 本路径始终为 true，界面必须标「代理 / 估算」。
+        baseline_source:
+          type: string
+          example: KTH_FAKE
+        method:
+          type: string
+          example: b3_ratio_transfer_kth_baseline
+        insufficient_reason:
+          allOf:
+            - $ref: '#/components/schemas/InsufficientReason'
+          nullable: true
+        requested_from:
+          type: string
+          format: date
+          nullable: true
+        anchor_date:
+          type: string
+          format: date
+          nullable: true
+        anchor_mean_demand:
+          type: number
+          minimum: 0
+          nullable: true
+          description: 锚点前 28 天实际平均日需求；B3-7D 的比例分母在 ONNX 内固定使用它。
+        target_start:
+          type: string
+          format: date
+          nullable: true
+        feature_as_of:
+          type: string
+          format: date-time
+          nullable: true
+        coverage:
+          type: number
+          minimum: 0
+          maximum: 1
+        demand_model_version:
+          type: string
+          nullable: true
+        find_seat_model_version:
+          type: string
+          nullable: true
+        model_version:
+          type: string
+          nullable: true
+          description: 当前生效的 B3-7D 版本（如 b3-7d-2026w51）。
+        demand_ratios:
+          type: array
+          items:
+            $ref: '#/components/schemas/LongHorizonDemandRatio'
+        series:
+          type: array
+          items:
+            $ref: '#/components/schemas/LongHorizonPoint'
+        data_notes:
+          type: array
+          items:
+            type: string
     BookingState:
       type: string
       description: 六状态（SRS 5.6）。
@@ -4653,6 +4873,7 @@ components:
       type: string
       enum:
         - DAILY_DEMAND
+        - DAILY_DEMAND_7D
         - OCCUPANCY
         - FIND_SEAT
         - STAY_DURATION
@@ -4660,7 +4881,7 @@ components:
         - WASTE
     ModelMetrics:
       type: object
-      description: 缺失指标不填零。日需求 MAE 单位为人次，占用 MAE 为比例，找座 MAE 为概率误差；不同族不可混比。
+      description: 缺失指标不填零。原日需求 MAE 单位为人次，B3-7D 的 MAE 单位是比例且分母为过去 28 天均值；占用 MAE 为比例，找座 MAE 为概率误差；不同族不可混比。
       additionalProperties: true
       properties:
         baseline:
@@ -4719,7 +4940,7 @@ components:
           $ref: '#/components/schemas/ModelMetrics'
         gates:
           type: object
-          description: 统一发布判定。DAILY_DEMAND 必须含 g1；OCCUPANCY 和 FIND_SEAT 必须含 g2、g3；STAY_DURATION、NO_SHOW、WASTE 必须含 contract（工件输入输出契约检查）。缺失或任一 FAIL 均不可发布。名称、mock、assumption_only 和 baseline 元数据不改变校验、激活、推理或查询路径。
+          description: 统一发布判定。DAILY_DEMAND 与 DAILY_DEMAND_7D 必须含 g1；OCCUPANCY 和 FIND_SEAT 必须含 g2、g3；STAY_DURATION、NO_SHOW、WASTE 必须含 contract（工件输入输出契约检查）。缺失或任一 FAIL 均不可发布。名称、mock、assumption_only 和 baseline 元数据不改变校验、激活、推理或查询路径。
           additionalProperties:
             type: string
             enum:

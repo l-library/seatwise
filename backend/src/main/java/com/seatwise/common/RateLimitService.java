@@ -10,6 +10,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.ConcurrencyFailureException;
 import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -23,8 +24,8 @@ import org.springframework.transaction.support.TransactionTemplate;
  * <p>窗口按 Unix epoch 对齐 60 秒。每个请求的两个桶 upsert、命中读取与判定在同一个
  * {@code REQUIRES_NEW} 事务内按 user→ip 固定顺序完成，MySQL 行锁保证跨进程原子。
  * 未认证请求没有可信 userId，只计 IP 桶。计数事务独立提交，所以业务失败、重试与 429 本身都计数；
- * 过期桶在计数事务提交后每次请求都 best-effort 清理一批，清理使用 {@code READ_COMMITTED}
- * 只锁实际过期记录，避免范围扫描锁住活跃桶与计数互锁。
+ * 并发首插偶发的 InnoDB 死锁最多重试 3 次；过期桶在计数事务提交后每次请求都 best-effort
+ * 清理一批，清理使用 {@code READ_COMMITTED} 只锁实际过期记录，避免范围扫描锁住活跃桶与计数互锁。
  */
 @Service
 public class RateLimitService {
@@ -32,6 +33,7 @@ public class RateLimitService {
     public static final int LIMIT_PER_WINDOW = 10;
     public static final long WINDOW_SECONDS = 60;
     private static final int CLEANUP_BATCH = 2000;
+    private static final int MAX_DEADLOCK_ATTEMPTS = 3;
     private static final Logger log = LoggerFactory.getLogger(RateLimitService.class);
 
     public record Decision(boolean allowed, long retryAfterSeconds) {
@@ -54,6 +56,7 @@ public class RateLimitService {
         this.jdbc = jdbc;
         this.transaction = new TransactionTemplate(transactionManager);
         this.transaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        this.transaction.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
         this.cleanupTransaction = new TransactionTemplate(transactionManager);
         this.cleanupTransaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
         this.cleanupTransaction.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
@@ -82,15 +85,28 @@ public class RateLimitService {
         long expiresAt = windowStart + WINDOW_SECONDS;
         long retryAfterSeconds = expiresAt - epochSecond;
 
-        Decision decision = transaction.execute(status -> {
-            int userHits = 0;
-            if (userId != null) {
-                userHits = recordHit(bucketKey("user", userId), windowStart, expiresAt);
+        Decision decision;
+        for (int attempt = 1; ; attempt++) {
+            try {
+                decision = transaction.execute(status -> {
+                    int userHits = 0;
+                    if (userId != null) {
+                        userHits = recordHit(bucketKey("user", userId), windowStart, expiresAt);
+                    }
+                    int ipHits = recordHit(
+                            bucketKey(ipDimension, remoteAddress), windowStart, expiresAt);
+                    boolean allowed = (userId == null || userHits <= limit) && ipHits <= limit;
+                    return new Decision(allowed, retryAfterSeconds);
+                });
+                break;
+            } catch (ConcurrencyFailureException exception) {
+                if (attempt >= MAX_DEADLOCK_ATTEMPTS) {
+                    throw exception;
+                }
+                log.warn("rate limit deadlock, retrying attempt {}/{}",
+                        attempt, MAX_DEADLOCK_ATTEMPTS);
             }
-            int ipHits = recordHit(bucketKey(ipDimension, remoteAddress), windowStart, expiresAt);
-            boolean allowed = (userId == null || userHits <= limit) && ipHits <= limit;
-            return new Decision(allowed, retryAfterSeconds);
-        });
+        }
         if (decision == null) {
             throw new IllegalStateException("rate limit decision missing");
         }

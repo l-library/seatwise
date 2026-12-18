@@ -24,10 +24,30 @@ uv run python main.py --task train      # passing gates -> ONNX + feature_contra
 uv run python export_mock_models.py     # regenerate B1/B2/B3/D1/D2/D3 mock ONNX
 uv run python export_mock_models.py --publish   # add all six mocks to a new release
 uv run python kth_grace_simulation.py   # offline KTH 30->60 demo simulation report
+uv run python experiments/b3_7d_quantile_data.py   # B3-7D 7-day ratio dataset
+uv run python experiments/train_export_b3_7d.py   # B3-7D ONNX + metrics
 uv run pytest -q
 ```
 
 Defaults: `--data-dir ml/data`, `--output-dir ml/artifacts`.
+
+## Long-horizon v1 demo inputs
+
+The long-horizon API calls `b3-demand-7d-2026w51.onnx` once. The ONNX itself
+performs the seven-day rollout and returns P50/P90 demand ratios relative to the
+preceding 28-day mean; the backend does not loop over B3. For a local demo, seed
+the KTH baseline and the 28-day B3 demand background after starting MySQL:
+
+```bash
+cd ml
+uv run python ../scripts/seed-kth-simulation-log.py --from 2025-05-05 --to 2025-06-02
+uv run python ../scripts/seed-daily-demand-history.py
+```
+
+The second script remaps 28 days of HKUST daily demand onto the KTH dates. That
+is an explicit cross-dataset ratio-transfer demo, not observed demand for those
+dates. The backend endpoint and its proxy labels are documented in
+`docs/API.md` and `docs/evidence/long-horizon.md`.
 
 ## Raw data and CI
 
@@ -52,7 +72,7 @@ sampling completeness. Current measured coverage is ~96.5%.
 ## Artifacts
 
 `ml/artifacts/` tracks the active immutable release under `releases/<release-id>/`
-(six candidate/persistence ONNX files, six mock ONNX files, `feature_contract.json`,
+(seven candidate/persistence ONNX files, six mock ONNX files, `feature_contract.json`,
 `backtest.json`), the `CURRENT_RELEASE` pointer, the contract template
 `feature_contract.json`, the latest evaluation `backtest.json`, `quality.json`,
 and `b1_b2_assumptions.json`. Raw data is ignored; artifacts are small and are
@@ -62,9 +82,15 @@ The current active versions are the tuned candidates:
 
 ```text
 b3-2026w51
+b3-7d-2026w51
 d1-2026w51
 d2-2026w51
 ```
+
+`b3-2026w51` remains the legacy one-day `DAILY_DEMAND` active version;
+`b3-7d-2026w51` is the active `DAILY_DEMAND_7D` version used by the long-horizon
+endpoint. B3-7D outputs `[batch, 7, 2]` ratios and does not have a persistence
+artifact.
 
 The B1/B2/D3 families currently point at mock versions:
 
@@ -116,7 +142,7 @@ waste.
 The official `main.py` tasks now use the 2026w51 pipeline:
 
 - `quality` runs the six data-quality gates;
-- `train` trains in a temporary directory, evaluates all gates, and publishes the six
+- `train` trains in a temporary directory, evaluates all gates, and publishes the seven
   candidate/persistence ONNX files, preserves the six mock ONNX files, and publishes
   `feature_contract.json` and `backtest.json` only when every model passes; a failed
   gate leaves the old artifacts untouched;

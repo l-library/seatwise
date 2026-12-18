@@ -188,6 +188,31 @@ cd frontend && pnpm lint && pnpm test && pnpm build
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\accept-week4.ps1
 ```
 
+## 第五周增量：B3 7 天比例与长期占用 v1（演示）
+
+### 任务
+
+- 后端 / AI 与数据：训练/导出 `b3-7d-2026w51.onnx`（V29 注册独立 `DAILY_DEMAND_7D` 族），模型内 7 步自回归 rollout，一次输出相对锚点前 28 天平均日需求的 P50/P90 比例（[batch,7,2]）；后端只调用一次，不再逐日递归。
+- 新增 `daily_demand_history`（V28）和种子脚本；KTH 基线继续使用已种子化的 `simulation_history_log`。两套数据的日期没有真实重叠，按同一时钟小时做 ratio transfer，固定标注代理。
+- 新增 `GET /zones/{zone_id}/long-horizon-forecast?from=...&days=7&granularity=hour`：KTH 28 天同一时钟小时的平均/P90 占用 × B3-7D 比例，得到长期占用 P50/P90，再用当前 D2 做代理找座概率。
+- 路径在请求时计算，只读输入与模型，不改 D1/D2 2 小时路径，不新增写入表；预测关闭、模型门禁失败、数据缺失或覆盖不足均返回 `available=false`。
+- 本轮只补必要的模型族标签和生成类型；前端后续 PR 把相关 mock 数据扩到 28 天并展示代理说明。
+
+### 退出准则
+
+- 7 天、24 小时的长期序列可用；每个概率带 slot、band、feature_as_of、模型版本、coverage 与代理标记。
+- 无日需求、KTH 基线覆盖不足或预测开关关闭时，接口不返回数字。
+- 聚焦 B3 比例与 KTH 基线相乘的系统链条，不用演示结果宣称真实长期精度。
+
+### 验收命令
+
+```bash
+cd backend && ./mvnw checkstyle:check && ./mvnw test -Dtest=LongHorizonForecastHttpTest
+cd frontend && pnpm check:api
+cd ml && uv run python ../scripts/seed-kth-simulation-log.py --from 2025-05-05 --to 2025-06-02
+cd ml && uv run python ../scripts/seed-daily-demand-history.py
+```
+
 ## 排期里的取舍
 
 四周装不下十一周的东西，下面这些明确不进排期，免得中途临时插入：

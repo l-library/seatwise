@@ -253,6 +253,13 @@ CREATE TABLE simulation_history_log (
     source VARCHAR(32) NOT NULL
 );
 
+CREATE TABLE daily_demand_history (
+    demand_date DATE PRIMARY KEY,
+    demand DOUBLE NOT NULL,
+    source VARCHAR(32) NOT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
 CREATE TABLE zone_slot_metrics (
     zone_id VARCHAR(32) NOT NULL,
     slot_start TIMESTAMP NOT NULL,
@@ -289,6 +296,9 @@ VALUES
     ('b3-2026w51', 'DAILY_DEMAND', 'ACTIVE', DATE '2014-02-01', DATE '2018-08-31',
      '{"p50_mae":336.7433,"persistence_mae":834.9571,"relative_gain":0.596694,"coverage":0.9648}',
      '{"g1":"PASS"}', 'b3-demand-2026w51.onnx'),
+    ('b3-7d-2026w51', 'DAILY_DEMAND_7D', 'ACTIVE', DATE '2014-02-01', DATE '2018-08-31',
+     '{"p50_mae_ratio":0.296707,"persistence_mae_ratio":0.524968,"relative_gain":0.400296,"relative_gain_weekly":0.192068,"p50_coverage":0.671477,"p90_coverage":0.925445}',
+     '{"g1":"PASS"}', 'b3-demand-7d-2026w51.onnx'),
     ('b3-2026w51-persistence', 'DAILY_DEMAND', 'CANDIDATE', DATE '2014-02-01', DATE '2018-08-31',
      '{"p50_mae":834.9571,"persistence_mae":834.9571,"relative_gain":0.0,"baseline":true}',
      '{"g1":"FAIL"}', 'b3-demand-persistence.onnx'),
