@@ -4,6 +4,56 @@
  */
 
 export interface paths {
+    "/admin/users": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 用户列表
+         * @description 仅管理员可访问，按账号、ID 排序；不返回密码摘要或预约明细。
+         */
+        get: operations["listManagedUsers"];
+        put?: never;
+        /**
+         * 创建学生账号
+         * @description 仅管理员可创建，角色固定 STUDENT，默认启用；初始密码由管理员手动设置。
+         *     账号去除首尾空格后须为 1–64 位 ASCII 字母、数字、点、下划线或连字符，大小写不敏感且唯一。
+         *     展示名去除首尾空格后为 1–100 字符；密码为 12–200 字符且不能全为空白。
+         *     幂等业务键为用户 ID，操作 CREATE_USER，版本为本次 Idempotency-Key；同键重试返回首次快照。
+         */
+        post: operations["createStudentUser"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/users/{user_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * 启用或停用账号
+         * @description 仅管理员可操作，enabled 与操作理由必填。禁止停用自己及最后一个启用的管理员。
+         *     停用立即撤销全部用户会话并禁止登录；启用不恢复旧会话，也不清除登录失败锁定。
+         *     不取消预约或候补，不改动信用账本。重复设置相同状态无额外审计副作用。
+         *     幂等业务键为用户 ID，操作 SET_USER_ENABLED，版本为本次 Idempotency-Key；同键重试返回首次快照。
+         */
+        patch: operations["setUserEnabled"];
+        trace?: never;
+    };
     "/auth/login": {
         parameters: {
             query?: never;
@@ -18,6 +68,7 @@ export interface paths {
          * @description 本地账号密码登录，签发 8 小时不透明令牌；令牌只存哈希，登出即失效。
          *     IdentityProviderPort 后续可替换为 CAS/OAuth（DESIGN 7.4）。
          *     限流 5 次/分钟/IP，连续失败 5 次锁 15 分钟（SRS 7.2.1）。
+         *     停用账号与错误凭据统一返回 401 UNAUTHENTICATED，不签发会话。
          */
         post: operations["login"];
         delete?: never;
@@ -1276,6 +1327,30 @@ export interface components {
             display_name: string;
             /** @example 92 */
             credit_score: number;
+        };
+        ManagedUser: {
+            id: string;
+            username: string;
+            display_name: string;
+            role: components["schemas"]["Role"];
+            enabled: boolean;
+        };
+        ManagedUserPage: {
+            items: components["schemas"]["ManagedUser"][];
+            page: number;
+            size: number;
+            /** Format: int64 */
+            total: number;
+        };
+        StudentUserCreate: {
+            username: string;
+            display_name: string;
+            /** Format: password */
+            password: string;
+        };
+        UserEnabledPatch: {
+            enabled: boolean;
+            reason: string;
         };
         LoginRequest: {
             /** @example u2023011 */
@@ -2547,6 +2622,99 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    listManagedUsers: {
+        parameters: {
+            query?: {
+                /** @description 页码，从 0 开始。 */
+                page?: components["parameters"]["Page"];
+                /** @description 每页条数，上限 100。 */
+                size?: components["parameters"]["Size"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 用户分页 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ManagedUserPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    createStudentUser: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端重试去重用的 UUID v7；同 key 必须匹配首次 actor/op/资源/实质 body 指纹（API.md 1.6）。 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StudentUserCreate"];
+            };
+        };
+        responses: {
+            /** @description 已创建学生账号 */
+            201: {
+                headers: {
+                    "Idempotent-Replay": components["headers"]["IdempotentReplay"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ManagedUser"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    setUserEnabled: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端重试去重用的 UUID v7；同 key 必须匹配首次 actor/op/资源/实质 body 指纹（API.md 1.6）。 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UserEnabledPatch"];
+            };
+        };
+        responses: {
+            /** @description 账号状态 */
+            200: {
+                headers: {
+                    "Idempotent-Replay": components["headers"]["IdempotentReplay"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ManagedUser"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
     login: {
         parameters: {
             query?: never;

@@ -1,4 +1,4 @@
-import { CalendarDays, ChartNoAxesCombined, CircleHelp, Gavel, LayoutGrid, LogOut, Search, ShieldCheck, SlidersHorizontal } from 'lucide-react'
+import { CalendarDays, ChartNoAxesCombined, CircleHelp, Gavel, LayoutGrid, LogOut, Search, ShieldCheck, SlidersHorizontal, Users } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { NavLink } from 'react-router'
 import { apiPost } from '../api/client'
@@ -16,6 +16,7 @@ const navIcons = {
   '/ops': SlidersHorizontal,
   '/ops/controls': ShieldCheck,
   '/admin/appeals': Gavel,
+  '/admin/users': Users,
 }
 
 export default function PageFrame({ title, links = [], children }: {
