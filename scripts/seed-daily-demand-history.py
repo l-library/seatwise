@@ -5,6 +5,10 @@ The KTH table is expected to be seeded first:
   ml/.venv/bin/python scripts/seed-kth-simulation-log.py \
       --from 2025-05-05 --to 2025-06-02
 
+Use --project/--env-file for the isolated demo:
+  ml/.venv/bin/python scripts/seed-daily-demand-history.py \
+      --project seatwise-demo --env-file .env.demo
+
 The script takes 28 consecutive HKUST daily totals and remaps them onto the
 28 days ending at the latest KTH date. This is a cross-dataset demo mapping,
 not an observed campus history for those dates.
@@ -21,6 +25,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 ENV_FILE = ROOT / ".env"
+PROJECT: str | None = None
 HKUST_DIR = ROOT / "ml/data/dataverse_files"
 KTH_SOURCE = "KTH_FAKE"
 DEMAND_SOURCE = "HKUST_DEMAND_REMAPPED"
@@ -49,7 +54,10 @@ def load_env() -> dict[str, str]:
 
 def mysql(sql: str, password: str) -> str:
     result = subprocess.run(
-        ["docker", "compose", "exec", "-T", "-e", "MYSQL_PWD", "mysql", "mysql",
+        ["docker", "compose", "-f", str(ROOT / "compose.yaml"),
+         *(["-p", PROJECT] if PROJECT else []),
+         "--env-file", str(ENV_FILE),
+         "exec", "-T", "-e", "MYSQL_PWD", "mysql", "mysql",
          "--batch", "--skip-column-names", "--default-character-set=utf8mb4",
          "--user=seatwise_migrator", "--database=seatwise", "--connect-timeout=5"],
         cwd=ROOT,
@@ -91,9 +99,15 @@ def hkust_daily(source_end: date) -> list[tuple[date, float]]:
 
 
 def main() -> None:
+    global ENV_FILE, PROJECT
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source-end", default=DEFAULT_SOURCE_END)
+    parser.add_argument("--project", help="Docker Compose project name")
+    parser.add_argument("--env-file", type=Path, default=ENV_FILE,
+                        help="Environment file for Compose and database credentials")
     args = parser.parse_args()
+    ENV_FILE = args.env_file.resolve()
+    PROJECT = args.project
     source_end = date.fromisoformat(args.source_end)
     values = load_env()
     password = values["SEATWISE_MIGRATOR_PASSWORD"]

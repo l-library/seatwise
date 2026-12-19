@@ -46,7 +46,17 @@ uv run python ../scripts/seed-daily-demand-history.py
 
 The second script remaps 28 days of HKUST daily demand onto the KTH dates. That
 is an explicit cross-dataset ratio-transfer demo, not observed demand for those
-dates. The backend endpoint and its proxy labels are documented in
+dates. With both raw datasets and `ml/.venv` present, `python scripts/demo.py up`
+and `reset` run both seed scripts automatically for the isolated `seatwise-demo`
+project. To run them manually against that project:
+
+```bash
+cd ml
+uv run python ../scripts/seed-kth-simulation-log.py --project seatwise-demo --env-file .env.demo --from 2025-05-05 --to 2025-06-02
+uv run python ../scripts/seed-daily-demand-history.py --project seatwise-demo --env-file .env.demo
+```
+
+The backend endpoint and its proxy labels are documented in
 `docs/API.md` and `docs/evidence/long-horizon.md`.
 
 ## Raw data and CI

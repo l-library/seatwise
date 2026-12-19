@@ -6,6 +6,7 @@ Seatwise bookings. The backend replay label makes that distinction visible.
 
 Usage: ml/.venv/bin/python scripts/seed-kth-simulation-log.py
        ml/.venv/bin/python scripts/seed-kth-simulation-log.py --from 2025-05-05 --to 2025-06-02
+       ml/.venv/bin/python scripts/seed-kth-simulation-log.py --project seatwise-demo --env-file .env.demo
 """
 
 from __future__ import annotations
@@ -21,6 +22,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 ENV_FILE = ROOT / ".env"
+PROJECT: str | None = None
 KTH_FILE = ROOT / "ml/data/kth/train-00000-of-00001.parquet"
 CONTRACT = ROOT / "ml/artifacts/feature_contract.json"
 SLOT_MINUTES = 30
@@ -61,7 +63,9 @@ def compose(args: list[str], *, input_text: str | None = None,
         env["MYSQL_PWD"] = password
     try:
         result = subprocess.run(
-            ["docker", "compose", *args],
+            ["docker", "compose", "-f", str(ROOT / "compose.yaml"),
+             *(["-p", PROJECT] if PROJECT else []),
+             "--env-file", str(ENV_FILE), *args],
             cwd=ROOT,
             env=env,
             input=input_text,
@@ -144,10 +148,16 @@ def load_rows(window_from: datetime | None, window_to: datetime | None):
 
 
 def main() -> None:
+    global ENV_FILE, PROJECT
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--from", dest="window_from")
     parser.add_argument("--to", dest="window_to")
+    parser.add_argument("--project", help="Docker Compose project name")
+    parser.add_argument("--env-file", type=Path, default=ENV_FILE,
+                        help="Environment file for Compose and database credentials")
     args = parser.parse_args()
+    ENV_FILE = args.env_file.resolve()
+    PROJECT = args.project
     values = load_env()
     password = values["SEATWISE_MIGRATOR_PASSWORD"]
     window_from = datetime.fromisoformat(args.window_from) if args.window_from else None
