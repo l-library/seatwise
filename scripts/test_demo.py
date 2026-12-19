@@ -103,6 +103,27 @@ class DemoTest(unittest.TestCase):
         digest = hashlib.pbkdf2_hmac("sha256", secret.encode(), base64.b64decode(salt), int(rounds), dklen=32)
         self.assertEqual(base64.b64decode(expected), digest)
 
+    def test_long_horizon_seed_commands_target_the_isolated_demo_project(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            kth = root / "kth.parquet"
+            kth.write_bytes(b"")
+            hkust = root / "dataverse_files"
+            hkust.mkdir()
+            (hkust / "2018-01-wifi-raw.csv").write_text("")
+            with patch.object(demo, "KTH_FILE", kth), patch.object(demo, "HKUST_DIR", hkust):
+                commands = demo.long_horizon_seed_commands(Path("/ml/python"))
+        self.assertEqual(len(commands), 2)
+        for command in commands:
+            self.assertEqual(command[0], "/ml/python")
+            self.assertIn("--project", command)
+            self.assertIn(demo.PROJECT, command)
+            self.assertIn("--env-file", command)
+            self.assertIn(str(demo.ENV_FILE), command)
+        self.assertEqual(commands[0][-4:], ["--from", "2025-05-05", "--to", "2025-06-02"])
+        self.assertTrue(commands[0][1].endswith("seed-kth-simulation-log.py"))
+        self.assertTrue(commands[1][1].endswith("seed-daily-demand-history.py"))
+
     def test_start_prints_device_simulator_credentials_and_url(self):
         values = {
             "WEB_PORT": "8081",

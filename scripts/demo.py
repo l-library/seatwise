@@ -25,6 +25,9 @@ ROOT = Path(__file__).resolve().parents[1]
 PROJECT = "seatwise-demo"
 ENV_FILE = ROOT / ".env.demo"
 ZONES = [("Ångdomen", "一层综合区"), ("KTH Library", "二层安静区"), ("Newton", "三层研读区")]
+KTH_SEED_WINDOW = ("2025-05-05", "2025-06-02")
+KTH_FILE = ROOT / "ml/data/kth/train-00000-of-00001.parquet"
+HKUST_DIR = ROOT / "ml/data/dataverse_files"
 
 
 def compose(*args, project=PROJECT, env_file=ENV_FILE, sql=None):
@@ -312,6 +315,39 @@ def seed_sql(now, device_code="terminal-demo", device_secret=None):
     print(f"Generated {len(bookings)} bookings and {len(events)} recorded events; student2 pending booking: bkg_{current}")
 
 
+def ml_python():
+    for path in (ROOT / "ml/.venv/bin/python", ROOT / "ml/.venv/Scripts/python.exe"):
+        if path.is_file():
+            return path
+    return None
+
+
+def long_horizon_seed_commands(python):
+    if not KTH_FILE.is_file():
+        return []
+    common = ["--project", PROJECT, "--env-file", str(ENV_FILE)]
+    commands = [[str(python), str(ROOT / "scripts/seed-kth-simulation-log.py"),
+                 *common, "--from", KTH_SEED_WINDOW[0], "--to", KTH_SEED_WINDOW[1]]]
+    if any(HKUST_DIR.glob("*-wifi-raw.csv")):
+        commands.append([str(python), str(ROOT / "scripts/seed-daily-demand-history.py"), *common])
+    return commands
+
+
+def seed_long_horizon():
+    if not KTH_FILE.is_file():
+        print("跳过长期预测种子：缺少 ml/data/kth 原始数据（见 ml/data/DOWNLOAD.md）。")
+        return
+    python = ml_python()
+    if python is None:
+        print("跳过长期预测种子：缺少 ml/.venv（先运行 cd ml && uv sync），然后执行 reset。")
+        return
+    for command in long_horizon_seed_commands(python):
+        subprocess.run(command, cwd=ROOT, check=True)
+    if not any(HKUST_DIR.glob("*-wifi-raw.csv")):
+        print("已写入 KTH 基线，但缺少 HKUST 日需求 CSV；长期预测仍为 NOT_READY。"
+              " 按 ml/data/DOWNLOAD.md 准备后执行 reset。")
+
+
 def start(values):
     compose("up", "-d", "--build", "--wait")
     if int(database("SELECT COUNT(*) FROM booking;")) == 0:
@@ -320,6 +356,10 @@ def start(values):
             dt.datetime.now(dt.UTC).replace(tzinfo=None),
             values["SEATWISE_DEMO_DEVICE_CODE"],
             values["SEATWISE_DEMO_DEVICE_SECRET"])))
+        try:
+            seed_long_horizon()
+        except subprocess.CalledProcessError as error:
+            print(f"警告：长期预测种子失败（继续启动基础演示）：{error}")
         compose("up", "-d", "--wait")
     url = f"http://127.0.0.1:{values['WEB_PORT']}"
     print(f"Demo: {url} | student / student2 / admin / operator, password: demo")
