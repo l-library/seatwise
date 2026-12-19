@@ -10,6 +10,7 @@ import AdminAppealsPage from '../pages/admin/AdminAppealsPage'
 import FacilitiesPage from '../pages/admin/FacilitiesPage'
 import OverviewPage from '../pages/admin/OverviewPage'
 import PolicyPage from '../pages/admin/PolicyPage'
+import UsersPage from '../pages/admin/UsersPage'
 import BookingsPage from '../pages/student/BookingsPage'
 import CreditPage from '../pages/student/CreditPage'
 import SeatBookingPage from '../pages/student/SeatBookingPage'
@@ -39,6 +40,7 @@ export const routes: RouteObject[] = [
           { path: 'policies', Component: PolicyPage },
           { path: 'simulations', lazy: async () => ({ Component: (await import('../pages/admin/SimulationPage')).default }) },
           { path: 'appeals', Component: AdminAppealsPage },
+          { path: 'users', Component: UsersPage },
         ],
       },
       { path: '/ops', Component: OpsShell },

@@ -45,6 +45,109 @@ tags:
   - name: 11 系统
   - name: 12 签到设备
 paths:
+  /admin/users:
+    get:
+      summary: 用户列表
+      description: 仅管理员可访问，按账号、ID 排序；不返回密码摘要或预约明细。
+      operationId: listManagedUsers
+      tags: [8 管理端]
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Size'
+      responses:
+        '200':
+          description: 用户分页
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ManagedUserPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+      security:
+        - bearerAuth: []
+    post:
+      summary: 创建学生账号
+      description: |
+        仅管理员可创建，角色固定 STUDENT，默认启用；初始密码由管理员手动设置。
+        账号去除首尾空格后须为 1–64 位 ASCII 字母、数字、点、下划线或连字符，大小写不敏感且唯一。
+        展示名去除首尾空格后为 1–100 字符；密码为 12–200 字符且不能全为空白。
+        幂等业务键为用户 ID，操作 CREATE_USER，版本为本次 Idempotency-Key；同键重试返回首次快照。
+      operationId: createStudentUser
+      tags: [8 管理端]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StudentUserCreate'
+      responses:
+        '201':
+          description: 已创建学生账号
+          headers:
+            Idempotent-Replay:
+              $ref: '#/components/headers/IdempotentReplay'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ManagedUser'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+      security:
+        - bearerAuth: []
+  /admin/users/{user_id}:
+    patch:
+      summary: 启用或停用账号
+      description: |
+        仅管理员可操作，enabled 与操作理由必填。禁止停用自己及最后一个启用的管理员。
+        停用立即撤销全部用户会话并禁止登录；启用不恢复旧会话，也不清除登录失败锁定。
+        不取消预约或候补，不改动信用账本。重复设置相同状态无额外审计副作用。
+        幂等业务键为用户 ID，操作 SET_USER_ENABLED，版本为本次 Idempotency-Key；同键重试返回首次快照。
+      operationId: setUserEnabled
+      tags: [8 管理端]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - name: user_id
+          in: path
+          required: true
+          schema:
+            type: string
+            maxLength: 64
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UserEnabledPatch'
+      responses:
+        '200':
+          description: 账号状态
+          headers:
+            Idempotent-Replay:
+              $ref: '#/components/headers/IdempotentReplay'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ManagedUser'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+      security:
+        - bearerAuth: []
   /auth/login:
     post:
       summary: 登录
@@ -53,6 +156,7 @@ paths:
         本地账号密码登录，签发 8 小时不透明令牌；令牌只存哈希，登出即失效。
         IdentityProviderPort 后续可替换为 CAS/OAuth（DESIGN 7.4）。
         限流 5 次/分钟/IP，连续失败 5 次锁 15 分钟（SRS 7.2.1）。
+        停用账号与错误凭据统一返回 401 UNAUTHENTICATED，不签发会话。
       operationId: login
       tags:
         - 1 身份认证
@@ -2911,6 +3015,64 @@ components:
         credit_score:
           type: integer
           example: 92
+    ManagedUser:
+      type: object
+      required: [id, username, display_name, role, enabled]
+      properties:
+        id:
+          type: string
+        username:
+          type: string
+        display_name:
+          type: string
+        role:
+          $ref: '#/components/schemas/Role'
+        enabled:
+          type: boolean
+    ManagedUserPage:
+      type: object
+      required: [items, page, size, total]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/ManagedUser'
+        page:
+          type: integer
+        size:
+          type: integer
+        total:
+          type: integer
+          format: int64
+    StudentUserCreate:
+      type: object
+      required: [username, display_name, password]
+      properties:
+        username:
+          type: string
+          minLength: 1
+          maxLength: 64
+          pattern: '^[A-Za-z0-9_.-]+$'
+        display_name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        password:
+          type: string
+          format: password
+          writeOnly: true
+          minLength: 12
+          maxLength: 200
+    UserEnabledPatch:
+      type: object
+      required: [enabled, reason]
+      properties:
+        enabled:
+          type: boolean
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 500
     LoginRequest:
       type: object
       required:

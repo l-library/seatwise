@@ -18,6 +18,7 @@ import java.time.ZoneOffset;
 import java.util.Base64;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import org.springframework.beans.factory.ObjectProvider;
@@ -57,7 +58,7 @@ public class AuthService {
     }
 
     private record UserRow(String id, String displayName, Auth.Role role, String passwordHash,
-            int failedAttempts, LocalDateTime lockedUntil) {
+            int failedAttempts, LocalDateTime lockedUntil, boolean enabled) {
     }
 
     private record LoginOutcome(SessionView session, String failureCode, LocalDateTime lockedUntil) {
@@ -116,7 +117,7 @@ public class AuthService {
                     "登录请求过于频繁，请稍后再试",
                     Map.of("retry_after_seconds", decision.retryAfterSeconds()));
         }
-        String normalized = username.trim();
+        String normalized = username.trim().toLowerCase(Locale.ROOT);
         LoginOutcome outcome = transaction.execute(status -> attemptLogin(normalized, password));
         if (outcome == null) {
             throw new IllegalStateException("login outcome missing");
@@ -130,7 +131,7 @@ public class AuthService {
     private LoginOutcome attemptLogin(String username, String password) {
         LocalDateTime now = utcNow();
         List<UserRow> users = jdbc.query("""
-                SELECT id, display_name, role, password_hash, failed_attempts, locked_until
+                SELECT id, display_name, role, password_hash, failed_attempts, locked_until, enabled
                 FROM auth_user WHERE username = ? FOR UPDATE
                 """, (rs, row) -> new UserRow(
                         rs.getString("id"),
@@ -138,7 +139,7 @@ public class AuthService {
                         Auth.Role.valueOf(rs.getString("role")),
                         rs.getString("password_hash"),
                         rs.getInt("failed_attempts"),
-                        rs.getObject("locked_until", LocalDateTime.class)), username);
+                        rs.getObject("locked_until", LocalDateTime.class), rs.getBoolean("enabled")), username);
         if (users.isEmpty()) {
             PasswordHasher.verify(password, DUMMY_HASH);
             auditWriter.record(username, "LOGIN_FAILED", "USER", username, null,
@@ -146,6 +147,12 @@ public class AuthService {
             return LoginOutcome.failure("UNAUTHENTICATED", null);
         }
         UserRow user = users.get(0);
+        if (!user.enabled()) {
+            PasswordHasher.verify(password, DUMMY_HASH);
+            auditWriter.record(username, "LOGIN_FAILED", "USER", user.id(), null,
+                    Map.of("reason", "ACCOUNT_DISABLED"));
+            return LoginOutcome.failure("UNAUTHENTICATED", null);
+        }
         if (user.lockedUntil() != null && user.lockedUntil().isAfter(now)) {
             auditWriter.record(username, "LOGIN_FAILED", "USER", user.id(), null,
                     Map.of("reason", "ACCOUNT_LOCKED"));
@@ -197,7 +204,7 @@ public class AuthService {
         List<Auth.CurrentUser> users = jdbc.query("""
                 SELECT u.id, u.role
                 FROM auth_session s JOIN auth_user u ON u.id = s.user_id
-                WHERE s.token_hash = ? AND s.expires_at > ?
+                WHERE s.token_hash = ? AND s.expires_at > ? AND u.enabled = 1
                 """, (rs, row) -> new Auth.CurrentUser(
                         rs.getString("id"), Auth.Role.valueOf(rs.getString("role"))),
                 tokenHash(token), now);

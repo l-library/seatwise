@@ -9,6 +9,7 @@ const links = [
   { to: '/admin/policies', label: '治理政策' },
   { to: '/admin/simulations', label: '政策模拟' },
   { to: '/admin/appeals', label: '申诉处理' },
+  { to: '/admin/users', label: '用户管理' },
 ]
 
 export default function AdminShell() {

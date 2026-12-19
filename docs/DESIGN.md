@@ -385,6 +385,8 @@ G1 与 G2 的阈值已按实测调整（R8）。原目标“30 分钟前瞻相�
 | `IdentityProviderPort` | `authenticate(credential) → 用户 + 角色` | 本地账号 | CAS / OAuth | 只留接口 |
 | `BookingEventPublisher` | `publish(event)`，事件含 `bookingId / seatId / reason / policyVersion` | 结构化日志消费者 | 通知、门禁联动、教务 | 实现日志消费者 |
 
+本地账号管理归属 identity/auth 模块：管理端 `/admin/users` 提供分页列表、创建学生账号及启停。`auth_user.enabled` 默认启用；创建复用既有密码摘要实现，服务端固定角色为 STUDENT，账号归一为小写并由唯一索引去重。启停在同一事务内按 ID 顺序锁住管理员行，再锁目标用户，禁止停用自己及最后一个启用管理员；停用更新状态并删除该用户全部 `auth_session`，登录和会话解析都检查 enabled。不修改预约、候补或信用账本，重新启用不恢复旧会话。写接口复用 `IdempotencyService`，以用户 ID / 操作 / 请求幂等键为业务三元组，重试返回首次响应快照；审计不写密码或摘要。不提供删除、角色编辑或密码重置（SRS 7.2.1）。
+
 三元开关是 `policy_version`、`model_version`、`feature_flag`。任一能力可单独关闭，关闭后的行为如下：
 
 | 关闭项 | 降级行为 | 主流程受影响？ |

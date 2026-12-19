@@ -398,6 +398,7 @@ CREATE TABLE auth_user (
     username VARCHAR(64) NOT NULL UNIQUE,
     display_name VARCHAR(100) NOT NULL,
     role VARCHAR(16) NOT NULL,
+    enabled TINYINT NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
     password_hash VARCHAR(255) NOT NULL,
     failed_attempts INT NOT NULL DEFAULT 0,
     locked_until TIMESTAMP,

@@ -32,7 +32,7 @@ const day = (offset = 0) => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/S
   .format(new Date(Date.now() + offset * 86_400_000))
 const id = (prefix: string) => `${prefix}_${crypto.randomUUID()}`
 const base = '/api/v1'
-const accounts = new Map<string, { role: Schema['Role']; name: string }>([
+const accounts = new Map<string, { role: Schema['Role']; name: string; enabled?: boolean; password?: string }>([
   ['student', { role: 'STUDENT', name: '李同学' }],
   ['student2', { role: 'STUDENT', name: '王同学' }],
   ['admin', { role: 'ADMIN', name: '陈管理员' }],
@@ -140,6 +140,32 @@ bookings.set('bkg_demo_no_show', { owner: 'student', value: {
   slot: { start: `${day(-1)}T10:00:00+08:00`, end: `${day(-1)}T11:00:00+08:00` }, state: 'NO_SHOW',
   settle_reason: 'NO_SHOW', policy_version: 12, created_at: `${day(-1)}T09:00:00+08:00`, actions: actions('NO_SHOW'),
 } })
+
+function managedUser(username: string): Schema['ManagedUser'] {
+  const account = accounts.get(username)!
+  return { id: username, username, display_name: account.name, role: account.role, enabled: account.enabled !== false }
+}
+function userWrite(owner: string, path: string, payload: Record<string, unknown>): Response {
+  if (path === '/admin/users') {
+    const username = typeof payload.username === 'string' ? payload.username.trim().toLowerCase() : ''
+    const display = typeof payload.display_name === 'string' ? payload.display_name.trim() : ''
+    const password = payload.password
+    if (!/^[a-z0-9_.-]{1,64}$/.test(username) || !display || display.length > 100
+      || typeof password !== 'string' || !password.trim() || password.length < 12 || password.length > 200) return invalid('请输入有效账号、展示名及 12–200 字符的初始密码。')
+    if (accounts.has(username)) return invalid('该账号已存在，请使用其他账号。')
+    accounts.set(username, { role: 'STUDENT', name: display, password, enabled: true })
+    return json(managedUser(username), 201)
+  }
+  const username = decodeURIComponent(path.slice('/admin/users/'.length))
+  const account = accounts.get(username)
+  if (typeof payload.enabled !== 'boolean' || !text(payload.reason) || payload.reason.trim().length > 500) return invalid('启停状态与 1–500 字符的操作理由必填。')
+  if (!account) return missing()
+  if (!payload.enabled && (username === owner || account.role === 'ADMIN'
+    && [...accounts.values()].filter((item) => item.role === 'ADMIN' && item.enabled !== false).length <= 1)) return invalid('不能停用自己或最后一个启用的管理员。')
+  account.enabled = payload.enabled
+  if (!account.enabled) for (const [token, session] of sessions) if (session.user.id === username) sessions.delete(token)
+  return json(managedUser(username))
+}
 
 function json<T>(data: T, status = 200) {
   return Response.json(data, { status })
@@ -729,6 +755,12 @@ function read(path: string, search: URLSearchParams, me: Session) {
     const open = venueOpen(facility, slot)
     return json<Schema['SeatMap']>({ zone: { id: zone.id, name: zone.name }, slot, quota: 1, seats: seats.map((seat) => seatView(seat, open, slot)) })
   }
+  if (path === '/admin/users') {
+    const page = Number(search.get('page') ?? 0)
+    const size = Number(search.get('size') ?? 20)
+    if (!Number.isInteger(page) || page < 0 || !Number.isInteger(size) || size < 1 || size > 100) return invalid('分页参数无效。')
+    return listPage([...accounts.keys()].sort().map(managedUser), search)
+  }
   if (path === '/bookings') return listPage([...bookings.values()].filter((item) => item.owner === owner).map(({ value }) => bookingView(value)).reverse(), search)
   if (section === 'bookings' && part && !action) {
     const item = bookings.get(part)
@@ -774,7 +806,7 @@ export async function mockFetch(url: string, init: RequestInit = {}): Promise<Re
   if (canRestoreSession && sessions.size === 0) {
     canRestoreSession = false
     const restored = readSession()
-    if (restored && Date.parse(restored.expires_at) > Date.now() && restored.access_token.startsWith('demo-token_') && accounts.get(restored.user.id)?.role === restored.role) {
+    if (restored && Date.parse(restored.expires_at) > Date.now() && restored.access_token.startsWith('demo-token_') && accounts.get(restored.user.id)?.role === restored.role && accounts.get(restored.user.id)?.enabled !== false) {
       sessions.set(restored.access_token, restored)
     }
   }
@@ -794,16 +826,17 @@ export async function mockFetch(url: string, init: RequestInit = {}): Promise<Re
   if (method === 'POST' && path === '/auth/login') {
     const username = payload.username
     if (!text(username) || !text(payload.password)) return invalid('请输入账号和密码。')
-    const account = accounts.get(username)
-    if (!account || payload.password !== 'demo') return problem(401, 'UNAUTHENTICATED', '账号或密码不正确。')
+    const normalized = username.trim().toLowerCase()
+    const account = accounts.get(normalized)
+    if (!account || account.enabled === false || payload.password !== (account.password ?? 'demo')) return problem(401, 'UNAUTHENTICATED', '账号或密码不正确。')
     const session: Session = { access_token: id('demo-token'), expires_at: new Date(Date.now() + 8 * 3_600_000).toISOString(), role: account.role,
-      user: { id: username, display_name: account.name, credit_score: score(username) } }
+      user: { id: normalized, display_name: account.name, credit_score: score(normalized) } }
     sessions.set(session.access_token, session)
     return json(session)
   }
   const token = headers.get('Authorization')?.match(/^Bearer (\S+)$/)?.[1]
   const session = token && sessions.get(token)
-  if (!session || Date.parse(session.expires_at) <= Date.now()) return problem(401, 'UNAUTHENTICATED', '请先登录，或重新登录已过期的账号。')
+  if (!session || Date.parse(session.expires_at) <= Date.now() || accounts.get(session.user.id)?.enabled === false) return problem(401, 'UNAUTHENTICATED', '请先登录，或重新登录已过期的账号。')
   if (method === 'POST' && path === '/auth/logout') {
     sessions.delete(session.access_token)
     return new Response(null, { status: 204 })
@@ -827,7 +860,8 @@ export async function mockFetch(url: string, init: RequestInit = {}): Promise<Re
   const isFacility = (method === 'POST' && (path === '/admin/zones' || /^\/admin\/zones\/[^/]+\/closures$/.test(path))) ||
     (method === 'PATCH' && /^\/admin\/(zones|seats)\/[^/]+$/.test(path))
   const importZone = method === 'POST' ? /^\/admin\/zones\/([^/]+)\/seats\/import$/.exec(path)?.[1] : undefined
-  if (!isBooking && !isPolicy && !isAppeal && !isFacility && !importZone && !isModel) return missing()
+  const isUser = (method === 'POST' && path === '/admin/users') || (method === 'PATCH' && /^\/admin\/users\/[^/]+$/.test(path))
+  if (!isBooking && !isPolicy && !isAppeal && !isFacility && !importZone && !isModel && !isUser) return missing()
   if (importZone) {
     const file = multipart?.get('file')
     if (!(file instanceof File) || !file.size) return invalid('请选择非空 CSV 文件。')
@@ -837,10 +871,14 @@ export async function mockFetch(url: string, init: RequestInit = {}): Promise<Re
   } else if (multipart) return invalid('请求体必须为 JSON 对象。')
   if ((isPolicy && session.role !== 'ADMIN') || ((isBooking || path === '/appeals') && session.role !== 'STUDENT')) return forbidden()
   const idempotency = headers.get('Idempotency-Key')
-  if (((isBooking || isModel || (isPolicy && path.endsWith('/activate'))) && !idempotency) || (idempotency && !uuid7.test(idempotency))) return invalid('Idempotency-Key 必须为 UUID v7。')
+  if (((isBooking || isModel || isUser || (isPolicy && path.endsWith('/activate'))) && !idempotency) || (idempotency && !uuid7.test(idempotency))) return invalid('Idempotency-Key 必须为 UUID v7。')
   const owner = session.user.id
   const key = idempotency ?? ''
-  const intent = isBooking ? path === '/bookings'
+  const intent = isUser ? path === '/admin/users'
+    ? [typeof payload.username === 'string' ? payload.username.trim().toLowerCase() : payload.username,
+      typeof payload.display_name === 'string' ? payload.display_name.trim() : payload.display_name, payload.password]
+    : [payload.enabled, typeof payload.reason === 'string' ? payload.reason.trim() : payload.reason]
+    : isBooking ? path === '/bookings'
     ? [payload.seat_id, slotFrom(payload.slot_start, payload.duration_minutes)?.start, payload.duration_minutes]
     : path.endsWith('/check-in') ? [payload.seat_code ?? null, payload.qr_token ?? null] : []
     : isModel ? [payload.confirm, typeof payload.reason === 'string' ? payload.reason.trim() : payload.reason]
@@ -854,7 +892,7 @@ export async function mockFetch(url: string, init: RequestInit = {}): Promise<Re
     headers.set('Idempotent-Replay', 'true')
     return new Response(prior.response.clone().body, { status: prior.response.status, headers })
   }
-  const response = isModel ? activateModel(path, payload) : isBooking ? bookingWrite(owner, path, payload) : isPolicy ? policyWrite(owner, path, payload)
+  const response = isUser ? userWrite(owner, path, payload) : isModel ? activateModel(path, payload) : isBooking ? bookingWrite(owner, path, payload) : isPolicy ? policyWrite(owner, path, payload)
     : isAppeal ? appealWrite(owner, path, payload) : importZone ? importSeats(importZone, raw) : facilityWrite(path, payload)
   if (key && response.ok) replay.set(key, { owner, fingerprint, response: response.clone() })
   return response

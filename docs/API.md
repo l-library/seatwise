@@ -156,6 +156,9 @@
 | POST | `/auth/login` | 公开 | UC-16 | 1 |
 | POST | `/auth/logout` | 全部 | UC-16 | 1 |
 | GET | `/auth/me` | 全部 | UC-16 | 1 |
+| GET | `/admin/users` | 管理员 | UC-16 | 5 |
+| POST | `/admin/users` | 管理员 | UC-16 | 5 |
+| PATCH | `/admin/users/{user_id}` | 管理员 | UC-16 | 5 |
 | GET | `/zones` | 学生、管理员 | UC-01 | 1 |
 | GET | `/zones/{zone_id}/seats` | 学生 | UC-01/02 | 2 |
 | GET | `/zones/{zone_id}/find-seat-probability` | 学生 | UC-01 | 3 |
@@ -225,6 +228,12 @@
 ```
 
 演示环境用本地账号，`IdentityProviderPort` 后续换 CAS 或 OAuth（DESIGN 7.4）。`GET /auth/me` 返回 `user` 与 `role`。
+
+管理员用户管理（SRS 7.2.1）：
+- `GET /admin/users?page=0&size=20` 返回 `{items, page, size, total}`，每项仅含 `id / username / display_name / role / enabled`。
+- `POST /admin/users` 接受 `{username, display_name, password}`，返回 201；只创建默认启用的学生，账号限 1–64 位字母、数字、点、下划线或连字符，去首尾空格并转小写，重复账号返回 400 `VALIDATION_FAILED`。展示名为去首尾空格后的 1–100 字符，初始密码为 12–200 字符且不能全为空白。
+- `PATCH /admin/users/{user_id}` 接受 `{enabled, reason}`，理由为去首尾空格后的 1–500 字符，返回 200。停用撤销全部会话并拒绝登录，不改预约、候补和信用；启用不恢复旧会话或清除失败锁定。禁止停用自己或最后一个启用管理员，返回 400 `VALIDATION_FAILED`。
+- 两个写接口必须携带 UUID v7 `Idempotency-Key`，同键同内容重试返回首次响应快照，改动内容返回 400、换操作者返回 403；审计不写密码或摘要。不提供删除、角色修改或密码重置。
 
 ### 3.2 找座与预测
 
