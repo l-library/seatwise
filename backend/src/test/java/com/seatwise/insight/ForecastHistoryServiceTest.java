@@ -62,8 +62,6 @@ class ForecastHistoryServiceTest {
     void usesShanghaiCompleteDaysAndRollsTheSame28DayWindow() {
         var snapshot = service.snapshot("z", null).orElseThrow();
         assertEquals(ANCHOR, snapshot.anchor());
-        assertEquals(28, snapshot.demand().size());
-        assertTrue(snapshot.demand().stream().allMatch(value -> value == 5.0));
         assertEquals(672, snapshot.hours().size());
         assertEquals(1.0, snapshot.coverage());
         assertEquals(ANCHOR.minusDays(27).atStartOfDay(), snapshot.hours().getFirst().slotStart());
@@ -103,14 +101,13 @@ class ForecastHistoryServiceTest {
     }
 
     @Test
-    void excludesAwayTimeAndCountsReturnAsPresenceNotAnotherDailyArrival() {
+    void excludesAwayTimeAndIncludesReturnPresence() {
         long id = 141;
         LocalDateTime start = ANCHOR.atStartOfDay().minusHours(8);
         event(id, "STATE_AWAY", start.plusMinutes(10));
         event(id, "STATE_IN_USE", start.plusMinutes(20));
         event(id, "STATE_FINISHED", start.plusMinutes(30));
         var snapshot = service.snapshot("z", null).orElseThrow();
-        assertEquals(5.0, snapshot.demand().getLast());
         var hour = snapshot.hours().stream()
                 .filter(value -> value.slotStart().equals(ANCHOR.atStartOfDay())).findFirst().orElseThrow();
         assertEquals(4.0 + 20.0 / 60.0, hour.occupied(), 0.000001);
@@ -124,7 +121,6 @@ class ForecastHistoryServiceTest {
             event(id, "STATE_NO_SHOW", start.plusMinutes(15));
         }
         var snapshot = service.snapshot("z", null).orElseThrow();
-        assertEquals(0.0, snapshot.demand().getFirst());
         assertEquals(0.0, snapshot.hours().getFirst().occupied());
         jdbc.update("DELETE FROM booking_event WHERE booking_id BETWEEN 6 AND 10");
         assertTrue(service.snapshot("z", null).isEmpty());

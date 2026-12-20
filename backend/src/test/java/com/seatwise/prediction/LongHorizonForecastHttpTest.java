@@ -100,14 +100,13 @@ class LongHorizonForecastHttpTest {
                 .andExpect(jsonPath("$.granularity").value("hour"))
                 .andExpect(jsonPath("$.proxy_metric").value(true))
                 .andExpect(jsonPath("$.anchor_date").value("2025-06-02"))
-                .andExpect(jsonPath("$.demand_ratios.length()").value(7))
                 .andExpect(jsonPath("$.series.length()").value(168))
                 .andExpect(jsonPath("$.series[0].p50").isNumber())
                 .andExpect(jsonPath("$.series[0].p90").isNumber())
                 .andExpect(jsonPath("$.series[0].find_seat_probability").isNumber())
                 .andExpect(jsonPath("$.series[0].band").isString())
-                .andExpect(jsonPath("$.demand_model_version").value("b3-7d-presence-v1"))
-                .andExpect(jsonPath("$.find_seat_model_version").value("d2-2026w51"));
+                .andExpect(jsonPath("$.occupancy_model_version").value("zone-7d-v1"))
+                .andExpect(jsonPath("$.find_seat_model_version").value("zone-7d-v1"));
     }
 
     @Test
@@ -128,7 +127,6 @@ class LongHorizonForecastHttpTest {
                 .andExpect(jsonPath("$.anchor_date").value("2025-06-02"))
                 .andExpect(jsonPath("$.target_start").value("2025-06-03"))
                 .andExpect(jsonPath("$.horizon_days").value(3))
-                .andExpect(jsonPath("$.demand_ratios.length()").value(3))
                 .andExpect(jsonPath("$.series.length()").value(72));
     }
 
@@ -141,7 +139,6 @@ class LongHorizonForecastHttpTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.available").value(true))
                 .andExpect(jsonPath("$.target_start").value("2025-06-03"))
-                .andExpect(jsonPath("$.demand_ratios[0].target_date").value("2025-06-03"))
                 .andExpect(jsonPath("$.series.length()").value(24))
                 .andExpect(jsonPath("$.series[0].slot_start")
                         .value("2025-06-03T00:00:00+08:00"))
@@ -152,13 +149,13 @@ class LongHorizonForecastHttpTest {
     }
 
     @Test
-    void d2FailureClearsPredictionFields() throws Exception {
+    void weeklyOutputContractFailureClearsPredictionFields() throws Exception {
         String original = jdbc.queryForObject(
-                "SELECT artifact_file FROM model_version WHERE family = 'FIND_SEAT'"
+                "SELECT artifact_file FROM model_version WHERE family = 'ZONE_FORECAST_7D'"
                         + " AND status = 'ACTIVE'", String.class);
         try {
             jdbc.update("UPDATE model_version SET artifact_file = ?"
-                            + " WHERE family = 'FIND_SEAT' AND status = 'ACTIVE'",
+                            + " WHERE family = 'ZONE_FORECAST_7D' AND status = 'ACTIVE'",
                     "b3-demand-7d-2026w51.onnx");
             mockMvc.perform(get("/api/v1/zones/{zoneId}/long-horizon-forecast", ZONE)
                             .header("Authorization", TOKEN))
@@ -166,26 +163,24 @@ class LongHorizonForecastHttpTest {
                     .andExpect(jsonPath("$.available").value(false))
                     .andExpect(jsonPath("$.insufficient_reason")
                             .value("MODEL_UNAVAILABLE"))
-                    .andExpect(jsonPath("$.demand_ratios.length()").value(0))
                     .andExpect(jsonPath("$.series.length()").value(0))
                     .andExpect(jsonPath("$.anchor_date").doesNotExist())
                     .andExpect(jsonPath("$.data_notes").doesNotExist());
         } finally {
             jdbc.update("UPDATE model_version SET artifact_file = ?"
-                            + " WHERE family = 'FIND_SEAT' AND status = 'ACTIVE'",
+                            + " WHERE family = 'ZONE_FORECAST_7D' AND status = 'ACTIVE'",
                     original);
         }
     }
 
     @Test
-    void missingDemandHistoryHidesNumbers() throws Exception {
+    void missingPresenceHistoryHidesNumbers() throws Exception {
         jdbc.update("DELETE FROM booking_event");
         mockMvc.perform(get("/api/v1/zones/{zoneId}/long-horizon-forecast", ZONE)
                         .header("Authorization", TOKEN))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.available").value(false))
                 .andExpect(jsonPath("$.insufficient_reason").value("NOT_READY"))
-                .andExpect(jsonPath("$.demand_ratios.length()").value(0))
                 .andExpect(jsonPath("$.series.length()").value(0));
     }
 
@@ -212,36 +207,42 @@ class LongHorizonForecastHttpTest {
                 .andExpect(jsonPath("$.anchor_date").value("2026-12-19"))
                 .andExpect(jsonPath("$.target_start").value("2026-12-20"))
                 .andExpect(jsonPath("$.feature_as_of").value("2026-12-19T23:59:59+08:00"))
-                .andExpect(jsonPath("$.anchor_mean_demand").value(5.0))
                 .andExpect(jsonPath("$.baseline_source").value("BOOKING_EVENTS"))
                 .andExpect(jsonPath("$.series.length()").value(168));
     }
 
     @Test
-    void changingAttendanceUnitsDoesNotChangeDemandRatios() throws Exception {
+    void weeklyForecastDoesNotDependOnDemandOrShortTermModels() throws Exception {
         String before = mockMvc.perform(get("/api/v1/zones/{zoneId}/long-horizon-forecast", ZONE)
                         .header("Authorization", TOKEN))
                 .andExpect(jsonPath("$.available").value(true))
                 .andReturn().getResponse().getContentAsString();
-        jdbc.update("DELETE FROM booking_event");
-        jdbc.update("DELETE FROM booking");
-        seedHistory(ANCHOR, 50);
-        String after = mockMvc.perform(get("/api/v1/zones/{zoneId}/long-horizon-forecast", ZONE)
-                        .header("Authorization", TOKEN))
-                .andExpect(jsonPath("$.available").value(true))
-                .andExpect(jsonPath("$.anchor_mean_demand").value(50.0))
-                .andReturn().getResponse().getContentAsString();
-        org.junit.jupiter.api.Assertions.assertEquals(
-                mapper.readTree(before).path("demand_ratios"), mapper.readTree(after).path("demand_ratios"));
+        var versions = jdbc.queryForList("SELECT model_version FROM model_version"
+                + " WHERE family IN ('DAILY_DEMAND_7D', 'FIND_SEAT') AND status = 'ACTIVE'", String.class);
+        try {
+            jdbc.update("UPDATE model_version SET status = 'ROLLED_BACK'"
+                    + " WHERE family IN ('DAILY_DEMAND_7D', 'FIND_SEAT') AND status = 'ACTIVE'");
+            String after = mockMvc.perform(get("/api/v1/zones/{zoneId}/long-horizon-forecast", ZONE)
+                            .header("Authorization", TOKEN))
+                    .andExpect(jsonPath("$.available").value(true))
+                    .andExpect(jsonPath("$.demand_ratios").doesNotExist())
+                    .andReturn().getResponse().getContentAsString();
+            org.junit.jupiter.api.Assertions.assertEquals(
+                    mapper.readTree(before).path("series"), mapper.readTree(after).path("series"));
+        } finally {
+            for (String version : versions) {
+                jdbc.update("UPDATE model_version SET status = 'ACTIVE' WHERE model_version = ?", version);
+            }
+        }
     }
 
     @Test
-    void modelWithoutInputScaleContractHidesNumbers() throws Exception {
+    void modelWithoutWeeklyFeatureContractHidesNumbers() throws Exception {
         String original = jdbc.queryForObject("SELECT metrics FROM model_version"
-                + " WHERE family = 'DAILY_DEMAND_7D' AND status = 'ACTIVE'", String.class);
+                + " WHERE family = 'ZONE_FORECAST_7D' AND status = 'ACTIVE'", String.class);
         try {
             jdbc.update("UPDATE model_version SET metrics = '{}'"
-                    + " WHERE family = 'DAILY_DEMAND_7D' AND status = 'ACTIVE'");
+                    + " WHERE family = 'ZONE_FORECAST_7D' AND status = 'ACTIVE'");
             mockMvc.perform(get("/api/v1/zones/{zoneId}/long-horizon-forecast", ZONE)
                             .header("Authorization", TOKEN))
                     .andExpect(status().isOk())
@@ -250,7 +251,7 @@ class LongHorizonForecastHttpTest {
                     .andExpect(jsonPath("$.series.length()").value(0));
         } finally {
             jdbc.update("UPDATE model_version SET metrics = ?"
-                    + " WHERE family = 'DAILY_DEMAND_7D' AND status = 'ACTIVE'", original);
+                    + " WHERE family = 'ZONE_FORECAST_7D' AND status = 'ACTIVE'", original);
         }
     }
 

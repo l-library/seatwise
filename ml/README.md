@@ -23,6 +23,8 @@ uv run python main.py --task backtest   # fixed-time backtest -> artifacts/backt
 uv run python main.py --task train      # passing gates -> ONNX + feature_contract.json
 uv run python export_mock_models.py     # regenerate B1/B2/B3/D1/D2/D3 mock ONNX
 uv run python export_mock_models.py --publish   # add all six mocks to a new release
+uv run python weekly_forecast.py        # train/evaluate ZONE_FORECAST_7D (data in ml/data/)
+uv run python weekly_forecast.py --publish  # add the weekly model to a new release
 uv run python kth_grace_simulation.py   # offline KTH 30->60 demo simulation report
 uv run python experiments/b3_7d_quantile_data.py   # B3-7D 7-day ratio dataset
 uv run python experiments/train_export_b3_7d.py   # B3-7D ONNX + metrics
@@ -31,33 +33,25 @@ uv run pytest -q
 
 Defaults: `--data-dir ml/data`, `--output-dir ml/artifacts`.
 
-## Long-horizon v1 demo inputs
+## Weekly zone forecast
 
-The long-horizon API calls `b3-demand-7d-2026w51.onnx` once. The ONNX itself
-performs the seven-day rollout and returns P50/P90 demand ratios relative to the
-preceding 28-day mean; the backend does not loop over B3. For a local demo, seed
-the KTH baseline and the 28-day B3 demand background after starting MySQL:
+The long-horizon API calls `zone-forecast-7d-v1.onnx` once. The model takes
+`features [batch,168,24]` (`hourly_7d_v1`) and returns `forecast [batch,168,3]`
+with hourly `p50`, `p90` and `find_seat_probability`. It replaces the old
+B3-7D daily-ratio chain; the legacy artifact remains for offline comparison only.
+
+After starting MySQL, the local demo seeds recent booking and state events:
 
 ```bash
 cd ml
 uv run python ../scripts/seed-kth-simulation-log.py --from 2025-05-05 --to 2025-06-02
-uv run python ../scripts/seed-daily-demand-history.py
 ```
 
-The second script remaps 28 days of HKUST daily demand onto the KTH dates. That
-is an explicit cross-dataset ratio-transfer demo, not observed demand for those
-dates. With both raw datasets and `ml/.venv` present, `python scripts/demo.py up`
-and `reset` run both seed scripts automatically for the isolated `seatwise-demo`
-project. To run them manually against that project:
-
-```bash
-cd ml
-uv run python ../scripts/seed-kth-simulation-log.py --project seatwise-demo --env-file .env.demo --from 2025-05-05 --to 2025-06-02
-uv run python ../scripts/seed-daily-demand-history.py --project seatwise-demo --env-file .env.demo
-```
-
-The backend endpoint and its proxy labels are documented in
-`docs/API.md` and `docs/evidence/long-horizon.md`.
+No daily-demand history seed is needed for the online path. With the raw KTH
+dataset and `ml/.venv` present, `python scripts/demo.py up` and `reset` seed the
+booking/state events automatically for the isolated `seatwise-demo` project.
+The endpoint and proxy labels are documented in `docs/API.md` and
+`docs/evidence/zone-forecast-7d.md`.
 
 ## Raw data and CI
 
@@ -92,19 +86,18 @@ The current active versions are the tuned candidates:
 
 ```text
 b3-2026w51
-b3-7d-presence-v1
+zone-7d-v1
 d1-2026w51
 d2-2026w51
 ```
 
-`b3-2026w51` remains the legacy one-day `DAILY_DEMAND` active version;
-V33 replaces `b3-7d-2026w51` with `b3-7d-presence-v1` for the long-horizon
-endpoint. It keeps the existing ONNX artifact and versions the attendance-input
-mean normalization in registry metadata (`input_reference_demand=3188.109375`).
-B3-7D outputs `[batch, 7, 2]` ratios and does not have a persistence artifact.
-Run `ml/.venv/bin/python scripts/check_weekly_demand_scale.py` from the repository
-root after building the B3-7D dataset to reproduce the adapter's held-out G1 and
-scale-invariance checks.
+`b3-2026w51` remains the legacy one-day `DAILY_DEMAND` active version. V34
+replaces the active `DAILY_DEMAND_7D` row with `b3-7d-presence-v1` marked
+`ROLLED_BACK` and activates `ZONE_FORECAST_7D` / `zone-7d-v1` for the weekly
+endpoint. The old B3-7D contracts and artifacts stay for offline comparison and
+are not called at runtime. `weekly_forecast.py` trains and evaluates the new
+model on the chronological train/calibration/test split, checks g2 calibration
+and g3 baseline improvement, and verifies ONNX parity before publishing.
 
 The B1/B2/D3 families currently point at mock versions:
 

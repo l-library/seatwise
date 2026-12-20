@@ -810,5 +810,56 @@
       "test 2018-09-01..2019-06-30"
     ],
     "D1/D2": "chronological 55%/15%/30% split; final candidate refit uses all pre-test data"
+  },
+  "ZONE_FORECAST_7D": {
+    "contract": "hourly_7d_v1",
+    "lookback_days": 28,
+    "horizon_hours": 168,
+    "features": [
+      "hour_mean",
+      "hour_p90",
+      "weekday_hour_mean",
+      "weekday_hour_p90",
+      "recent_hour_mean",
+      "window_mean",
+      "recent_mean",
+      "hour_sin",
+      "hour_cos",
+      "weekday_sin",
+      "weekday_cos",
+      "weekend",
+      "horizon_fraction",
+      "weekday_hour_free_frequency",
+      "hour_free_frequency",
+      "weekday_sample_fraction",
+      "recent_free_frequency",
+      "window_free_frequency",
+      "zone_KTH Library",
+      "zone_Newton",
+      "zone_North Gallery",
+      "zone_South Gallery",
+      "zone_South-East Gallery",
+      "zone_Ångdomen"
+    ],
+    "zone_categories": [
+      "KTH Library",
+      "Newton",
+      "North Gallery",
+      "South Gallery",
+      "South-East Gallery",
+      "Ångdomen"
+    ],
+    "input_shape": [
+      null,
+      168,
+      24
+    ],
+    "output": "forecast",
+    "output_channels": [
+      "p50",
+      "p90",
+      "find_seat_probability"
+    ],
+    "threshold": 0.8
   }
 }

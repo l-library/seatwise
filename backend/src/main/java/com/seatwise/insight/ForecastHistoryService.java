@@ -23,7 +23,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 
-/** Reconstructs demand and hourly presence from one read-only, repeatable-read snapshot. */
+/** Reconstructs hourly presence from one read-only, repeatable-read snapshot. */
 @Service
 public class ForecastHistoryService {
 
@@ -34,7 +34,7 @@ public class ForecastHistoryService {
     public record Hour(LocalDateTime slotStart, double capacity, double occupied) {
     }
 
-    public record Snapshot(LocalDate anchor, List<Double> demand, List<Hour> hours) {
+    public record Snapshot(LocalDate anchor, List<Hour> hours) {
         public double coverage() {
             return hours.size() / (double) (DAYS * 24);
         }
@@ -45,14 +45,12 @@ public class ForecastHistoryService {
 
     private static final class Booking {
         private final String user;
-        private final String zone;
         private final LocalDateTime start;
         private final LocalDateTime end;
         private final List<Event> events = new ArrayList<>();
 
-        Booking(String user, String zone, LocalDateTime start, LocalDateTime end) {
+        Booking(String user, LocalDateTime start, LocalDateTime end) {
             this.user = user;
-            this.zone = zone;
             this.start = start;
             this.end = end;
         }
@@ -106,24 +104,24 @@ public class ForecastHistoryService {
             }
             Map<Long, Booking> bookings = new HashMap<>();
             reader.query("""
-                    SELECT booking_id, user_ref, zone_id, slot_start, slot_end, event_name, event_at
+                    SELECT booking_id, user_ref, slot_start, slot_end, event_name, event_at
                     FROM v_forecast_presence_events
-                    WHERE slot_start < ? AND slot_end > ? AND created_at < ? AND event_at < ?
+                    WHERE zone_id = ? AND slot_start < ? AND slot_end > ? AND created_at < ? AND event_at < ?
                     ORDER BY booking_id, event_at, event_id
                     """, rs -> {
                         long id = rs.getLong("booking_id");
                         Booking booking = bookings.get(id);
                         if (booking == null) {
-                            booking = new Booking(rs.getString("user_ref"), rs.getString("zone_id"),
+                            booking = new Booking(rs.getString("user_ref"),
                                     rs.getTimestamp("slot_start").toLocalDateTime(),
                                     rs.getTimestamp("slot_end").toLocalDateTime());
                             bookings.put(id, booking);
                         }
                         booking.events.add(new Event(rs.getString("event_name"),
                                 rs.getTimestamp("event_at").toLocalDateTime()));
-                    }, Timestamp.valueOf(end), Timestamp.valueOf(begin),
+                    }, zoneId, Timestamp.valueOf(end), Timestamp.valueOf(begin),
                     Timestamp.valueOf(end), Timestamp.valueOf(end));
-            return aggregate(zoneId, anchor, capacity, bookings.values(), begin, end);
+            return aggregate(anchor, capacity, bookings.values(), begin, end);
         }));
     }
 
@@ -137,10 +135,8 @@ public class ForecastHistoryService {
         return last == null ? null : local(last.toLocalDateTime().minusNanos(1)).toLocalDate();
     }
 
-    private static Snapshot aggregate(String zoneId, LocalDate anchor, double capacity,
+    private static Snapshot aggregate(LocalDate anchor, double capacity,
             Iterable<Booking> bookings, LocalDateTime begin, LocalDateTime end) {
-        Map<LocalDate, Set<String>> attendees = new HashMap<>();
-        Map<LocalDate, Set<String>> observedDays = new HashMap<>();
         Map<LocalDateTime, Set<String>> observedHours = new HashMap<>();
         Map<LocalDateTime, Long> usedSeconds = new HashMap<>();
         for (Booking booking : bookings) {
@@ -150,26 +146,11 @@ public class ForecastHistoryService {
             for (LocalDateTime hour = start.withMinute(0).withSecond(0).withNano(0);
                     hour.isBefore(finish); hour = hour.plusHours(1)) {
                 LocalDateTime localHour = local(hour);
-                observedDays.computeIfAbsent(localHour.toLocalDate(), ignored -> new HashSet<>())
-                        .add(booking.user);
-                if (booking.zone.equals(zoneId)) {
-                    observedHours.computeIfAbsent(localHour, ignored -> new HashSet<>()).add(booking.user);
-                }
+                observedHours.computeIfAbsent(localHour, ignored -> new HashSet<>()).add(booking.user);
             }
-            boolean checkedIn = false;
             for (int index = 0; index < booking.events.size(); index++) {
                 Event event = booking.events.get(index);
                 if (!"STATE_IN_USE".equals(event.name())) {
-                    continue;
-                }
-                if (!checkedIn) {
-                    checkedIn = true;
-                    if (!event.at().isBefore(begin) && event.at().isBefore(end)) {
-                        attendees.computeIfAbsent(local(event.at()).toLocalDate(), ignored -> new HashSet<>())
-                                .add(booking.user);
-                    }
-                }
-                if (!booking.zone.equals(zoneId)) {
                     continue;
                 }
                 LocalDateTime next = index + 1 < booking.events.size()
@@ -184,13 +165,8 @@ public class ForecastHistoryService {
                 }
             }
         }
-        List<Double> demand = new ArrayList<>();
         List<Hour> hours = new ArrayList<>();
         for (LocalDate day = anchor.minusDays(DAYS - 1L); !day.isAfter(anchor); day = day.plusDays(1)) {
-            if (observedDays.getOrDefault(day, Set.of()).size() < MIN_GROUP) {
-                return null;
-            }
-            demand.add((double) attendees.getOrDefault(day, Set.of()).size());
             boolean observedZoneDay = false;
             for (int hour = 0; hour < 24; hour++) {
                 LocalDateTime slot = day.atTime(hour, 0);
@@ -203,7 +179,7 @@ public class ForecastHistoryService {
                 return null;
             }
         }
-        return new Snapshot(anchor, List.copyOf(demand), List.copyOf(hours));
+        return new Snapshot(anchor, List.copyOf(hours));
     }
 
     private static LocalDateTime utc(LocalDateTime local) {

@@ -12,6 +12,7 @@ import time
 import uuid
 
 import torch
+import weekly_forecast
 
 from experiments import b3_7d_quantile_data, b3_quantile_data, d1_quantile_data, export_d2_final
 from experiments import (export_persistence_fix, train_d2_final, train_export_b3,
@@ -36,6 +37,8 @@ ARTIFACT_FILES = (
     "d1-occupancy-persistence.onnx",
     "d2-find-seat-2026w51.onnx",
     "d2-find-seat-persistence.onnx",
+    weekly_forecast.ARTIFACT,
+    "weekly_metrics.json",
     *MOCK_ARTIFACT_FILES,
     "feature_contract.json",
 )
@@ -71,6 +74,7 @@ def _train(data_dir: Path, work_dir: Path) -> None:
     train_d2_final.main()
     export_d2_final.main()
     export_persistence_fix.main()
+    weekly_forecast.train(data_dir, work_dir)
     print(f"final model training/export took {time.time() - started:.1f}s", flush=True)
 
 
@@ -96,6 +100,7 @@ def _report(data_dir: Path, work_dir: Path) -> dict:
         encoding="utf-8"))
     d2 = json.loads((work_dir / "d1-experiments" / "d2_final_metrics.json").read_text(
         encoding="utf-8"))
+    weekly = json.loads((work_dir / "weekly_metrics.json").read_text(encoding="utf-8"))
     assumptions = _assumption_models(data_dir)
     zone_gaps = {
         name: float(value["calibration_gap_pp"])
@@ -168,6 +173,13 @@ def _report(data_dir: Path, work_dir: Path) -> dict:
             "artifact_exported": True,
         },
     ]
+    models.append({
+        "model": "ZONE_FORECAST_7D", "model_version": weekly["model_version"],
+        "train_rows": weekly["train_rows"], "test_rows": weekly["test"]["n"],
+        **weekly["test"], "by_zone": weekly["by_zone"], "by_horizon": weekly["by_horizon"],
+        "gate": "PASS" if all(gate == "PASS" for gate in weekly["gates"].values()) else "FAIL",
+        "artifact_exported": True,
+    })
     passed = sum(model["gate"] == "PASS" for model in models)
     return {
         "generated_at": datetime.now(timezone.utc).isoformat(),
@@ -176,7 +188,7 @@ def _report(data_dir: Path, work_dir: Path) -> dict:
         "models": models,
         "evaluated_models": len(models),
         "passed_models": passed,
-        "candidate_artifacts": 7,
+        "candidate_artifacts": 8,
         "publishable_models": passed,
         "baseline_models": 3,
         "assumption_models": assumptions,
@@ -197,6 +209,7 @@ def _report(data_dir: Path, work_dir: Path) -> dict:
                 "test 2018-09-01..2019-06-30",
             ],
             "D1/D2": "chronological 55%/15%/30% split by full timestamps; capacity uses training timestamps only; 4-step label windows that cross a partition boundary are dropped",
+            "ZONE_FORECAST_7D": "chronological 55%/15%/30%; 28-day input; all 168 target hours stay within one partition; regional probability calibration uses only the calibration partition",
             "B3-7D": "train targets before 2017-09-01; validation 2017-09-01..2018-08-31; test 2018-09-01..2019-06-30; all 7 target dates stay in the same split",
         },
     }

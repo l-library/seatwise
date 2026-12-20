@@ -1,6 +1,6 @@
 # ONNX 输入输出契约
 
-本文档冻结 2026w51 运行时 B1 / B2 / B3 / B3-7D / D1 / D2 / D3 的 ONNX 输入头、输出头与版本切换方式。
+本文档冻结 2026w51 运行时 B1 / B2 / B3 / B3-7D / ZONE_FORECAST_7D / D1 / D2 / D3 的 ONNX 输入头、输出头与版本切换方式。
 机器可读契约模板见 [`ml/artifacts/feature_contract.json`](../ml/artifacts/feature_contract.json)；
 当前运行 release 中的快照由 `ml/artifacts/CURRENT_RELEASE` 指针解析。
 
@@ -8,6 +8,9 @@
 >
 > B3-7D 是例外：它把长期需求改成 `[batch,7,2]` 比例并新增 `target_features` 头，
 > 因此使用独立模型族 `DAILY_DEMAND_7D` 和独立后端调用，不复用旧 B3 的输入输出契约。
+>
+> `ZONE_FORECAST_7D` 是当前一周预测的运行时模型族（R19）：输入 `features [batch,168,24]`，
+> 输出 `forecast [batch,168,3]`。`DAILY_DEMAND_7D` 仅保留为离线对照，不再由接口调用。
 
 ## 1. 共同约定
 
@@ -18,6 +21,7 @@
   - B1：`stay_quantiles`、`mean_stay_minutes`
   - B2：`probabilities`
   - B3 / B3-7D / D1：`quantiles`
+  - ZONE_FORECAST_7D：`forecast`
   - D2：`probabilities`
   - D3：`expected_waste_seat_minutes`
 - 当前 candidate 版本：
@@ -25,6 +29,7 @@
 ```text
 b3-2026w51
 b3-7d-presence-v1
+zone-7d-v1
 d1-2026w51
 d2-2026w51
 ```
@@ -56,6 +61,7 @@ d3-waste-2026w51-mock
 | B2 | — | — | `b2-noshow-2026w51-mock.onnx` |
 | B3 | `b3-demand-2026w51.onnx` | `b3-demand-persistence.onnx` | `b3-demand-2026w51-mock.onnx` |
 | B3-7D | `b3-demand-7d-2026w51.onnx` | — | — |
+| ZONE_FORECAST_7D | `zone-forecast-7d-v1.onnx` | — | — |
 | D1 | `d1-occupancy-2026w51.onnx` | `d1-occupancy-persistence.onnx` | `d1-occupancy-2026w51-mock.onnx` |
 | D2 | `d2-find-seat-2026w51.onnx` | `d2-find-seat-persistence.onnx` | `d2-find-seat-2026w51-mock.onnx` |
 | D3 | — | — | `d3-waste-2026w51-mock.onnx` |
@@ -203,7 +209,9 @@ in_term / exam / week_norm
 Week5 起长期路径使用独立的 `B3_7D` 工件；旧 B3 保留在 `DAILY_DEMAND` 族，
 长期路径不再由后端逐日递归。B3-7D 的输入输出如下。
 
-## 4.1 B3-7D：未来 7 天需求比例
+## 4.1 B3-7D：未来 7 天需求比例（旧离线模型）
+
+> R19 起接口改由 `ZONE_FORECAST_7D` 直接输出区域小时预测；下列 B3-7D 契约保留供旧工件和离线对照。
 
 ### 输入头
 
@@ -250,6 +258,33 @@ V33 登记的 `b3-7d-presence-v1` 复用同一 ONNX 文件，在后端先计算
 ONNX 输出除以的是同一参考尺度，因此反向还原本地人数时该尺度抵消，输出仍为无量纲比例。
 新版本的 G1 与尺度不变性检查由 `scripts/check_weekly_demand_scale.py` 复现，
 结果见 [一周历史链路验证](evidence/weekly-history-anchor.md)。
+
+## 4.2 ZONE_FORECAST_7D：七天区域小时预测
+
+模型族 `ZONE_FORECAST_7D` 的 `feature_contract=hourly_7d_v1`，输出直接给出未来
+168 小时的占用与找座概率，不调用 B3-7D 或 D2。当前活动版本 `zone-7d-v1` 使用
+`zone-forecast-7d-v1.onnx`。
+
+### 输入头
+
+| 名称 | 形状 | 语义 |
+|---|---|---|
+| `features` | `[batch, 168, 24]` | 168 行按目标小时顺序排列（第 0 行为目标日 00:00）；每行 24 列 |
+
+24 列依次为：7 个区域历史占用统计（`hour_mean`、`hour_p90`、`weekday_hour_mean`、`weekday_hour_p90`、`recent_hour_mean`、`window_mean`、`recent_mean`）、6 个时间周期特征（`hour_sin`、`hour_cos`、`weekday_sin`、`weekday_cos`、`weekend`、`horizon_fraction`）、5 个空座频率与覆盖统计（`weekday_hour_free_frequency`、`hour_free_frequency`、`weekday_sample_fraction`、`recent_free_frequency`、`window_free_frequency`），以及 6 个区域 one-hot（顺序固定为 `KTH Library`、`Newton`、`North Gallery`、`South Gallery`、`South-East Gallery`、`Ångdomen`）。列顺序以 `feature_contract.json` 为准。
+
+### 输出头
+
+```text
+名称：forecast
+形状：[batch, 168, 3]
+位置 0：p50 占用人数/比例
+位置 1：p90 占用人数/比例（p50 <= p90）
+位置 2：find_seat_probability（0..1，阈值 0.8 用于分档）
+```
+
+模型内部已包含区域分层单调 Beta 校准；后端不再做第二步概率变换。
+接口只输出前 `days` 天的记录，并校验 `p50 <= p90`、概率范围、有限值与 168 行长度。
 
 ## 5. D1：区域占用 P50/P90
 

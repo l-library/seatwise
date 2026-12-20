@@ -70,7 +70,7 @@ export default function LongHorizonForecast({ zoneId }: { zoneId: string }) {
           <div className="space-y-1 pt-2">
             <p>基线来源：{value.baseline_source}</p><p>指标口径：代理指标</p>
             <p>锚点日期：{value.anchor_date}</p><p>数据截至：{displayTime(value.feature_as_of)}</p>
-            <p>数据覆盖：{percent(value.coverage)}</p><p>需求模型：{value.demand_model_version}</p>
+            <p>数据覆盖：{percent(value.coverage)}</p><p>占用模型：{value.occupancy_model_version}</p>
             <p>找座模型：{value.find_seat_model_version}</p><p>计算方式：{value.method}</p>
           </div>
         </details>

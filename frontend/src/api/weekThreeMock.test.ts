@@ -24,7 +24,7 @@ test('预测口径、三条上限和角色隔离由 mock 独立执行', async ()
   await expect(apiGet('/admin/models', { token: student })).rejects.toMatchObject({ status: 403 })
   await expect(apiGet('/zones/{zone_id}/find-seat-probability', { ...options, token: operator })).rejects.toMatchObject({ status: 403 })
   await expect(apiGet('/zones', { token: operator })).rejects.toMatchObject({ status: 403 })
-  expect((await apiGet('/admin/models', { token: admin })).items).toHaveLength(6)
+  expect((await apiGet('/admin/models', { token: admin })).items).toHaveLength(7)
 })
 
 test('模型切换只动本族；拒绝越权/缺确认/失败闸门/非法键；重试绑定 actor、目标和归一化意图并重放首次快照', async () => {
@@ -68,8 +68,7 @@ test('长期 mock 随历史时钟滚动，覆盖完整七天和上海日期边�
   const options = { token: student, pathParams: { zone_id: 'zn_east' }, query: { days: '7', granularity: 'hour' } }
   const value = await apiGet('/zones/{zone_id}/long-horizon-forecast', options)
   expect(value).toMatchObject({ available: true, horizon_days: 7, anchor_date: '2031-03-17', target_start: '2031-03-18',
-    demand_model_version: 'demo-demand-7d-v1', find_seat_model_version: 'demo-find-v1', proxy_metric: true })
-  expect(value.demand_ratios).toHaveLength(7)
+    occupancy_model_version: 'demo-zone-7d-v1', find_seat_model_version: 'demo-zone-7d-v1', proxy_metric: true })
   expect(value.series).toHaveLength(168)
   expect(value.series[0].slot_start).toBe('2031-03-18T00:00:00+08:00')
   expect(value.series[167].slot_start).toBe('2031-03-24T23:00:00+08:00')
@@ -80,7 +79,7 @@ test('长期 mock 随历史时钟滚动，覆盖完整七天和上海日期边�
   const next = await apiGet('/zones/{zone_id}/long-horizon-forecast', options)
   expect(next).toMatchObject({ anchor_date: '2031-03-18', target_start: '2031-03-19' })
   const absent = await apiGet('/zones/{zone_id}/long-horizon-forecast', { ...options, query: { from: '2042-03-18' } })
-  expect(absent).toMatchObject({ available: false, insufficient_reason: 'NOT_READY', demand_ratios: [], series: [] })
+  expect(absent).toMatchObject({ available: false, insufficient_reason: 'NOT_READY', series: [] })
   const invalidQueries: Record<string, string>[] = [{ days: '8' }, { days: '1.5' }, { granularity: 'day' }, { from: '2025-02-30' }]
   for (const query of invalidQueries) {
     await expect(apiGet('/zones/{zone_id}/long-horizon-forecast', { ...options, query })).rejects.toMatchObject({ status: 400 })

@@ -5,7 +5,7 @@ import { band, ratio, record, text, timestamp } from './prediction'
 type Forecast = components['schemas']['LongHorizonForecast']
 export type AvailableForecast = Forecast & {
   available: true; target_start: string; anchor_date: string; feature_as_of: string; coverage: number
-  demand_model_version: string; find_seat_model_version: string
+  occupancy_model_version: string; find_seat_model_version: string
 }
 type UnavailableForecast = { available: false; insufficient_reason?: Forecast['insufficient_reason'] }
 const date = (value: unknown): value is string => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) &&
@@ -23,14 +23,10 @@ export function readLongHorizonForecast(value: unknown, zoneId: string): Availab
   if (value.insufficient_reason != null || !ratio(value.coverage) || value.coverage < 0.90 ||
     !date(value.anchor_date) || !date(value.target_start) || value.target_start !== shiftDate(value.anchor_date, 1) ||
     !timestamp(value.feature_as_of) || Date.parse(value.feature_as_of) > Date.now() ||
-    !text(value.demand_model_version) || !text(value.find_seat_model_version) ||
-    !nonnegative(value.anchor_mean_demand) || value.anchor_mean_demand === 0 ||
-    !Array.isArray(value.demand_ratios) || value.demand_ratios.length !== 7 ||
+    !text(value.occupancy_model_version) || !text(value.find_seat_model_version) ||
     !Array.isArray(value.series) || value.series.length > 168 ||
     (value.data_notes !== undefined && (!Array.isArray(value.data_notes) || !value.data_notes.every(text)))) return
   const start = value.target_start
-  if (!value.demand_ratios.every((item: unknown, index: number) => record(item) && item.target_date === shiftDate(start, index) &&
-    nonnegative(item.p50_ratio) && nonnegative(item.p90_ratio) && item.p50_ratio <= item.p90_ratio)) return
   const seen = new Set<number>()
   const from = Date.parse(`${start}T00:00:00+08:00`)
   const to = Date.parse(`${shiftDate(start, 7)}T00:00:00+08:00`)

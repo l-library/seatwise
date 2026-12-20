@@ -20,7 +20,7 @@ public class ModelGatePolicy {
         Map<String, Object> gates = parse(row.gates());
         List<String> required = switch (row.family()) {
             case "DAILY_DEMAND", "DAILY_DEMAND_7D" -> List.of("g1");
-            case "OCCUPANCY", "FIND_SEAT" -> List.of("g2", "g3");
+            case "OCCUPANCY", "FIND_SEAT", "ZONE_FORECAST_7D" -> List.of("g2", "g3");
             default -> List.of("contract");
         };
         return required.stream().allMatch(key -> "PASS".equals(gates.get(key)))
