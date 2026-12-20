@@ -44,25 +44,26 @@ export default function LongHorizonForecast({ zoneId }: { zoneId: string }) {
         <section className="space-y-2 rounded-xl border border-line p-3" aria-label="选中时刻预测" aria-live="polite">
           <h4 className="font-medium text-heading">{date} {String(hour).padStart(2, '0')}:00</h4>
           {!selected ? <p>暂无数据</p> : <>
-            <p className="font-semibold text-heading">找座机会：{{ LOW: '较少', MEDIUM: '一般', HIGH: '较多' }[selected.band]}</p>
-            <dl className="grid grid-cols-3 gap-2 text-sm">
-              <div><dt className="sw-muted">找座概率</dt><dd className="text-lg font-semibold text-brand">{percent(selected.find_seat_probability)}</dd></div>
-              <div><dt className="sw-muted">占用 P50</dt><dd className="text-lg font-semibold text-heading">{percent(selected.p50)}</dd></div>
-              <div><dt className="sw-muted">占用 P90</dt><dd className="text-lg font-semibold text-heading">{percent(selected.p90)}</dd></div>
+            <dl className="grid grid-cols-3 items-end gap-2 text-sm">
+              <div><dt className="sw-muted">预计占用（P50）</dt><dd className="text-3xl font-semibold text-brand">{percent(selected.p50)}</dd></div>
+              <div><dt className="sw-muted">找座概率</dt><dd className="text-base font-medium text-heading">{percent(selected.find_seat_probability)}</dd></div>
+              <div><dt className="sw-muted">占用 P90</dt><dd className="text-base font-medium text-heading">{percent(selected.p90)}</dd></div>
             </dl>
+            <p className="text-xs sw-muted">找座机会：{{ LOW: '较少', MEDIUM: '一般', HIGH: '较多' }[selected.band]}</p>
           </>}
         </section>
-        <h4 className="font-medium text-heading">每小时找座概率与占用</h4>
+        <h4 className="font-medium text-heading">每小时预计占用</h4>
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-6" role="group" aria-label="预测小时">
           {points.map((point, index) => <button type="button" key={index} aria-pressed={hour === index}
-            aria-label={`${String(index).padStart(2, '0')}:00${point ? ` 找座概率 ${percent(point.find_seat_probability)}` : ' 暂无数据'}`}
+            aria-label={`${String(index).padStart(2, '0')}:00${point ? ` 预计占用 ${percent(point.p50)} 找座概率 ${percent(point.find_seat_probability)} 占用 P90 ${percent(point.p90)}` : ' 暂无数据'}`}
             className={`min-w-0 space-y-1 rounded-xl border p-3 text-left ${hour === index ? 'border-brand bg-brand-soft' : 'border-line'}`}
             onClick={() => setHour(index)}>
             <span className="block font-medium text-heading">{point ? displayClock(point.slot_start) : `${String(index).padStart(2, '0')}:00`}</span>
             {!point ? <span className="block text-sm sw-muted">暂无数据</span> : <>
-              <span className="block font-semibold text-brand">{percent(point.find_seat_probability)}</span>
-              <span aria-hidden="true" className="block h-1 overflow-hidden rounded bg-canvas"><span className="block h-full bg-brand" style={{ width: percent(point.find_seat_probability) }} /></span>
-              <span className="block text-xs sw-muted">占用 P50 {percent(point.p50)} / P90 {percent(point.p90)}</span>
+              <span className="block text-xs sw-muted">预计占用 <span className="text-xl font-semibold text-brand">{percent(point.p50)}</span></span>
+              <span aria-hidden="true" className="block h-1 overflow-hidden rounded bg-canvas"><span className="block h-full bg-brand" style={{ width: percent(point.p50) }} /></span>
+              <span className="block text-xs sw-muted">找座概率 {percent(point.find_seat_probability)}</span>
+              <span className="block text-xs sw-muted">占用 P90 {percent(point.p90)}</span>
             </>}
           </button>)}
         </div>
