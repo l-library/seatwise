@@ -301,9 +301,9 @@
 
 `GET /zones/{zone_id}/occupancy-timeline?from=...&to=...` 返回 30 分钟粒度的 D1 区域占用轨迹，含 `proxy_metric`、`context` 与 `series[]`。每个点返回 D1 占用 `p50`、`p90` 和 `band`；`band` 表示占用分档，不能冒充 D2 找座成功率，也不能推断单座状态。旧的 `series.probability` 字段已废弃，固定为 null；未来两小时的 D2 趋势按每个半小时分别查询 `find-seat-probability`，每个结果独立校验六项口径。
 
-`GET /zones/{zone_id}/long-horizon-forecast?from=2025-06-03&days=7&granularity=hour` 是系统设计演示路径，不是重新训练的长期占用模型。它调用已导出的 B3-7D ONNX 一次，由模型内部的 7 天自回归 rollout 输出每天相对锚点前 28 天平均日需求的 P50/P90 比例；再把比例乘到 KTH `simulation_history_log` 中过去 28 天同一时钟小时的平均/P90 占用基线，得到长期占用 P50/P90；最后把长期占用交给当前 D2 做代理“找座概率”。`from` 省略时使用最新日需求数据的次日；提供 `from` 时锚点是它的前一天；`days` 取 1～7。每个 `series` 点带 `slot_start`、`p50`/`p90`、`find_seat_probability`、`band` 及 KTH 基线值；响应固定带 `proxy_metric=true`、`demand_model_version`、`find_seat_model_version`、`anchor_date`、`anchor_mean_demand`、`target_start`、`coverage` 与 `data_notes`，`available=false` 时不返回数字。
+`GET /zones/{zone_id}/long-horizon-forecast?days=7&granularity=hour` 使用当前数据库的历史事件。默认锚点为区域最新完整上海日历日，目标从其次日开始；显式 `from` 的锚点为前一日，只读取目标日前创建的预约与状态事件。连续 28 天的日需求为全馆每日首次签到去重人数，区域小时基线按同窗口内实际在座区间计算，排除暂离。日需求按窗口均值归一到模型元数据的训练参考尺度；B3-7D 单次输出七天需求比例，乘小时平均/P90 利用率后交给 D2 计算找座概率。`days` 为 1～7，每天最多 24 个小时点。
 
-该路径依赖 `daily_demand_history`（B3 日需求历史）与 KTH 4 周演示占用；两者没有真实日期重叠，只用“同一时钟小时”连接，属于跨数据集 ratio transfer。当前 D2 未按长期占用重训，所以 `find_seat_probability` 只能作为演示映射，不能作为实际长期找座精度。
+响应的 `baseline_source=BOOKING_EVENTS`，`method=b3_ratio_transfer_presence_baseline`；保留 `proxy_metric=true`、模型版本、`anchor_date`、`anchor_mean_demand`、`target_start`、`coverage` 与计算口径 `data_notes`。`feature_as_of` 为锚点上海日终。小时分组至少 5 人，覆盖率至少 0.90；缺失整日、模型或日历不可用时 `available=false` 且清空预测序列。在线路径不依赖 KTH/HKUST 原始文件或固定日期种子，也不把缺失观测当作零。
 
 ### 3.3 预约与使用
 
@@ -570,11 +570,11 @@
       "gates": { "g1": "PASS" }
     },
     {
-      "model_version": "b3-7d-2026w51",
+      "model_version": "b3-7d-presence-v1",
       "family": "DAILY_DEMAND_7D",
       "trained_on": { "from": "2014-02-01", "to": "2018-08-31" },
       "status": "ACTIVE",
-      "metrics": { "mae": 0.296707, "persistence_mae": 0.524968, "relative_gain": 0.400296, "relative_gain_weekly": 0.192068, "p50_coverage": 0.671477, "p90_coverage": 0.925445 },
+      "metrics": { "input_transform": "mean_normalize", "input_reference_demand": 3188.109375, "p50_mae_ratio": 0.375294, "persistence_mae_ratio": 0.524968, "relative_gain": 0.241166, "p50_coverage": 0.683502, "p90_coverage": 0.801347 },
       "gates": { "g1": "PASS" }
     },
     {

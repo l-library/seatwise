@@ -88,9 +88,9 @@ Week3 实际实现按已确认口径：D1 只使用占用历史，不使用 B3/B
 
 Week4 起模型侧让 B1/B2/B3/D1/D2/D3 六个族共用固定的 ONNX 输入输出契约：缺 B1/B2/D3 真实标签时也提供同名输入输出的 mock/assumption ONNX（B1/B2 为常量函数，D3 为期望浪费公式），后端仍走同一个模型加载和打分路径。B1/B2/D3 的 `metrics.assumption_only=true` 仅用于内部批量计算，不能伪装成已训练或已校准的正式模型；C1/C2/C3 仍是决策/模拟算法，不包装成 ONNX 模型。
 
-Week5 新增独立的 `B3-7D`（`DAILY_DEMAND_7D`）ONNX：它把 7 步自回归 rollout 放在模型内，一次推理输出未来 7 天相对锚点前 28 天平均日需求的 P50/P90 比例（`[batch,7,2]`），后端不再逐日调用 B3。`GET /zones/{zone_id}/long-horizon-forecast` 只调用一次该工件，再把比例乘上 KTH `simulation_history_log` 过去 28 天同一时钟小时的平均/P90 利用率和容量（占用 = clamp(基线 × 比例)）；当前 D2 把长期占用分位映射为代理找座概率。KTH 与 B3 的日期没有真实重叠，`KTH_FAKE` 也不是当前校园实测，因此所有结果固定 `proxy_metric=true` 并附 `data_notes`。该路径只读 `daily_demand_history`、KTH 演示历史和模型结果，不写业务表；D1/D2 的 2 小时口径保持不变。长期 D2 校准、真实长期标签与新的结果表留待后续。
+Week5 新增独立的 `B3-7D`（`DAILY_DEMAND_7D`）ONNX：模型内执行 7 步 rollout，单次输出未来 7 天相对截至锚点的 28 天平均日需求的 P50/P90 比例（`[batch,7,2]`）。Issue #52 将 `GET /zones/{zone_id}/long-horizon-forecast` 接到预约与在座事件历史：`insight.ForecastHistoryService` 在只读账号的 REPEATABLE_READ 事务中选择区域最新完整上海日历日，并读取截至该日的连续 28 天。日需求为全馆每日首次签到的去重人数，返回事件不重复计入；小时占用按 `STATE_IN_USE` 到下一个状态事件的区间积分，排除暂离并裁剪预约边界。小时分组至少 5 人，缺失或隐私过滤不补零，总覆盖率至少 0.90；缺失整日时不出数。`b3-7d-presence-v1` 在调用不可变 ONNX 前，将日需求除以窗口均值再乘模型元数据的 `input_reference_demand=3188.109375`，保留历史形状并对齐训练输入尺度；输出比例乘同窗口小时平均/P90 利用率，再由 D2 计算找座概率。输入变换与留出集门禁注册在 V33，核验见 `scripts/check_weekly_demand_scale.py`。显式 `from` 只读取目标日前创建的预约及目标日前的事件，不依赖预约当前状态。响应保留 `proxy_metric=true`、模型版本、锚点及覆盖率，`feature_as_of` 为锚点上海日终。在线路径不再读取 `daily_demand_history` 或 `KTH_FAKE`，不写业务表；D1/D2 两小时路径不变。
 
-前端（Issue #44）在 `PredictionPanel` 内按需挂载独立的一周预测组件，复用 API 客户端和可取消的查询状态。一次读取七天整包，默认不传 `from`；日期从 `target_start` 推导，第五天为起点加四天，小时按 Asia/Shanghai 匹配。独立响应解析校验区域、锚点/日期范围、模型版本、覆盖率、分位与概率边界、整点及重复时刻；`available=false` 时先丢弃所有预测字段。缺失小时保留空格，不补零或跨缺口连线；换区域与重试立即隐藏旧结果，取消后的响应不能回填。主界面只展示预测，来源、代理口径与版本等元数据折叠在「数据详情」。开发 mock 直接返回固定锚点的整包响应，不在浏览器训练或执行 rollout。
+前端（Issue #44）在 `PredictionPanel` 内按需挂载独立的一周预测组件，复用 API 客户端和可取消的查询状态。一次读取七天整包，默认不传 `from`；日期从 `target_start` 推导，第五天为起点加四天，小时按 Asia/Shanghai 匹配。独立响应解析校验区域、锚点/日期范围、模型版本、覆盖率、分位与概率边界、整点及重复时刻；`available=false` 时先丢弃所有预测字段。缺失小时保留空格，不补零或跨缺口连线；换区域与重试立即隐藏旧结果，取消后的响应不能回填。主界面只展示预测，来源、代理口径与版本等元数据折叠在「数据详情」。开发 mock 根据注入时钟生成历史锚点及整包响应，不在浏览器训练或执行 rollout。
 
 ![图 A-1 基线模型对照](fig/figA1_baseline_mae.png)
 

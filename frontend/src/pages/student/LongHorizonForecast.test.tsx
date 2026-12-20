@@ -18,11 +18,12 @@ test('整包读取七天，按响应日期切到第五天十点；不改变锚�
   const fetcher = vi.fn(mockFetch)
   await login(fetcher)
   render(<LongHorizonForecast zoneId="zn_east" />)
-  await screen.findByRole('button', { name: '第 5 天 2025-06-07' })
-  fireEvent.click(screen.getByRole('button', { name: '第 5 天 2025-06-07' }))
+  await screen.findByRole('button', { name: '第 5 天 2040-03-22' })
+  fireEvent.click(screen.getByRole('button', { name: '第 5 天 2040-03-22' }))
   fireEvent.click(screen.getByRole('button', { name: '10:00 找座概率 46%' }))
   const selected = within(screen.getByRole('region', { name: '选中时刻预测' }))
-  expect(selected.getByRole('heading', { name: '2025-06-07 10:00' })).toBeTruthy()
+  expect(selected.getByRole('heading', { name: '2040-03-22 10:00' })).toBeTruthy()
+  expect(screen.getByText('基于截至 2040-03-17 的历史数据')).toBeTruthy()
   expect(selected.getByText('46%')).toBeTruthy()
   expect(selected.getByText('67%')).toBeTruthy()
   expect(selected.getByText('98%')).toBeTruthy()
@@ -31,7 +32,7 @@ test('整包读取七天，按响应日期切到第五天十点；不改变锚�
   const details = screen.getByText('数据详情').closest('details')!
   expect(details.open).toBe(false)
   expect(details.textContent).toContain('指标口径：代理指标')
-  expect(screen.getByRole('region', { name: '一周找座预测' }).textContent).not.toMatch(/估算|演示|不代表|不说明/)
+  expect(screen.getByRole('region', { name: '一周找座预测' }).textContent).not.toMatch(/模拟数据|估算|演示|不代表|不说明/)
 })
 
 test('缺失小时显示暂无数据，零概率仍显示为零', async () => {
@@ -68,7 +69,7 @@ test.each(['unavailable', 'coverage', 'malformed', 'offline', 'timeout'] as cons
   expect(screen.queryByText('需求模型：demo-demand-7d-v1')).toBeNull()
   fail = false
   fireEvent.click(screen.getByRole('button', { name: '重新读取一周预测' }))
-  await screen.findByRole('button', { name: '第 1 天 2025-06-03' })
+  await screen.findByRole('button', { name: '第 1 天 2040-03-18' })
 })
 
 test('切换区域立即隐藏旧数据并取消旧请求；迟到响应不能覆盖新区域', async () => {

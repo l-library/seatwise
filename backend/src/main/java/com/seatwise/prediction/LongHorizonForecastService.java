@@ -1,9 +1,8 @@
 package com.seatwise.prediction;
 
 import com.seatwise.common.ProblemException;
+import com.seatwise.insight.ForecastHistoryService;
 import com.seatwise.ops.FeatureFlagService;
-import com.seatwise.policy.KthOccupancyHistoryService;
-import com.seatwise.policy.SimulationHistoryRepository;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
@@ -16,16 +15,13 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+import org.springframework.dao.DataAccessException;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
+import tools.jackson.databind.ObjectMapper;
 
-/**
- * Long-horizon v1: one B3-7D ONNX inference gives seven demand ratios (rollout is inside
- * the artifact), multiplied by the KTH 28-day same-hour occupancy baseline, then mapped
- * through the current D2 scorer.
- * It is an explicitly labelled cross-dataset demo, not a trained 7-day occupancy model.
- */
+/** B3-7D demand ratios applied to the same historical window's hourly presence baseline. */
 @Service
 public class LongHorizonForecastService {
 
@@ -33,7 +29,6 @@ public class LongHorizonForecastService {
     private static final double MIN_COVERAGE = 0.90;
     private static final int DEMAND_DAYS = 28;
     private static final int HOURS = 24;
-    private static final String KTH_SOURCE = "KTH_FAKE";
 
     private record DemandRatio(LocalDate targetDate, double p50Ratio, double p90Ratio) {
     }
@@ -42,36 +37,34 @@ public class LongHorizonForecastService {
     }
 
     private final JdbcTemplate jdbc;
-    private final LongHorizonHistoryRepository history;
+    private final ForecastHistoryService history;
     private final PredictionScorer scorer;
-    private final PredictionCalendar calendar;
     private final ModelRepository models;
     private final ModelGatePolicy gatePolicy;
     private final PredictionProperties properties;
     private final FeatureFlagService featureFlags;
-    private final KthOccupancyHistoryService kthHistory;
     private final PredictionFeatures features;
+    private final ObjectMapper mapper;
 
     public LongHorizonForecastService(
             JdbcTemplate jdbc,
-            LongHorizonHistoryRepository history,
+            ForecastHistoryService history,
             PredictionScorer scorer,
             PredictionCalendar calendar,
             ModelRepository models,
             ModelGatePolicy gatePolicy,
             PredictionProperties properties,
             FeatureFlagService featureFlags,
-            KthOccupancyHistoryService kthHistory) {
+            ObjectMapper mapper) {
         this.jdbc = jdbc;
         this.history = history;
         this.scorer = scorer;
-        this.calendar = calendar;
         this.models = models;
         this.gatePolicy = gatePolicy;
         this.properties = properties;
         this.featureFlags = featureFlags;
-        this.kthHistory = kthHistory;
         this.features = new PredictionFeatures(calendar, scorer.zoneCategories());
+        this.mapper = mapper;
     }
 
     public Map<String, Object> forecast(String zoneId, LocalDate from, int days) {
@@ -93,32 +86,20 @@ public class LongHorizonForecastService {
                 || !gatePolicy.publishable(d2)) {
             return unavailable(body, "MODEL_UNAVAILABLE");
         }
-        LocalDate latest = from == null
-                ? history.latestDemandDay().orElse(null)
-                : from.minusDays(1);
-        if (latest == null) {
-            return unavailable(body, "NOT_READY");
-        }
-        LocalDate anchor = latest;
-        LocalDate targetStart = anchor.plusDays(1);
-        if (from != null) {
-            targetStart = from;
-        }
-        List<Double> values = demandHistory(anchor);
-        if (values == null) {
-            return unavailable(body, "NOT_READY");
-        }
-        Map<Integer, Baseline> baselines;
-        double coverage;
+        ForecastHistoryService.Snapshot snapshot;
         try {
-            baselines = baselines(zoneId, anchor);
-            if (baselines.isEmpty()) {
-                return unavailable(body, "NOT_READY");
-            }
-            coverage = baselineCoverage(zoneId, anchor);
-        } catch (IllegalStateException exception) {
+            snapshot = history.snapshot(zoneId, from).orElse(null);
+        } catch (DataAccessException exception) {
             return unavailable(body, "NOT_READY");
         }
+        if (snapshot == null) {
+            return unavailable(body, "NOT_READY");
+        }
+        LocalDate anchor = snapshot.anchor();
+        LocalDate targetStart = anchor.plusDays(1);
+        List<Double> values = snapshot.demand();
+        Map<Integer, Baseline> baselines = baselines(snapshot.hours());
+        double coverage = snapshot.coverage();
         if (coverage < MIN_COVERAGE) {
             body.put("coverage", round(coverage));
             return unavailable(body, "COVERAGE_INSUFFICIENT");
@@ -127,9 +108,17 @@ public class LongHorizonForecastService {
         if (!(anchorMean > 0.0)) {
             return unavailable(body, "NOT_READY");
         }
+        var metadata = mapper.readTree(b3.metrics());
+        double reference = metadata.path("input_reference_demand").asDouble(Double.NaN);
+        if (!"mean_normalize".equals(metadata.path("input_transform").asString())
+                || !Double.isFinite(reference) || reference <= 0.0) {
+            return unavailable(body, "MODEL_UNAVAILABLE");
+        }
+        // The ratio model's absolute input scale is its training demand, not local attendance units.
+        List<Double> scaled = values.stream().map(value -> value / anchorMean * reference).toList();
         Map<String, float[]> inputs;
         try {
-            inputs = features.b3SevenDayInputs(values, anchor);
+            inputs = features.b3SevenDayInputs(scaled, anchor);
         } catch (IllegalStateException exception) {
             return unavailable(body, "NOT_READY");
         }
@@ -164,19 +153,17 @@ public class LongHorizonForecastService {
             body.put("anchor_date", anchor.toString());
             body.put("target_start", targetStart.toString());
             body.put("anchor_mean_demand", round(anchorMean));
-            body.put("feature_as_of", formatDay(anchor));
+            body.put("feature_as_of", format(toUtc(anchor.plusDays(1).atStartOfDay()).minusSeconds(1)));
             body.put("available", true);
             body.put("demand_model_version", b3.modelVersion());
             body.put("find_seat_model_version", d2.modelVersion());
             body.put("model_version", b3.modelVersion());
             body.put("series", series);
             body.put("data_notes", List.of(
-                    "B3-7D ONNX 内部完成 7 天自回归 rollout；比例分母固定为锚点前 28 天平均日需求。",
-                    "KTH 基线为 KTH_FAKE 过去 28 天同一时钟小时的平均/ P90 利用率和容量；"
-                            + "KTH 数据与 B3 需求日期没有真实日历对齐，这是跨数据集 ratio transfer 演示。",
-                    "预测占用 = 基线占用 × B3 比例，并限制在 [0,1]；D2 为当前 2 小时模型的代理映射，"
-                            + "不是重新校准的长期 D2 模型。",
-                    "所有结果均标记 proxy_metric=true；不能作为实际校园长期预测精度或因果结论。"));
+                    "日需求为每日首次签到的去重人数；比例分母为截至锚点的 28 天平均日需求。",
+                    "输入按历史均值归一到模型参考尺度，输出需求比例乘回历史小时基线。",
+                    "小时基线由同一历史窗口内的在座事件区间计算，暂离时间不计入在座时长。",
+                    "占用 = 小时基线 × B3-7D 需求比例；找座概率由 D2 计算。"));
             return body;
         } catch (Exception exception) {
             return unavailable(body, "MODEL_UNAVAILABLE");
@@ -190,8 +177,8 @@ public class LongHorizonForecastService {
         body.put("horizon_days", days);
         body.put("granularity", "hour");
         body.put("proxy_metric", true);
-        body.put("baseline_source", KTH_SOURCE);
-        body.put("method", "b3_ratio_transfer_kth_baseline");
+        body.put("baseline_source", "BOOKING_EVENTS");
+        body.put("method", "b3_ratio_transfer_presence_baseline");
         if (from != null) {
             body.put("requested_from", from.toString());
         }
@@ -225,26 +212,10 @@ public class LongHorizonForecastService {
         return names.get(0);
     }
 
-    private List<Double> demandHistory(LocalDate anchor) {
-        Map<LocalDate, Double> rows = history.demandBetween(
-                anchor.minusDays(DEMAND_DAYS - 1L), anchor.plusDays(1));
-        List<Double> values = new ArrayList<>(DEMAND_DAYS);
-        for (int index = 0; index < DEMAND_DAYS; index++) {
-            Double value = rows.get(anchor.minusDays(DEMAND_DAYS - 1L - index));
-            if (value == null || !Double.isFinite(value) || value < 0.0) {
-                return null;
-            }
-            values.add(value);
-        }
-        return values;
-    }
-
-    private Map<Integer, Baseline> baselines(String zoneId, LocalDate anchor) {
-        List<SimulationHistoryRepository.KthObservation> rows = kthHistory.baseline(
-                zoneId, anchor.minusDays(DEMAND_DAYS - 1L), anchor.plusDays(1));
+    private Map<Integer, Baseline> baselines(List<ForecastHistoryService.Hour> rows) {
         Map<Integer, Map<LocalDate, List<Double>>> byHour = new TreeMap<>();
         Map<Integer, DoubleList> capacities = new HashMap<>();
-        for (SimulationHistoryRepository.KthObservation row : rows) {
+        for (ForecastHistoryService.Hour row : rows) {
             int hour = row.slotStart().getHour();
             double utilization = row.capacity() <= 0.0 ? 0.0
                     : clamp(row.occupied() / row.capacity());
@@ -269,22 +240,6 @@ public class LongHorizonForecastService {
                     percentile(daily, 0.90), capacity));
         }
         return result;
-    }
-
-    private double baselineCoverage(String zoneId, LocalDate anchor) {
-        List<SimulationHistoryRepository.KthObservation> rows = kthHistory.baseline(
-                zoneId, anchor.minusDays(DEMAND_DAYS - 1L), anchor.plusDays(1));
-        int slots = 0;
-        int expected = DEMAND_DAYS * HOURS;
-        Map<String, Boolean> seen = new HashMap<>();
-        for (SimulationHistoryRepository.KthObservation row : rows) {
-            int hour = row.slotStart().getHour();
-            String key = row.slotStart().toLocalDate() + "|" + hour;
-            if (seen.putIfAbsent(key, Boolean.TRUE) == null) {
-                slots++;
-            }
-        }
-        return Math.min(1.0, slots / (double) expected);
     }
 
     private List<Map<String, Object>> series(String zoneId, List<DemandRatio> ratios,
@@ -352,10 +307,6 @@ public class LongHorizonForecastService {
 
     private static String band(double probability) {
         return probability < 0.4 ? "LOW" : probability < 0.7 ? "MEDIUM" : "HIGH";
-    }
-
-    private static String formatDay(LocalDate date) {
-        return date.atStartOfDay().atOffset(ZoneOffset.UTC).format(ISO);
     }
 
     private static String format(LocalDateTime utc) {

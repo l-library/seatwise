@@ -293,7 +293,7 @@ export interface paths {
         };
         /**
          * 长期占用与找座预测（代理）
-         * @description 未来 1～7 天、小时粒度的长期演示。用 B3-7D 单次 ONNX 推理得到相对过去 28 天 平均日需求的 7 天比例，再乘 KTH 过去 28 天同一时钟小时的占用基线；找座概率由当前 D2 代理映射。KTH 为演示基线数据，不是当前校园实测；结果不是重新校准的长期模型。
+         * @description 基于连续 28 个完整上海日历日的预约与签到历史，预测随后 1～7 天的小时占用及找座概率。 日需求为全馆每日首次签到的去重人数，区域占用按在座事件区间计算；两者读取同一只读事务快照。 日需求按 28 天均值归一到模型版本指定的参考尺度，B3-7D 单次推理得到日需求比例， 乘以同窗口的小时占用基线，再由 D2 映射找座概率。 缺失日不补零，小时聚合参与人数至少为 5，覆盖率至少为 0.90。
          */
         get: operations["longHorizonForecast"];
         put?: never;
@@ -1585,7 +1585,7 @@ export interface components {
             baseline_p90: number;
             baseline_capacity: number;
         };
-        /** @description 长期 v1 代理结果。B3 比例与 KTH 基线来自不同数据集/日期窗口，只能作为 ratio transfer 系统设计演示；不是实际校园长期预测精度或因果结论。 */
+        /** @description 基于预约及在座事件历史的小时预测。需求与占用使用同一连续 28 天窗口； anchor_date 为最后一个完整历史日，target_start 为其后一天。 */
         LongHorizonForecast: {
             zone: components["schemas"]["ZoneRef"];
             available: boolean;
@@ -1594,16 +1594,16 @@ export interface components {
             granularity: "hour";
             /** @description 本路径始终为 true，界面必须标「代理 / 估算」。 */
             proxy_metric: boolean;
-            /** @example KTH_FAKE */
+            /** @example BOOKING_EVENTS */
             baseline_source: string;
-            /** @example b3_ratio_transfer_kth_baseline */
+            /** @example b3_ratio_transfer_presence_baseline */
             method: string;
             insufficient_reason?: components["schemas"]["InsufficientReason"] | null;
             /** Format: date */
             requested_from?: string | null;
             /** Format: date */
             anchor_date?: string | null;
-            /** @description 锚点前 28 天实际平均日需求；B3-7D 的比例分母在 ONNX 内固定使用它。 */
+            /** @description 截至锚点的 28 天全馆每日首次签到去重人数的均值；B3-7D 的比例分母。 */
             anchor_mean_demand?: number | null;
             /** Format: date */
             target_start?: string | null;
@@ -1612,7 +1612,7 @@ export interface components {
             coverage?: number;
             demand_model_version?: string | null;
             find_seat_model_version?: string | null;
-            /** @description 当前生效的 B3-7D 版本（如 b3-7d-2026w51）。 */
+            /** @description 当前生效的 B3-7D 版本（如 b3-7d-presence-v1）。 */
             model_version?: string | null;
             demand_ratios: components["schemas"]["LongHorizonDemandRatio"][];
             series: components["schemas"]["LongHorizonPoint"][];
@@ -3056,7 +3056,7 @@ export interface operations {
         parameters: {
             query?: {
                 /**
-                 * @description 目标起始日期（含）；省略时使用最新日需求数据的次日。
+                 * @description 目标起始日期（含）；省略时使用该区域最新完整历史日的次日。显式指定时仅使用目标日前已记录的事件。
                  * @example
                  */
                 from?: string;

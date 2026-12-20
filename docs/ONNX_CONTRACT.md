@@ -24,7 +24,7 @@
 
 ```text
 b3-2026w51
-b3-7d-2026w51
+b3-7d-presence-v1
 d1-2026w51
 d2-2026w51
 ```
@@ -241,6 +241,15 @@ horizon 0..6：D+1 .. D+7
 模型在 ONNX 内执行 7 步 rollout：用 P50 回填 28 天序列，最后统一除以初始 28 天
 平均需求。后端 `GET /zones/{zone_id}/long-horizon-forecast` 只调用一次
 `quantiles`，读取 7×2 个比例；不再在后端循环调用 B3。
+
+V33 登记的 `b3-7d-presence-v1` 复用同一 ONNX 文件，在后端先计算
+`scaled[d] = daily_checkins[d] / mean(daily_checkins) * input_reference_demand`，
+再把 `log1p(scaled[d])` 写入 `sequence` 首列。元数据必须声明
+`input_transform=mean_normalize` 与正数 `input_reference_demand`（当前为 3188.109375，
+由训练段历史窗口均值确定）；缺失时长期路径返回 `MODEL_UNAVAILABLE`。
+ONNX 输出除以的是同一参考尺度，因此反向还原本地人数时该尺度抵消，输出仍为无量纲比例。
+新版本的 G1 与尺度不变性检查由 `scripts/check_weekly_demand_scale.py` 复现，
+结果见 [一周历史链路验证](evidence/weekly-history-anchor.md)。
 
 ## 5. D1：区域占用 P50/P90
 

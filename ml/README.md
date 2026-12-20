@@ -92,15 +92,19 @@ The current active versions are the tuned candidates:
 
 ```text
 b3-2026w51
-b3-7d-2026w51
+b3-7d-presence-v1
 d1-2026w51
 d2-2026w51
 ```
 
 `b3-2026w51` remains the legacy one-day `DAILY_DEMAND` active version;
-`b3-7d-2026w51` is the active `DAILY_DEMAND_7D` version used by the long-horizon
-endpoint. B3-7D outputs `[batch, 7, 2]` ratios and does not have a persistence
-artifact.
+V33 replaces `b3-7d-2026w51` with `b3-7d-presence-v1` for the long-horizon
+endpoint. It keeps the existing ONNX artifact and versions the attendance-input
+mean normalization in registry metadata (`input_reference_demand=3188.109375`).
+B3-7D outputs `[batch, 7, 2]` ratios and does not have a persistence artifact.
+Run `ml/.venv/bin/python scripts/check_weekly_demand_scale.py` from the repository
+root after building the B3-7D dataset to reproduce the adapter's held-out G1 and
+scale-invariance checks.
 
 The B1/B2/D3 families currently point at mock versions:
 

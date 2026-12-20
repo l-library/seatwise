@@ -34,6 +34,7 @@ export default function LongHorizonForecast({ zoneId }: { zoneId: string }) {
     {result.loading ? <p role="status">正在读取一周预测…</p> : 'error' in result ? <p role="alert">一周预测读取失败，请重试。</p> : !value ?
       <p role="status">{data?.insufficient_reason && Object.hasOwn(reasons, data.insufficient_reason) ? reasons[data.insufficient_reason] : '一周预测数据暂不可用'}</p> : <>
         <p className="text-sm"><span className="font-medium text-heading">{value.zone.name}</span> · {value.target_start} 至 {shiftDate(value.target_start, 6)}<span className="sw-muted"> · 上海时间</span></p>
+        <p className="text-xs sw-muted">基于截至 {value.anchor_date} 的历史数据</p>
         <div className="flex flex-wrap gap-2" role="group" aria-label="预测日期">
           {Array.from({ length: 7 }, (_, index) => <button type="button" key={index} aria-pressed={day === index}
             className={day === index ? 'sw-primary' : 'sw-button'} onClick={() => setDay(index)}>

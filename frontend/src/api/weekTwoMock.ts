@@ -658,12 +658,13 @@ function longHorizonForecast(facility: Facility, search: URLSearchParams) {
   const find = models.find((item) => item.family === 'FIND_SEAT' && item.status === 'ACTIVE')
   const envelope: Schema['LongHorizonForecast'] = { zone: { id: facility.zone.id, name: facility.zone.name },
     available: false, horizon_days: days, granularity: 'hour', proxy_metric: true,
-    baseline_source: 'KTH_FAKE', method: 'b3_ratio_transfer_kth_baseline',
+    baseline_source: 'BOOKING_EVENTS', method: 'b3_ratio_transfer_presence_baseline',
     ...(from === null ? {} : { requested_from: from }), demand_ratios: [], series: [] }
   if (!demand || !find || demand.gates.g1 !== 'PASS' || find.gates.g2 !== 'PASS' || find.gates.g3 !== 'PASS') {
     return json<Schema['LongHorizonForecast']>({ ...envelope, insufficient_reason: 'MODEL_UNAVAILABLE' })
   }
-  const target = '2025-06-03'
+  const anchor = day(-1)
+  const target = shiftDate(anchor, 1)
   if (from !== null && from !== target) return json<Schema['LongHorizonForecast']>({ ...envelope, insufficient_reason: 'NOT_READY' })
   const ratios = [0.92, 1.04, 0.98, 1.12, 1.20, 0.84, 0.79].slice(0, days).map((p50_ratio, index) => ({
     target_date: shiftDate(target, index), p50_ratio, p90_ratio: p50_ratio + 0.18,
@@ -678,8 +679,8 @@ function longHorizonForecast(facility: Facility, search: URLSearchParams) {
       p50, p90, find_seat_probability: probability, band: probability >= 0.7 ? 'HIGH' : probability >= 0.4 ? 'MEDIUM' : 'LOW',
       baseline_p50, baseline_p90, baseline_capacity: facility.capacity }
   }))
-  return json<Schema['LongHorizonForecast']>({ ...envelope, available: true, anchor_date: '2025-06-02',
-    anchor_mean_demand: 3200, target_start: target, feature_as_of: '2025-06-02T23:59:59+08:00', coverage: 0.94,
+  return json<Schema['LongHorizonForecast']>({ ...envelope, available: true, anchor_date: anchor,
+    anchor_mean_demand: 3200, target_start: target, feature_as_of: `${anchor}T23:59:59+08:00`, coverage: 0.94,
     model_version: demand.model_version, demand_model_version: demand.model_version, find_seat_model_version: find.model_version,
     demand_ratios: ratios, series, data_notes: ['比例分母固定为锚点前 28 天平均日需求。', '占用按小时基线与日需求比例计算。'] })
 }
