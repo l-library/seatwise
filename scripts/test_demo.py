@@ -1,6 +1,7 @@
 """Run without Docker: python -m unittest discover -s scripts -p test_demo.py."""
 
 import base64
+from collections import defaultdict
 import contextlib
 import datetime as dt
 import hashlib
@@ -86,6 +87,46 @@ class DemoTest(unittest.TestCase):
         self.assertEqual(sum(line.count("'PENDING_CHECKIN'") for line in sql), 48)
         self.assertTrue(any("reserved_47" in line for line in sql))
         self.assertEqual(struct.unpack("!II", demo.floorplan()[16:24]), (800, 600))
+
+    def test_recorded_presence_has_real_peaks_region_and_weekend_differences(self):
+        now = dt.datetime(2026, 12, 20, 6)
+        with contextlib.redirect_stdout(io.StringIO()):
+            sql = list(demo.seed_sql(now))
+        bookings, events = {}, defaultdict(list)
+        for line in sql:
+            if line.startswith("INSERT INTO booking ("):
+                for bid, seat, start, end in re.findall(r"\((\d+),'[^']*',(\d+),'([^']+)','([^']+)'", line):
+                    bookings[int(bid)] = ((int(seat) - 1) // 100, dt.datetime.fromisoformat(start),
+                                          dt.datetime.fromisoformat(end))
+            elif line.startswith("INSERT INTO booking_event ("):
+                for bid, event, at in re.findall(r"\((\d+),'(STATE_[^']+)','[^']+','([^']+)'\)", line):
+                    events[int(bid)].append((dt.datetime.fromisoformat(at), event))
+        used = defaultdict(float)
+        for bid, timeline in events.items():
+            zone, start, finish = bookings[bid]
+            timeline.sort()
+            for index, (at, event) in enumerate(timeline):
+                if event != "STATE_IN_USE":
+                    continue
+                left = max(start, at)
+                right = min(finish, timeline[index + 1][0] if index + 1 < len(timeline) else now)
+                while left < right:
+                    hour = left.replace(minute=0, second=0, microsecond=0)
+                    until = min(right, hour + dt.timedelta(hours=1))
+                    used[zone, hour + dt.timedelta(hours=8)] += (until - left).total_seconds() / 3600 / 48
+                    left = until
+        today = (now + dt.timedelta(hours=8)).date()
+        history = {key: value for key, value in used.items() if key[1].date() < today}
+        self.assertLessEqual(max(history.values()), 1)
+        self.assertGreater(max(v for (z, _), v in history.items() if z == 0), .8)
+        mean = lambda values: sum(values) / len(values)
+        peak = lambda zone, weekend: mean([v for (z, hour), v in history.items()
+                                          if z == zone and hour.hour in (11, 12, 18, 19)
+                                          and (hour.weekday() >= 5) == weekend])
+        quiet = mean([v for (z, hour), v in history.items() if z == 0 and hour.hour in (2, 3, 4)])
+        self.assertGreater(peak(0, False), quiet + .5)
+        self.assertGreater(peak(0, False), peak(0, True) + .15)
+        self.assertGreater(peak(0, False), peak(2, False) + .25)
 
     def test_seed_creates_device_credential_with_backend_pbkdf2_and_deletes_before_zones(self):
         now = dt.datetime(2026, 12, 17, 8, 20)

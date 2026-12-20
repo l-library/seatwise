@@ -35,21 +35,21 @@ Defaults: `--data-dir ml/data`, `--output-dir ml/artifacts`.
 
 ## Weekly zone forecast
 
-The long-horizon API calls `zone-forecast-7d-v1.onnx` once. The model takes
+The long-horizon API calls `zone-forecast-7d-v2.onnx` once. The model takes
 `features [batch,168,24]` (`hourly_7d_v1`) and returns `forecast [batch,168,3]`
 with hourly `p50`, `p90` and `find_seat_probability`. It replaces the old
 B3-7D daily-ratio chain; the legacy artifact remains for offline comparison only.
 
-After starting MySQL, the local demo seeds recent booking and state events:
+Occupancy uses the historical weekday/hour mean plus a learned quantile
+residual, so a zero correction retains the hourly pattern. The probability
+classifier and calibration are unchanged.
 
-```bash
-cd ml
-uv run python ../scripts/seed-kth-simulation-log.py --from 2025-05-05 --to 2025-06-02
-```
-
-No daily-demand history seed is needed for the online path. With the raw KTH
-dataset and `ml/.venv` present, `python scripts/demo.py up` and `reset` seed the
-booking/state events automatically for the isolated `seatwise-demo` project.
+`python scripts/demo.py up` seeds recent booking/state events in an empty
+isolated `seatwise-demo` database. The events include lunch/evening peaks,
+regional differences and quieter weekends. No raw KTH/HKUST files or ML Python
+environment are needed at runtime. Existing databases are preserved; use
+`python scripts/demo.py reset --confirm seatwise-demo` only when deliberately
+replacing their demo data.
 The endpoint and proxy labels are documented in `docs/API.md` and
 `docs/evidence/zone-forecast-7d.md`.
 
@@ -86,15 +86,15 @@ The current active versions are the tuned candidates:
 
 ```text
 b3-2026w51
-zone-7d-v1
+zone-7d-v2
 d1-2026w51
 d2-2026w51
 ```
 
 `b3-2026w51` remains the legacy one-day `DAILY_DEMAND` active version. V34
 replaces the active `DAILY_DEMAND_7D` row with `b3-7d-presence-v1` marked
-`ROLLED_BACK` and activates `ZONE_FORECAST_7D` / `zone-7d-v1` for the weekly
-endpoint. The old B3-7D contracts and artifacts stay for offline comparison and
+`ROLLED_BACK` and activates `ZONE_FORECAST_7D` for the weekly endpoint. V35
+activates `zone-7d-v2` with baseline-plus-residual occupancy. The old B3-7D contracts and artifacts stay for offline comparison and
 are not called at runtime. `weekly_forecast.py` trains and evaluates the new
 model on the chronological train/calibration/test split, checks g2 calibration
 and g3 baseline improvement, and verifies ONNX parity before publishing.

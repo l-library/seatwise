@@ -21,8 +21,8 @@ from sklearn.preprocessing import StandardScaler
 from pipeline import PipelineInputError, _closed_kth_dates, _write_json
 
 ROOT = Path(__file__).resolve().parent
-ARTIFACT = "zone-forecast-7d-v1.onnx"
-VERSION = "zone-7d-v1"
+ARTIFACT = "zone-forecast-7d-v2.onnx"
+VERSION = "zone-7d-v2"
 CONTRACT = "hourly_7d_v1"
 THRESHOLD = 0.80
 FEATURES = [
@@ -188,15 +188,17 @@ def export(models, offsets, classifier, calibration, count, destination: Path):
                     tensor("a_weights", calibration[:, 0:1]), tensor("b_weights", calibration[:, 1:2]),
                     tensor("bias_weights", calibration[:, 2:3]), tensor("positive_class", [1], np.int64),
                     tensor("zone_columns", list(range(len(FEATURES), count)), np.int64),
-                    tensor("sum_axis", [1], np.int64),
+                    tensor("sum_axis", [1], np.int64), tensor("baseline_column", [2], np.int64),
                     tensor("zero", 0), tensor("one", 1)]
+    nodes.append(helper.make_node("Gather", ["matrix", "baseline_column"], ["baseline"], axis=1))
     outputs = []
     for index, (model, offset) in enumerate(zip(models, offsets)):
         graph = convert_sklearn(model, initial_types=[("matrix", FloatTensorType([None, count]))], target_opset=17)
         graph = onnx.compose.add_prefix(graph, f"q{index}_", rename_inputs=False)
         nodes.extend(graph.graph.node); initializers.extend(graph.graph.initializer)
         initializers.append(tensor(f"offset{index}", [offset]))
-        nodes.extend([helper.make_node("Add", [graph.graph.output[0].name, f"offset{index}"], [f"adjusted{index}"]),
+        nodes.extend([helper.make_node("Add", [graph.graph.output[0].name, f"offset{index}"], [f"residual{index}"]),
+                      helper.make_node("Add", ["baseline", f"residual{index}"], [f"adjusted{index}"]),
                       helper.make_node("Clip", [f"adjusted{index}", "zero", "one"], [f"quantile{index}"])])
         outputs.append(f"quantile{index}")
     probability_model = convert_sklearn(classifier, initial_types=[("matrix", FloatTensorType([None, count]))],
@@ -237,12 +239,14 @@ def train(data_dir: Path, output_dir: Path):
     train_mask, cal, test = [data[key] for key in ("train", "calibration", "test")]
     if min(mask.sum() for mask in (train_mask, cal, test)) < 100:
         raise PipelineInputError("insufficient chronological weekly training/calibration/test samples")
+    # A zero residual preserves the observed time-of-week pattern instead of a global zero median.
+    residual = y - x[:, 2]
     models, offsets = [], []
     for quantile in (.5, .9):
         model = GradientBoostingRegressor(loss="quantile", alpha=quantile, n_estimators=80,
                                           max_depth=2, min_samples_leaf=80, random_state=7)
-        model.fit(x[train_mask], y[train_mask])
-        offsets.append(float(np.quantile(y[cal]-model.predict(x[cal]), quantile)))
+        model.fit(x[train_mask], residual[train_mask])
+        offsets.append(float(np.quantile(residual[cal]-model.predict(x[cal]), quantile)))
         models.append(model)
     # Historical occupancy summaries, target time-of-week, recent free frequencies and zone identity.
     probability_columns = [*range(0, 9), 16, 17, *range(18, x.shape[1])]
@@ -272,7 +276,7 @@ def train(data_dir: Path, output_dir: Path):
         regional_calibration.append(fit_calibration(cal_scores[mask], cal_labels[mask]))
     calibration = np.asarray(regional_calibration + [global_calibration])
     test_zone = np.asarray([data["zones"].index(zone) for zone in data["zone"][test]])
-    prediction = np.column_stack([np.clip(model.predict(x[test])+offset, 0, 1) for model, offset in zip(models, offsets)]
+    prediction = np.column_stack([np.clip(x[test, 2]+model.predict(x[test])+offset, 0, 1) for model, offset in zip(models, offsets)]
                                  + [calibrated_probability(classifier_score(classifier, x[test]), calibration[test_zone])])
     prediction[:, 1] = np.maximum(prediction[:, 0], prediction[:, 1])
     constant = float(np.mean(y[train_mask] < THRESHOLD))
@@ -280,6 +284,7 @@ def train(data_dir: Path, output_dir: Path):
     report = {"model_version": VERSION, "family": "ZONE_FORECAST_7D", "feature_contract": CONTRACT,
               "feature_names": FEATURES + [f"zone_{name}" for name in data["zones"]], "zones": data["zones"],
               "capacity_training_only": data["capacity"], "threshold": THRESHOLD,
+              "occupancy_method": "weekday_hour_mean_plus_quantile_residual",
               "calibration_method": "regional_monotone_beta_log_loss", "calibration_parameters": calibration.tolist(),
               "calibration_zones": data["zones"] + ["_unknown"],
               "probability_features": [FEATURES[i] if i < len(FEATURES) else f"zone_{data['zones'][i-len(FEATURES)]}"
