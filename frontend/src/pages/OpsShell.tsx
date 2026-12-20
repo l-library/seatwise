@@ -96,7 +96,7 @@ function Models() {
       <button type="button" className="sw-button" disabled={models.loading} onClick={() => setRevision((value) => value + 1)}>刷新模型列表</button>
       {models.loading ? <p role="status">正在读取模型版本…</p> : 'error' in models ? <RequestError error={models.error} retry={() => setRevision((value) => value + 1)} /> : <>
         {!models.data.length && <p className="sw-card">暂无模型版本。</p>}
-        {Object.entries(families).map(([family, label]) => {
+        {Object.entries(families).filter(([family]) => family !== 'DAILY_DEMAND_7D').map(([family, label]) => {
           const versions = models.data.filter((model) => model.family === family)
           if (!versions.length) return null
           const active = versions.find((model) => model.status === 'ACTIVE')

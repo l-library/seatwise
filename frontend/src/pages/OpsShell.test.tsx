@@ -50,6 +50,26 @@ test('默认突出当前模型，历史折叠且只对可发布版本提供切�
   expect(screen.queryByRole('button', { name: '切换到 find-missing-gate' })).toBeNull()
 })
 
+test.each(['ACTIVE', 'CANDIDATE', 'ROLLED_BACK'] as const)('隐藏旧 7天需求比例区域及 %s 版本操作，仍展示新周模型', async (status) => {
+  session()
+  vi.stubGlobal('fetch', async () => Response.json({ items: [...initial,
+    { model_version: 'b3-7d-legacy', family: 'DAILY_DEMAND_7D', status, previous_stable: true,
+      release_eligible: true, metrics: {}, gates: { g1: 'PASS' } },
+    { model_version: 'zone-7d-v2', family: 'ZONE_FORECAST_7D', status: 'ACTIVE',
+      release_eligible: true, metrics: {}, gates: { g2: 'PASS', g3: 'PASS' } },
+  ] }))
+  renderOps()
+  const weekly = within(await screen.findByRole('region', { name: '7天占用与找座模型' }))
+  expect(weekly.getByRole('heading', { name: 'zone-7d-v2' })).toBeTruthy()
+  expect(weekly.getByText('当前运行')).toBeTruthy()
+  expect(screen.queryByRole('region', { name: '7天需求比例模型' })).toBeNull()
+  expect(screen.queryByText('7天需求比例')).toBeNull()
+  expect(screen.queryByText('b3-7d-legacy')).toBeNull()
+  expect(screen.queryByRole('button', { name: /b3-7d-legacy/ })).toBeNull()
+  expect(screen.getByRole('heading', { name: 'daily-active' })).toBeTruthy()
+  expect(screen.queryByRole('alert')).toBeNull()
+})
+
 test('切换需要理由和确认；失败重试复用键、pending 去重、成功重读列表；回滚使用新键且不动其他族', async () => {
   session()
   const models = structuredClone(initial)
