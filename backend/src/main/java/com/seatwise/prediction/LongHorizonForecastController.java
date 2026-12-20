@@ -12,7 +12,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
-/** Long-horizon v1 forecast: B3 7-day ratio × KTH 28-day baseline × D2 mapping. */
+/** Long-horizon v1 forecast: B3 7-day ratio × recorded 28-day presence baseline × D2 mapping. */
 @RestController
 @RequestMapping("/api/v1/zones")
 public class LongHorizonForecastController {

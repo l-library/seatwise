@@ -634,6 +634,8 @@ const models: Schema['ModelInfo'][] = [
     metrics: { mae: 651, persistence_mae: 835, relative_gain: 0.22 }, gates: { g1: 'PASS' } },
   { model_version: 'demo-demand-7d-v1', family: 'DAILY_DEMAND_7D', status: 'ACTIVE', release_eligible: true,
     trained_on: { from: '2025-01-01', to: '2025-05-31' }, metrics: { mae: 0.30, persistence_mae: 0.52, relative_gain: 0.40 }, gates: { g1: 'PASS' } },
+  { model_version: 'demo-zone-7d-v1', family: 'ZONE_FORECAST_7D', status: 'ACTIVE',
+    metrics: { mae: 0.08, calibration_gap_pp: 3.1 }, gates: { g2: 'PASS', g3: 'PASS' } },
   { model_version: 'demo-occupancy-v1', family: 'OCCUPANCY', status: 'ACTIVE', metrics: { mae: 0.08, persistence_mae: 0.09, coverage: 0.94, calibration_gap_pp: 3.1 }, gates: { g2: 'PASS', g3: 'PASS' } },
   { model_version: 'demo-find-v1', family: 'FIND_SEAT', status: 'ACTIVE', metrics: { mae: 0.0295, persistence_mae: 0.0299, relative_gain: 0.013, calibration_gap_pp: 3.1, coverage: 0.94 }, gates: { g2: 'PASS', g3: 'PASS' } },
   { model_version: 'demo-find-v2', family: 'FIND_SEAT', status: 'CANDIDATE', metrics: { mae: 0.028, persistence_mae: 0.0299, calibration_gap_pp: 2.8, coverage: 0.95 }, gates: { g2: 'PASS', g3: 'PASS' } },
@@ -654,34 +656,31 @@ function longHorizonForecast(facility: Facility, search: URLSearchParams) {
   const from = search.get('from')
   if (!Number.isSafeInteger(days) || days < 1 || days > 7 || (search.get('granularity') ?? 'hour') !== 'hour' ||
     from !== null && !calendarDate(from)) return invalid('请选择 1–7 天和有效日期，粒度为 hour。')
-  const demand = models.find((item) => item.family === 'DAILY_DEMAND_7D' && item.status === 'ACTIVE')
-  const find = models.find((item) => item.family === 'FIND_SEAT' && item.status === 'ACTIVE')
+  const model = models.find((item) => item.family === 'ZONE_FORECAST_7D' && item.status === 'ACTIVE')
   const envelope: Schema['LongHorizonForecast'] = { zone: { id: facility.zone.id, name: facility.zone.name },
     available: false, horizon_days: days, granularity: 'hour', proxy_metric: true,
-    baseline_source: 'KTH_FAKE', method: 'b3_ratio_transfer_kth_baseline',
-    ...(from === null ? {} : { requested_from: from }), demand_ratios: [], series: [] }
-  if (!demand || !find || demand.gates.g1 !== 'PASS' || find.gates.g2 !== 'PASS' || find.gates.g3 !== 'PASS') {
+    baseline_source: 'BOOKING_EVENTS', method: 'direct_hourly_7d',
+    ...(from === null ? {} : { requested_from: from }), series: [] }
+  if (!model || model.gates.g2 !== 'PASS' || model.gates.g3 !== 'PASS') {
     return json<Schema['LongHorizonForecast']>({ ...envelope, insufficient_reason: 'MODEL_UNAVAILABLE' })
   }
-  const target = '2025-06-03'
+  const anchor = day(-1)
+  const target = shiftDate(anchor, 1)
   if (from !== null && from !== target) return json<Schema['LongHorizonForecast']>({ ...envelope, insufficient_reason: 'NOT_READY' })
-  const ratios = [0.92, 1.04, 0.98, 1.12, 1.20, 0.84, 0.79].slice(0, days).map((p50_ratio, index) => ({
-    target_date: shiftDate(target, index), p50_ratio, p90_ratio: p50_ratio + 0.18,
-  }))
-  const series = ratios.flatMap((demand) => Array.from({ length: 24 }, (_, hour): Schema['LongHorizonPoint'] => {
+  const series = Array.from({ length: days }, (_, index) => Array.from({ length: 24 }, (_, hour): Schema['LongHorizonPoint'] => {
     const baseline_p50 = (facility.zone.id === 'zn_north' ? 0.20 : 0.32) + (hour >= 9 && hour < 18 ? 0.24 : 0)
     const baseline_p90 = baseline_p50 + 0.15
-    const p50 = Math.min(1, baseline_p50 * demand.p50_ratio)
-    const p90 = Math.min(1, baseline_p90 * demand.p90_ratio)
-    const probability = Number((1 - p50 * 0.8).toFixed(4))
-    return { slot_start: `${demand.target_date}T${String(hour).padStart(2, '0')}:00:00+08:00`, hour,
+    const p50 = baseline_p50 + index * 0.01
+    const p90 = p50 + 0.15
+    const probability = Number((0.94 - index * 0.02 - (hour >= 9 && hour < 18 ? 0.20 : 0)).toFixed(4))
+    return { slot_start: `${shiftDate(target, index)}T${String(hour).padStart(2, '0')}:00:00+08:00`, hour,
       p50, p90, find_seat_probability: probability, band: probability >= 0.7 ? 'HIGH' : probability >= 0.4 ? 'MEDIUM' : 'LOW',
       baseline_p50, baseline_p90, baseline_capacity: facility.capacity }
-  }))
-  return json<Schema['LongHorizonForecast']>({ ...envelope, available: true, anchor_date: '2025-06-02',
-    anchor_mean_demand: 3200, target_start: target, feature_as_of: '2025-06-02T23:59:59+08:00', coverage: 0.94,
-    model_version: demand.model_version, demand_model_version: demand.model_version, find_seat_model_version: find.model_version,
-    demand_ratios: ratios, series, data_notes: ['比例分母固定为锚点前 28 天平均日需求。', '占用按小时基线与日需求比例计算。'] })
+  })).flat()
+  return json<Schema['LongHorizonForecast']>({ ...envelope, available: true, anchor_date: anchor,
+    target_start: target, feature_as_of: `${anchor}T23:59:59+08:00`, coverage: 0.94,
+    model_version: model.model_version, occupancy_model_version: model.model_version, find_seat_model_version: model.model_version,
+    series, data_notes: ['七天小时占用与找座概率联合预测。'] })
 }
 function predictionRead(zoneId: string, action: string, search: URLSearchParams) {
   const facility = zones.get(zoneId)

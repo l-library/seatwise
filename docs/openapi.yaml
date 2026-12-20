@@ -572,9 +572,11 @@ paths:
       summary: 长期占用与找座预测（代理）
       deprecated: false
       description: >-
-        未来 1～7 天、小时粒度的长期演示。用 B3-7D 单次 ONNX 推理得到相对过去 28 天
-        平均日需求的 7 天比例，再乘 KTH 过去 28 天同一时钟小时的占用基线；找座概率由当前 D2
-        代理映射。KTH 为演示基线数据，不是当前校园实测；结果不是重新校准的长期模型。
+        基于连续 28 个完整上海日历日的预约与签到历史，预测随后 1～7 天的小时占用及找座概率。
+        区域占用按在座事件区间计算，在同一只读事务快照内构造历史小时、同星期小时及近期水平特征。
+        独立的 ZONE_FORECAST_7D 模型直接输出随后七天每小时的占用 P50/P90 和经校准的找座概率；
+        不依赖 DAILY_DEMAND_7D 或短期 FIND_SEAT 模型。概率标签为目标小时利用率低于 0.80。
+        缺失日不补零，小时聚合参与人数至少为 5，覆盖率至少为 0.90。
       operationId: longHorizonForecast
       tags:
         - 2 找座与预测
@@ -589,7 +591,7 @@ paths:
             example: Ångdomen
         - name: from
           in: query
-          description: 目标起始日期（含）；省略时使用最新日需求数据的次日。
+          description: 目标起始日期（含）；省略时使用该区域最新完整历史日的次日。显式指定时仅使用目标日前已记录的事件。
           required: false
           example: ''
           schema:
@@ -3498,22 +3500,6 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/TimelinePoint'
-    LongHorizonDemandRatio:
-      type: object
-      required:
-        - target_date
-        - p50_ratio
-        - p90_ratio
-      properties:
-        target_date:
-          type: string
-          format: date
-        p50_ratio:
-          type: number
-          description: B3 预测 P50 日需求 / 锚点前 28 天平均日需求。
-        p90_ratio:
-          type: number
-          description: B3 预测 P90 日需求 / 锚点前 28 天平均日需求。
     LongHorizonPoint:
       type: object
       required:
@@ -3538,17 +3524,17 @@ components:
           type: number
           minimum: 0
           maximum: 1
-          description: KTH 基线 P50 × B3 P50 比例，限制在 [0,1]。
+          description: 七天专用模型预测的目标小时利用率 P50。
         p90:
           type: number
           minimum: 0
           maximum: 1
-          description: KTH 基线 P90 × B3 P90 比例，限制在 [0,1]。
+          description: 七天专用模型预测的目标小时利用率 P90，且不低于 P50。
         find_seat_probability:
           type: number
           minimum: 0
           maximum: 1
-          description: 当前 D2 对长期占用 P50/P90 的代理映射，不是长期重训结果。
+          description: 七天专用模型对目标小时利用率低于 0.80 的校准概率。
         band:
           $ref: '#/components/schemas/Band'
         baseline_p50:
@@ -3565,8 +3551,8 @@ components:
     LongHorizonForecast:
       type: object
       description: >-
-        长期 v1 代理结果。B3 比例与 KTH 基线来自不同数据集/日期窗口，只能作为
-        ratio transfer 系统设计演示；不是实际校园长期预测精度或因果结论。
+        基于预约及在座事件历史的小时预测。占用历史使用连续 28 天窗口；
+        anchor_date 为最后一个完整历史日，target_start 为其后一天。
       required:
         - zone
         - available
@@ -3575,7 +3561,6 @@ components:
         - proxy_metric
         - baseline_source
         - method
-        - demand_ratios
         - series
       properties:
         zone:
@@ -3595,10 +3580,10 @@ components:
           description: 本路径始终为 true，界面必须标「代理 / 估算」。
         baseline_source:
           type: string
-          example: KTH_FAKE
+          example: BOOKING_EVENTS
         method:
           type: string
-          example: b3_ratio_transfer_kth_baseline
+          example: direct_hourly_7d
         insufficient_reason:
           allOf:
             - $ref: '#/components/schemas/InsufficientReason'
@@ -3611,11 +3596,6 @@ components:
           type: string
           format: date
           nullable: true
-        anchor_mean_demand:
-          type: number
-          minimum: 0
-          nullable: true
-          description: 锚点前 28 天实际平均日需求；B3-7D 的比例分母在 ONNX 内固定使用它。
         target_start:
           type: string
           format: date
@@ -3628,7 +3608,7 @@ components:
           type: number
           minimum: 0
           maximum: 1
-        demand_model_version:
+        occupancy_model_version:
           type: string
           nullable: true
         find_seat_model_version:
@@ -3637,11 +3617,7 @@ components:
         model_version:
           type: string
           nullable: true
-          description: 当前生效的 B3-7D 版本（如 b3-7d-2026w51）。
-        demand_ratios:
-          type: array
-          items:
-            $ref: '#/components/schemas/LongHorizonDemandRatio'
+          description: 当前生效的 ZONE_FORECAST_7D 模型版本。
         series:
           type: array
           items:
@@ -5036,6 +5012,7 @@ components:
       enum:
         - DAILY_DEMAND
         - DAILY_DEMAND_7D
+        - ZONE_FORECAST_7D
         - OCCUPANCY
         - FIND_SEAT
         - STAY_DURATION
@@ -5043,7 +5020,7 @@ components:
         - WASTE
     ModelMetrics:
       type: object
-      description: 缺失指标不填零。原日需求 MAE 单位为人次，B3-7D 的 MAE 单位是比例且分母为过去 28 天均值；占用 MAE 为比例，找座 MAE 为概率误差；不同族不可混比。
+      description: 缺失指标不填零。原日需求 MAE 单位为人次；ZONE_FORECAST_7D 的 mae 为占用比例，brier 为找座概率的 Brier 分数，calibration_error 为分箱校准误差；占用 MAE 为比例，找座 MAE 为概率误差；不同族不可混比。
       additionalProperties: true
       properties:
         baseline:
@@ -5102,7 +5079,7 @@ components:
           $ref: '#/components/schemas/ModelMetrics'
         gates:
           type: object
-          description: 统一发布判定。DAILY_DEMAND 与 DAILY_DEMAND_7D 必须含 g1；OCCUPANCY 和 FIND_SEAT 必须含 g2、g3；STAY_DURATION、NO_SHOW、WASTE 必须含 contract（工件输入输出契约检查）。缺失或任一 FAIL 均不可发布。名称、mock、assumption_only 和 baseline 元数据不改变校验、激活、推理或查询路径。
+          description: 统一发布判定。DAILY_DEMAND 与 DAILY_DEMAND_7D 必须含 g1；OCCUPANCY、FIND_SEAT 和 ZONE_FORECAST_7D 必须含 g2、g3；STAY_DURATION、NO_SHOW、WASTE 必须含 contract（工件输入输出契约检查）。缺失或任一 FAIL 均不可发布。名称、mock、assumption_only 和 baseline 元数据不改变校验、激活、推理或查询路径。
           additionalProperties:
             type: string
             enum:

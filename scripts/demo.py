@@ -10,6 +10,7 @@ import base64
 import datetime as dt
 import hashlib
 import hmac
+import json
 import math
 import os
 from pathlib import Path
@@ -19,15 +20,15 @@ import secrets
 import struct
 import subprocess
 import time
+import urllib.error
+import urllib.parse
+import urllib.request
 import zlib
 
 ROOT = Path(__file__).resolve().parents[1]
 PROJECT = "seatwise-demo"
 ENV_FILE = ROOT / ".env.demo"
 ZONES = [("Ångdomen", "一层综合区"), ("KTH Library", "二层安静区"), ("Newton", "三层研读区")]
-KTH_SEED_WINDOW = ("2025-05-05", "2025-06-02")
-KTH_FILE = ROOT / "ml/data/kth/train-00000-of-00001.parquet"
-HKUST_DIR = ROOT / "ml/data/dataverse_files"
 
 
 def compose(*args, project=PROJECT, env_file=ENV_FILE, sql=None):
@@ -129,9 +130,9 @@ def seed_sql(now, device_code="terminal-demo", device_secret=None):
     """Deterministic relative-date scenarios built from valid recorded events."""
     device_secret = device_secret or secrets.token_hex(24)
     rng = random.Random(41)
-    today = now.date()
-    today_start = dt.datetime.combine(today, dt.time())
-    first = dt.datetime.combine(today - dt.timedelta(days=28), dt.time())
+    today = (now + dt.timedelta(hours=8)).date()
+    today_start = dt.datetime.combine(today, dt.time()) - dt.timedelta(hours=8)
+    first = today_start - dt.timedelta(days=28)
     latest = now.replace(minute=now.minute // 30 * 30, second=0, microsecond=0)
     upcoming = latest + dt.timedelta(minutes=30)
     bookings, events, ledger = [], [], []
@@ -315,37 +316,22 @@ def seed_sql(now, device_code="terminal-demo", device_secret=None):
     print(f"Generated {len(bookings)} bookings and {len(events)} recorded events; student2 pending booking: bkg_{current}")
 
 
-def ml_python():
-    for path in (ROOT / "ml/.venv/bin/python", ROOT / "ml/.venv/Scripts/python.exe"):
-        if path.is_file():
-            return path
-    return None
-
-
-def long_horizon_seed_commands(python):
-    if not KTH_FILE.is_file():
-        return []
-    common = ["--project", PROJECT, "--env-file", str(ENV_FILE)]
-    commands = [[str(python), str(ROOT / "scripts/seed-kth-simulation-log.py"),
-                 *common, "--from", KTH_SEED_WINDOW[0], "--to", KTH_SEED_WINDOW[1]]]
-    if any(HKUST_DIR.glob("*-wifi-raw.csv")):
-        commands.append([str(python), str(ROOT / "scripts/seed-daily-demand-history.py"), *common])
-    return commands
-
-
-def seed_long_horizon():
-    if not KTH_FILE.is_file():
-        print("跳过长期预测种子：缺少 ml/data/kth 原始数据（见 ml/data/DOWNLOAD.md）。")
-        return
-    python = ml_python()
-    if python is None:
-        print("跳过长期预测种子：缺少 ml/.venv（先运行 cd ml && uv sync），然后执行 reset。")
-        return
-    for command in long_horizon_seed_commands(python):
-        subprocess.run(command, cwd=ROOT, check=True)
-    if not any(HKUST_DIR.glob("*-wifi-raw.csv")):
-        print("已写入 KTH 基线，但缺少 HKUST 日需求 CSV；长期预测仍为 NOT_READY。"
-              " 按 ml/data/DOWNLOAD.md 准备后执行 reset。")
+def weekly_ready(values):
+    base = f"http://127.0.0.1:{values.get('WEB_PORT', '8081')}/api/v1"
+    try:
+        request = urllib.request.Request(f"{base}/auth/login", method="POST",
+                                         data=json.dumps({"username": "student", "password": "demo"}).encode(),
+                                         headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(request, timeout=5) as response:
+            token = json.load(response)["access_token"]
+        zone = urllib.parse.quote(ZONES[0][0])
+        request = urllib.request.Request(f"{base}/zones/{zone}/long-horizon-forecast?days=7&granularity=hour",
+                                         headers={"Authorization": f"Bearer {token}"})
+        with urllib.request.urlopen(request, timeout=10) as response:
+            result = json.load(response)
+        return result.get("available") is True and len(result.get("series", [])) == 168
+    except (urllib.error.URLError, TimeoutError, ValueError, KeyError):
+        return False
 
 
 def start(values):
@@ -356,10 +342,6 @@ def start(values):
             dt.datetime.now(dt.UTC).replace(tzinfo=None),
             values["SEATWISE_DEMO_DEVICE_CODE"],
             values["SEATWISE_DEMO_DEVICE_SECRET"])))
-        try:
-            seed_long_horizon()
-        except subprocess.CalledProcessError as error:
-            print(f"警告：长期预测种子失败（继续启动基础演示）：{error}")
         compose("up", "-d", "--wait")
     url = f"http://127.0.0.1:{values['WEB_PORT']}"
     print(f"Demo: {url} | student / student2 / admin / operator, password: demo")
@@ -370,10 +352,10 @@ def start(values):
     print(f"该设备绑定首个区域「{ZONES[0][0]}」；学生登录后在“我的预约”扫码签到。")
     # Wait for normal aggregation/scoring jobs, not a separate fixture-response path.
     for _ in range(30):
-        if int(database("SELECT COUNT(*) FROM occupancy_prediction;")) > 0:
+        if int(database("SELECT COUNT(*) FROM occupancy_prediction;")) > 0 and weekly_ready(values):
             return
         time.sleep(2)
-    raise SystemExit("Prediction rows were not generated; inspect seatwise-demo API logs")
+    raise SystemExit("Short-term or weekly predictions are not ready; inspect seatwise-demo API logs")
 
 
 def issue_code(public_id, values):

@@ -6,6 +6,7 @@ import datetime as dt
 import hashlib
 import hmac
 import io
+import json
 import re
 from pathlib import Path
 import struct
@@ -56,7 +57,7 @@ class DemoTest(unittest.TestCase):
         self.assertFalse(any(line.startswith("INSERT INTO simulation_history_log") for line in sql))
         self.assertFalse(any(line.startswith("INSERT INTO simulation_report") for line in sql))
         booking_sql = "\n".join(line for line in sql if line.startswith("INSERT INTO booking ("))
-        self.assertIn("'2026-11-19 00:00:00'", booking_sql)
+        self.assertIn("'2026-11-18 16:00:00'", booking_sql)
         self.assertIn("'2026-12-16 23:30:00'", booking_sql)
         self.assertIn("'2026-12-17 08:00:00'", booking_sql)
         rows = re.findall(r"\(\d+,'([^']*)',(\d+),'([^']+)','([^']+)'", booking_sql)
@@ -103,26 +104,21 @@ class DemoTest(unittest.TestCase):
         digest = hashlib.pbkdf2_hmac("sha256", secret.encode(), base64.b64decode(salt), int(rounds), dklen=32)
         self.assertEqual(base64.b64decode(expected), digest)
 
-    def test_long_horizon_seed_commands_target_the_isolated_demo_project(self):
-        with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder)
-            kth = root / "kth.parquet"
-            kth.write_bytes(b"")
-            hkust = root / "dataverse_files"
-            hkust.mkdir()
-            (hkust / "2018-01-wifi-raw.csv").write_text("")
-            with patch.object(demo, "KTH_FILE", kth), patch.object(demo, "HKUST_DIR", hkust):
-                commands = demo.long_horizon_seed_commands(Path("/ml/python"))
-        self.assertEqual(len(commands), 2)
-        for command in commands:
-            self.assertEqual(command[0], "/ml/python")
-            self.assertIn("--project", command)
-            self.assertIn(demo.PROJECT, command)
-            self.assertIn("--env-file", command)
-            self.assertIn(str(demo.ENV_FILE), command)
-        self.assertEqual(commands[0][-4:], ["--from", "2025-05-05", "--to", "2025-06-02"])
-        self.assertTrue(commands[0][1].endswith("seed-kth-simulation-log.py"))
-        self.assertTrue(commands[1][1].endswith("seed-daily-demand-history.py"))
+    def test_weekly_readiness_checks_the_actual_forecast_api(self):
+        responses = [io.BytesIO(b'{"access_token":"test-token"}'),
+                     io.BytesIO(json.dumps({"available": True, "series": [{}] * 168}).encode())]
+        with patch.object(demo.urllib.request, "urlopen", side_effect=responses) as request:
+            self.assertTrue(demo.weekly_ready({"WEB_PORT": "8081"}))
+        forecast = request.call_args_list[1].args[0]
+        self.assertIn("long-horizon-forecast?days=7&granularity=hour", forecast.full_url)
+        self.assertEqual(forecast.get_header("Authorization"), "Bearer test-token")
+
+    def test_weekly_readiness_rejects_unavailable_and_partial_results(self):
+        for result in ({"available": False}, {"available": True, "series": [{}] * 24}):
+            responses = [io.BytesIO(b'{"access_token":"test-token"}'),
+                         io.BytesIO(json.dumps(result).encode())]
+            with patch.object(demo.urllib.request, "urlopen", side_effect=responses):
+                self.assertFalse(demo.weekly_ready({}))
 
     def test_start_prints_device_simulator_credentials_and_url(self):
         values = {
@@ -131,7 +127,8 @@ class DemoTest(unittest.TestCase):
             "SEATWISE_DEMO_DEVICE_SECRET": "demo-device-secret-value",
         }
         output = io.StringIO()
-        with patch.object(demo, "compose"), patch.object(demo, "database", return_value="1"):
+        with patch.object(demo, "compose"), patch.object(demo, "database", return_value="1"), \
+                patch.object(demo, "weekly_ready", return_value=True):
             with contextlib.redirect_stdout(output):
                 demo.start(values)
         printed = output.getvalue()

@@ -1,0 +1,865 @@
+{
+  "model_version": "2026w51",
+  "model_versions": {
+    "B1": {
+      "mock": "b1-stay-2026w51-mock"
+    },
+    "B2": {
+      "mock": "b2-noshow-2026w51-mock"
+    },
+    "B3": {
+      "candidate": "b3-2026w51",
+      "persistence": "b3-2026w51-persistence",
+      "mock": "b3-2026w51-mock"
+    },
+    "B3_7D": {
+      "candidate": "b3-7d-2026w51"
+    },
+    "D1": {
+      "candidate": "d1-2026w51",
+      "persistence": "d1-2026w51-persistence",
+      "mock": "d1-2026w51-mock"
+    },
+    "D2": {
+      "candidate": "d2-2026w51",
+      "persistence": "d2-2026w51-persistence",
+      "mock": "d2-2026w51-mock"
+    },
+    "D3": {
+      "mock": "d3-waste-2026w51-mock"
+    }
+  },
+  "B1": {
+    "family": "STAY_DURATION",
+    "mock_version": "b1-stay-2026w51-mock",
+    "mock_artifact": "b1-stay-2026w51-mock.onnx",
+    "status": "ASSUMPTION_ONLY",
+    "input_heads": [
+      {
+        "name": "target_features",
+        "shape": [
+          9
+        ],
+        "features": [
+          "hour_sin",
+          "hour_cos",
+          "weekday_0",
+          "weekday_1",
+          "weekday_2",
+          "weekday_3",
+          "weekday_4",
+          "weekday_5",
+          "weekday_6"
+        ]
+      },
+      {
+        "name": "zone_features",
+        "shape": [
+          7
+        ],
+        "features": [
+          "zone_KTH Library",
+          "zone_Newton",
+          "zone_North Gallery",
+          "zone_South Gallery",
+          "zone_South-East Gallery",
+          "zone_Ångdomen",
+          "capacity_norm"
+        ]
+      },
+      {
+        "name": "stay_history",
+        "shape": [
+          8
+        ],
+        "reserved": true,
+        "features": [
+          "stay_minutes_0",
+          "stay_minutes_1",
+          "stay_minutes_2",
+          "stay_minutes_3",
+          "stay_minutes_4",
+          "stay_minutes_5",
+          "stay_minutes_6",
+          "stay_minutes_7"
+        ]
+      },
+      {
+        "name": "stay_history_mask",
+        "shape": [
+          8
+        ],
+        "reserved": true,
+        "features": [
+          "stay_valid_0",
+          "stay_valid_1",
+          "stay_valid_2",
+          "stay_valid_3",
+          "stay_valid_4",
+          "stay_valid_5",
+          "stay_valid_6",
+          "stay_valid_7"
+        ]
+      },
+      {
+        "name": "external_context",
+        "shape": [
+          3
+        ],
+        "reserved": true,
+        "features": [
+          "external_in_term",
+          "external_exam",
+          "external_week_norm"
+        ]
+      }
+    ],
+    "outputs": [
+      {
+        "name": "stay_quantiles",
+        "shape": [
+          3
+        ],
+        "semantics": [
+          "P05",
+          "P50",
+          "P95"
+        ],
+        "unit": "minutes"
+      },
+      {
+        "name": "mean_stay_minutes",
+        "shape": [
+          1
+        ],
+        "semantics": [
+          "mean"
+        ],
+        "unit": "minutes"
+      }
+    ],
+    "mock_outputs": {
+      "stay_quantiles": [
+        45.0,
+        73.5,
+        120.0
+      ],
+      "mean_stay_minutes": [
+        76.8
+      ]
+    },
+    "source": "assumption, no real check-in/check-out labels",
+    "target": "completed stay duration for a zone and target slot",
+    "note": "The mock is a constant function. Stay history and mask are reserved for a future trained B1."
+  },
+  "B2": {
+    "family": "NO_SHOW",
+    "mock_version": "b2-noshow-2026w51-mock",
+    "mock_artifact": "b2-noshow-2026w51-mock.onnx",
+    "status": "ASSUMPTION_ONLY",
+    "input_heads": [
+      {
+        "name": "target_features",
+        "shape": [
+          9
+        ],
+        "features": [
+          "hour_sin",
+          "hour_cos",
+          "weekday_0",
+          "weekday_1",
+          "weekday_2",
+          "weekday_3",
+          "weekday_4",
+          "weekday_5",
+          "weekday_6"
+        ]
+      },
+      {
+        "name": "zone_features",
+        "shape": [
+          6
+        ],
+        "features": [
+          "zone_KTH Library",
+          "zone_Newton",
+          "zone_North Gallery",
+          "zone_South Gallery",
+          "zone_South-East Gallery",
+          "zone_Ångdomen"
+        ]
+      },
+      {
+        "name": "booking_features",
+        "shape": [
+          2
+        ],
+        "features": [
+          "advance_hours",
+          "duration_minutes"
+        ]
+      },
+      {
+        "name": "history_features",
+        "shape": [
+          4
+        ],
+        "reserved": true,
+        "features": [
+          "previous_no_show_rate",
+          "previous_cancel_rate",
+          "previous_checkin_rate",
+          "previous_booking_count_norm"
+        ]
+      },
+      {
+        "name": "history_mask",
+        "shape": [
+          4
+        ],
+        "reserved": true,
+        "features": [
+          "history_valid_0",
+          "history_valid_1",
+          "history_valid_2",
+          "history_valid_3"
+        ]
+      },
+      {
+        "name": "external_context",
+        "shape": [
+          3
+        ],
+        "reserved": true,
+        "features": [
+          "external_in_term",
+          "external_exam",
+          "external_week_norm"
+        ]
+      }
+    ],
+    "output": {
+      "name": "probabilities",
+      "shape": [
+        2
+      ],
+      "semantics": [
+        "P(check-in)",
+        "P(no-show)"
+      ],
+      "unit": "probability"
+    },
+    "mock_output": [
+      0.88,
+      0.12
+    ],
+    "source": "assumption, no real booking outcome labels",
+    "target": "no-show probability for a booking at a zone and target slot",
+    "note": "The mock is a constant function. Booking and history heads are reserved for a future trained B2."
+  },
+  "B3": {
+    "candidate_artifact": "b3-demand-2026w51.onnx",
+    "persistence_artifact": "b3-demand-persistence.onnx",
+    "input_heads": [
+      {
+        "name": "sequence",
+        "shape": [
+          28,
+          13
+        ],
+        "features": [
+          "log1p_daily_demand",
+          "weekday_0",
+          "weekday_1",
+          "weekday_2",
+          "weekday_3",
+          "weekday_4",
+          "weekday_5",
+          "weekday_6",
+          "in_term",
+          "exam",
+          "week_norm",
+          "month_sin",
+          "month_cos"
+        ]
+      },
+      {
+        "name": "context",
+        "shape": [
+          41
+        ],
+        "features": [
+          "lag_1",
+          "lag_2",
+          "lag_3",
+          "lag_4",
+          "lag_5",
+          "lag_6",
+          "lag_7",
+          "lag_8",
+          "lag_9",
+          "lag_10",
+          "lag_11",
+          "lag_12",
+          "lag_13",
+          "lag_14",
+          "roll_mean_7",
+          "roll_mean_14",
+          "roll_mean_28",
+          "roll_std_7",
+          "roll_std_14",
+          "recent_mean",
+          "weekday_0",
+          "weekday_1",
+          "weekday_2",
+          "weekday_3",
+          "weekday_4",
+          "weekday_5",
+          "weekday_6",
+          "weekday_0_x_recent",
+          "weekday_1_x_recent",
+          "weekday_2_x_recent",
+          "weekday_3_x_recent",
+          "weekday_4_x_recent",
+          "weekday_5_x_recent",
+          "weekday_6_x_recent",
+          "month_sin",
+          "month_cos",
+          "doy_sin",
+          "doy_cos",
+          "in_term",
+          "exam",
+          "week_norm"
+        ]
+      },
+      {
+        "name": "timetable_context",
+        "shape": [
+          7
+        ],
+        "reserved": true,
+        "features": [
+          "timetable_0",
+          "timetable_1",
+          "timetable_2",
+          "timetable_3",
+          "timetable_4",
+          "timetable_5",
+          "timetable_6"
+        ]
+      },
+      {
+        "name": "holiday_context",
+        "shape": [
+          2
+        ],
+        "reserved": true,
+        "features": [
+          "holiday",
+          "holiday_eve"
+        ]
+      }
+    ],
+    "output": {
+      "name": "quantiles",
+      "shape": [
+        2
+      ],
+      "semantics": [
+        "P50",
+        "P90"
+      ],
+      "unit": "distinct users/day"
+    },
+    "source": "HKUST daily Wi-Fi user-count proxy; All-Floors Total is the deduplicated aggregate",
+    "target": "daily distinct-user demand for All-Floors (not concurrent occupancy)",
+    "note": "Legacy one-day B3 contract; B3_7D is used by the long-horizon path.",
+    "family": "DAILY_DEMAND",
+    "mock_version": "b3-2026w51-mock",
+    "mock_artifact": "b3-demand-2026w51-mock.onnx",
+    "mock_output": [
+      3000.0,
+      4000.0
+    ]
+  },
+  "B3_7D": {
+    "candidate_artifact": "b3-demand-7d-2026w51.onnx",
+    "model_version": "b3-7d-2026w51",
+    "family": "DAILY_DEMAND_7D",
+    "input_heads": [
+      {
+        "name": "sequence",
+        "shape": [
+          28,
+          13
+        ],
+        "features": [
+          "log1p_daily_demand",
+          "weekday_0",
+          "weekday_1",
+          "weekday_2",
+          "weekday_3",
+          "weekday_4",
+          "weekday_5",
+          "weekday_6",
+          "in_term",
+          "exam",
+          "week_norm",
+          "month_sin",
+          "month_cos"
+        ]
+      },
+      {
+        "name": "target_features",
+        "shape": [
+          7,
+          14
+        ],
+        "features": [
+          "weekday_0",
+          "weekday_1",
+          "weekday_2",
+          "weekday_3",
+          "weekday_4",
+          "weekday_5",
+          "weekday_6",
+          "in_term",
+          "exam",
+          "week_norm",
+          "month_sin",
+          "month_cos",
+          "doy_sin",
+          "doy_cos"
+        ]
+      },
+      {
+        "name": "timetable_context",
+        "shape": [
+          7
+        ],
+        "reserved": true,
+        "features": [
+          "timetable_0",
+          "timetable_1",
+          "timetable_2",
+          "timetable_3",
+          "timetable_4",
+          "timetable_5",
+          "timetable_6"
+        ]
+      },
+      {
+        "name": "holiday_context",
+        "shape": [
+          2
+        ],
+        "reserved": true,
+        "features": [
+          "holiday",
+          "holiday_eve"
+        ]
+      }
+    ],
+    "output": {
+      "name": "quantiles",
+      "shape": [
+        7,
+        2
+      ],
+      "semantics": [
+        "horizon=P50 ratio of future daily demand to the preceding 28-day mean",
+        "horizon=P90 ratio of future daily demand to the preceding 28-day mean"
+      ],
+      "unit": "ratio"
+    },
+    "horizon_steps": 7,
+    "target": "future daily demand / mean(previous 28 days), fixed at forecast origin",
+    "note": "B3-7D carries the seven-step rollout inside ONNX; the backend makes one inference and receives ratio quantiles.",
+    "source": "HKUST daily Wi-Fi user-count proxy; All-Floors Total is the deduplicated aggregate"
+  },
+  "D1": {
+    "candidate_artifact": "d1-occupancy-2026w51.onnx",
+    "persistence_artifact": "d1-occupancy-persistence.onnx",
+    "zone_categories": [
+      "KTH Library",
+      "Newton",
+      "North Gallery",
+      "South Gallery",
+      "South-East Gallery",
+      "Ångdomen"
+    ],
+    "capacity_proxy": {
+      "KTH Library": 88.95,
+      "Newton": 94.0,
+      "North Gallery": 99.0,
+      "South Gallery": 96.85,
+      "South-East Gallery": 98.0,
+      "Ångdomen": 55.0
+    },
+    "input_heads": [
+      {
+        "name": "sequence",
+        "shape": [
+          24,
+          10
+        ],
+        "features": [
+          "utilization",
+          "hour_sin",
+          "hour_cos",
+          "weekday_0",
+          "weekday_1",
+          "weekday_2",
+          "weekday_3",
+          "weekday_4",
+          "weekday_5",
+          "weekday_6"
+        ]
+      },
+      {
+        "name": "target_features",
+        "shape": [
+          4,
+          9
+        ],
+        "features": [
+          "hour_sin",
+          "hour_cos",
+          "weekday_0",
+          "weekday_1",
+          "weekday_2",
+          "weekday_3",
+          "weekday_4",
+          "weekday_5",
+          "weekday_6"
+        ]
+      },
+      {
+        "name": "zone_features",
+        "shape": [
+          7
+        ],
+        "features": [
+          "zone_KTH Library",
+          "zone_Newton",
+          "zone_North Gallery",
+          "zone_South Gallery",
+          "zone_South-East Gallery",
+          "zone_Ångdomen",
+          "capacity_norm"
+        ]
+      },
+      {
+        "name": "external_context",
+        "shape": [
+          3
+        ],
+        "reserved": true,
+        "features": [
+          "external_in_term",
+          "external_exam",
+          "external_week_norm"
+        ]
+      }
+    ],
+    "output": {
+      "name": "quantiles",
+      "shape": [
+        4,
+        2
+      ],
+      "semantics": [
+        "horizon=P50/P90 for 30-minute steps"
+      ],
+      "unit": "utilization 0-1"
+    },
+    "horizon_steps": 4,
+    "note": "D1 does not consume B1/B3; external_context is reserved and currently unused.",
+    "family": "OCCUPANCY",
+    "mock_version": "d1-2026w51-mock",
+    "mock_artifact": "d1-occupancy-2026w51-mock.onnx",
+    "mock_output": [
+      0.35,
+      0.55,
+      0.4,
+      0.6,
+      0.45,
+      0.65,
+      0.5,
+      0.7
+    ]
+  },
+  "D2": {
+    "candidate_artifact": "d2-find-seat-2026w51.onnx",
+    "persistence_artifact": "d2-find-seat-persistence.onnx",
+    "label": {
+      "definition": "find_seat_success = future_utilization < 0.80",
+      "class_weight": {
+        "0": 1.5,
+        "1": 1
+      },
+      "proxy_metric": true
+    },
+    "input_heads": [
+      {
+        "name": "d1_quantiles",
+        "shape": [
+          2
+        ],
+        "features": [
+          "d1_p50",
+          "d1_p90"
+        ]
+      },
+      {
+        "name": "seat_context",
+        "shape": [
+          4
+        ],
+        "features": [
+          "capacity",
+          "available_p50",
+          "available_p90",
+          "uncertainty"
+        ]
+      },
+      {
+        "name": "target_features",
+        "shape": [
+          9
+        ],
+        "features": [
+          "hour_sin",
+          "hour_cos",
+          "weekday_0",
+          "weekday_1",
+          "weekday_2",
+          "weekday_3",
+          "weekday_4",
+          "weekday_5",
+          "weekday_6"
+        ]
+      },
+      {
+        "name": "zone_features",
+        "shape": [
+          6
+        ],
+        "features": [
+          "zone_KTH Library",
+          "zone_Newton",
+          "zone_North Gallery",
+          "zone_South Gallery",
+          "zone_South-East Gallery",
+          "zone_Ångdomen"
+        ]
+      },
+      {
+        "name": "d1_path",
+        "shape": [
+          4,
+          2
+        ],
+        "reserved": true,
+        "features": [
+          "P50/P90 for horizon 1-4"
+        ]
+      }
+    ],
+    "output": {
+      "name": "probabilities",
+      "shape": [
+        2
+      ],
+      "semantics": [
+        "P(no seat)",
+        "P(find seat) at class index 1"
+      ],
+      "unit": "probability"
+    },
+    "note": "Candidate uses D1 P50/P90 plus capacity/available seats; d1_path is reserved for a future D2 architecture.",
+    "family": "FIND_SEAT",
+    "mock_version": "d2-2026w51-mock",
+    "mock_artifact": "d2-find-seat-2026w51-mock.onnx",
+    "mock_output": [
+      0.2,
+      0.8
+    ]
+  },
+  "D3": {
+    "family": "WASTE",
+    "mock_version": "d3-waste-2026w51-mock",
+    "mock_artifact": "d3-waste-2026w51-mock.onnx",
+    "status": "ASSUMPTION_ONLY",
+    "input_heads": [
+      {
+        "name": "stay_quantiles",
+        "shape": [
+          3
+        ],
+        "features": [
+          "stay_p05",
+          "stay_p50",
+          "stay_p95"
+        ]
+      },
+      {
+        "name": "mean_stay_minutes",
+        "shape": [
+          1
+        ],
+        "features": [
+          "mean_stay_minutes"
+        ]
+      },
+      {
+        "name": "no_show_probabilities",
+        "shape": [
+          2
+        ],
+        "features": [
+          "p_checkin",
+          "p_no_show"
+        ]
+      },
+      {
+        "name": "seat_context",
+        "shape": [
+          3
+        ],
+        "features": [
+          "capacity",
+          "booked_seats",
+          "booked_minutes"
+        ]
+      },
+      {
+        "name": "target_features",
+        "shape": [
+          9
+        ],
+        "features": [
+          "hour_sin",
+          "hour_cos",
+          "weekday_0",
+          "weekday_1",
+          "weekday_2",
+          "weekday_3",
+          "weekday_4",
+          "weekday_5",
+          "weekday_6"
+        ]
+      },
+      {
+        "name": "zone_features",
+        "shape": [
+          6
+        ],
+        "features": [
+          "zone_KTH Library",
+          "zone_Newton",
+          "zone_North Gallery",
+          "zone_South Gallery",
+          "zone_South-East Gallery",
+          "zone_Ångdomen"
+        ]
+      },
+      {
+        "name": "d1_quantiles",
+        "shape": [
+          2
+        ],
+        "reserved": true,
+        "features": [
+          "d1_p50",
+          "d1_p90"
+        ]
+      },
+      {
+        "name": "external_context",
+        "shape": [
+          3
+        ],
+        "reserved": true,
+        "features": [
+          "external_in_term",
+          "external_exam",
+          "external_week_norm"
+        ]
+      }
+    ],
+    "output": {
+      "name": "expected_waste_seat_minutes",
+      "shape": [
+        1
+      ],
+      "semantics": [
+        "expected waste"
+      ],
+      "unit": "seat-minutes"
+    },
+    "mock_kind": "waste_formula",
+    "source": "B1/B2 assumption outputs and seat context; no real waste labels",
+    "target": "expected wasted seat-minutes per zone, target slot and duration",
+    "note": "The mock is a deterministic formula: booked_seats * (p_no_show * booked_minutes + (1 - p_no_show) * max(booked_minutes - mean_stay_minutes, 0)). It excludes seats that were never booked."
+  },
+  "time_split": {
+    "B3": [
+      "training before 2018-09-01",
+      "validation 2017-09-01..2018-08-31",
+      "test 2018-09-01..2019-06-30"
+    ],
+    "D1/D2": "chronological 55%/15%/30% split; final candidate refit uses all pre-test data"
+  },
+  "ZONE_FORECAST_7D": {
+    "contract": "hourly_7d_v1",
+    "lookback_days": 28,
+    "horizon_hours": 168,
+    "features": [
+      "hour_mean",
+      "hour_p90",
+      "weekday_hour_mean",
+      "weekday_hour_p90",
+      "recent_hour_mean",
+      "window_mean",
+      "recent_mean",
+      "hour_sin",
+      "hour_cos",
+      "weekday_sin",
+      "weekday_cos",
+      "weekend",
+      "horizon_fraction",
+      "weekday_hour_free_frequency",
+      "hour_free_frequency",
+      "weekday_sample_fraction",
+      "recent_free_frequency",
+      "window_free_frequency",
+      "zone_KTH Library",
+      "zone_Newton",
+      "zone_North Gallery",
+      "zone_South Gallery",
+      "zone_South-East Gallery",
+      "zone_Ångdomen"
+    ],
+    "zone_categories": [
+      "KTH Library",
+      "Newton",
+      "North Gallery",
+      "South Gallery",
+      "South-East Gallery",
+      "Ångdomen"
+    ],
+    "input_shape": [
+      null,
+      168,
+      24
+    ],
+    "output": "forecast",
+    "output_channels": [
+      "p50",
+      "p90",
+      "find_seat_probability"
+    ],
+    "threshold": 0.8
+  }
+}

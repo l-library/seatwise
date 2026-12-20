@@ -7,13 +7,12 @@ type Forecast = components['schemas']['LongHorizonForecast']
 const point: components['schemas']['LongHorizonPoint'] = { slot_start: '2025-06-07T10:00:00+08:00', hour: 10,
   p50: 0.42, p90: 0.72, find_seat_probability: 0.68, band: 'MEDIUM', baseline_p50: 0.4, baseline_p90: 0.6, baseline_capacity: 12 }
 const forecast: Forecast = { zone: { id: 'zn_east', name: '东区' }, available: true, horizon_days: 7, granularity: 'hour',
-  proxy_metric: true, baseline_source: 'KTH_FAKE', method: 'b3_ratio_transfer_kth_baseline', anchor_date: '2025-06-02',
-  anchor_mean_demand: 3200, target_start: '2025-06-03', feature_as_of: '2025-06-02T23:59:59+08:00', coverage: 0.94,
-  demand_model_version: 'b3-7d-v1', find_seat_model_version: 'd2-v1', model_version: 'b3-7d-v1',
-  demand_ratios: Array.from({ length: 7 }, (_, index) => ({ target_date: shiftDate('2025-06-03', index), p50_ratio: 1.05, p90_ratio: 1.2 })),
+  proxy_metric: true, baseline_source: 'BOOKING_EVENTS', method: 'direct_hourly_7d', anchor_date: '2025-06-02',
+  target_start: '2025-06-03', feature_as_of: '2025-06-02T23:59:59+08:00', coverage: 0.94,
+  occupancy_model_version: 'zone-7d-v1', find_seat_model_version: 'zone-7d-v1', model_version: 'zone-7d-v1',
   series: [point], data_notes: ['占用按小时计算。'] }
 
-test('比例可大于一；D+5 按响应起点加四天，缺失小时不补零', () => {
+test('专用七天模型；D+5 按响应起点加四天，缺失小时不补零', () => {
   const result = readLongHorizonForecast(forecast, 'zn_east')
   expect(result?.available).toBe(true)
   if (!result?.available) throw new Error('有效预测未通过校验')
@@ -42,8 +41,7 @@ test.each([
   ['天数不符', { horizon_days: 1 }], ['低覆盖', { coverage: 0.89 }], ['非代理口径', { proxy_metric: false }],
   ['非法日期', { target_start: '2025-02-30' }], ['起点与锚点不符', { target_start: '2025-06-04' }],
   ['未来特征', { feature_as_of: '2999-06-02T00:00:00Z' }], ['空版本', { find_seat_model_version: '' }],
-  ['非有限分母', { anchor_mean_demand: Infinity }], ['缺少每日比例', { demand_ratios: [] }],
-  ['负比例', { demand_ratios: forecast.demand_ratios.map((item) => ({ ...item, p50_ratio: -1 })) }],
+  ['空占用模型', { occupancy_model_version: '' }],
   ['重复小时', { series: [point, { ...point, slot_start: '2025-06-07T02:00:00Z' }] }],
   ['超出窗口', { series: [{ ...point, slot_start: '2025-06-10T10:00:00+08:00' }] }],
   ['前一日', { series: [{ ...point, slot_start: '2025-06-02T10:00:00+08:00' }] }],
