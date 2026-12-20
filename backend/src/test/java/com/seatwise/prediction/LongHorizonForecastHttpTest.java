@@ -105,8 +105,8 @@ class LongHorizonForecastHttpTest {
                 .andExpect(jsonPath("$.series[0].p90").isNumber())
                 .andExpect(jsonPath("$.series[0].find_seat_probability").isNumber())
                 .andExpect(jsonPath("$.series[0].band").isString())
-                .andExpect(jsonPath("$.occupancy_model_version").value("zone-7d-v1"))
-                .andExpect(jsonPath("$.find_seat_model_version").value("zone-7d-v1"));
+                .andExpect(jsonPath("$.occupancy_model_version").value("zone-7d-v2"))
+                .andExpect(jsonPath("$.find_seat_model_version").value("zone-7d-v2"));
     }
 
     @Test

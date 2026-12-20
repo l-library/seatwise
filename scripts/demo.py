@@ -192,10 +192,15 @@ def seed_sql(now, device_code="terminal-demo", device_secret=None):
     while slot <= latest:
         horizon = upcoming if slot >= today_start else today_start
         local_hour = (slot.hour + 8) % 24 + slot.minute / 60
-        peak = max(0, math.sin((local_hour - 6) / 18 * math.pi))
+        local_day = (slot + dt.timedelta(hours=8)).date()
+        peak = max(math.exp(-((local_hour - 12) / 2.5) ** 2),
+                   math.exp(-((local_hour - 19) / 2.5) ** 2))
         for zone_index, (zone, _) in enumerate(ZONES):
-            demand = 0.20 + peak * 0.83 if zone_index == 0 else 0.13 + peak * (0.68 - zone_index * 0.18)
-            count = min(47, max(5, round(48 * demand * (0.9 if slot.weekday() >= 5 else 1))))
+            demand = 0.13 + peak * (1.00, 0.65, 0.30)[zone_index]
+            if local_day.weekday() >= 5:
+                demand *= 0.60
+            busy = demand >= 0.75
+            count = min(47, max(5, round(48 * demand)))
             free_seats = [seat for seat in range(47) if busy_until[zone_index][seat] <= slot]
             free_users = [user_index for user_index in range(pool_size)
                           if user_busy_until[zone_index][user_index] <= slot]
@@ -204,7 +209,7 @@ def seed_sql(now, device_code="terminal-demo", device_secret=None):
                 for duration in (30, 60, 90)}
             for seat in free_seats[:count]:
                 options, positions = [], {}
-                for duration in (30, 60, 90):
+                for duration in ((90,) if busy else (30, 60, 90)):
                     if (duration > max_single or slot + dt.timedelta(minutes=duration) > horizon
                             or not duration_fits(zone_index, slot, duration)):
                         continue
@@ -231,12 +236,12 @@ def seed_sql(now, device_code="terminal-demo", device_secret=None):
                     actor = user
                 else:
                     draw = rng.random()
-                    if draw < 0.08:
+                    if draw < (0.02 if busy else 0.08):
                         state, reason = "NO_SHOW", "NO_SHOW"
                         transitions = [("STATE_NO_SHOW", slot + dt.timedelta(minutes=30))]
                         release = slot + dt.timedelta(minutes=30)
                         actor = "worker"
-                    elif draw < 0.12:
+                    elif draw < (0.03 if busy else 0.12):
                         state, reason = "CANCELLED", "USER_CANCEL"
                         cancel_at = slot - dt.timedelta(minutes=15)
                         transitions = [("STATE_CANCELLED", cancel_at)]
@@ -244,8 +249,8 @@ def seed_sql(now, device_code="terminal-demo", device_secret=None):
                         actor = user
                     else:
                         state = "FINISHED"
-                        delay = rng.choice((0, 1, 2, 3, 5, 8, 10, 12, 15, 18, 20, 25))
-                        early = rng.choice((0, 0, 0, 5, 10))
+                        delay = rng.choice((0, 1, 2, 3) if busy else (0, 1, 2, 3, 5, 8, 10, 12, 15, 18, 20, 25))
+                        early = 0 if busy else rng.choice((0, 0, 0, 5, 10))
                         finish_minutes = duration - early
                         if finish_minutes <= delay:
                             early, finish_minutes = 0, duration
@@ -253,7 +258,7 @@ def seed_sql(now, device_code="terminal-demo", device_secret=None):
                         checkin_at = slot + dt.timedelta(minutes=delay)
                         finish_at = slot + dt.timedelta(minutes=finish_minutes)
                         transitions = [("STATE_IN_USE", checkin_at)]
-                        if duration >= 60 and rng.random() < 0.35:
+                        if duration >= 60 and rng.random() < (0.05 if busy else 0.35):
                             away_minutes = rng.choice((5, 8, 10, 12, 15, 18, 20, 22, 25))
                             earliest = delay + 3
                             latest_away = finish_minutes - away_minutes - 5

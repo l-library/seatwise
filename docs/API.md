@@ -570,11 +570,11 @@
       "gates": { "g1": "PASS" }
     },
     {
-      "model_version": "zone-7d-v1",
+      "model_version": "zone-7d-v2",
       "family": "ZONE_FORECAST_7D",
       "trained_on": { "from": "2024-12-09", "to": "2025-06-29" },
       "status": "ACTIVE",
-      "metrics": { "feature_contract": "hourly_7d_v1", "zones": ["KTH Library", "Newton", "North Gallery", "South Gallery", "South-East Gallery", "Ångdomen"], "threshold": 0.8, "mae": 0.101233, "baseline_mae": 0.129930, "brier": 0.020575, "constant_brier": 0.022896, "calibration_error": 0.021380, "onnx_max_abs_error": 0.000001 },
+      "metrics": { "feature_contract": "hourly_7d_v1", "zones": ["KTH Library", "Newton", "North Gallery", "South Gallery", "South-East Gallery", "Ångdomen"], "threshold": 0.8, "mae": 0.126389, "baseline_mae": 0.129930, "brier": 0.020575, "constant_brier": 0.022896, "calibration_error": 0.021380, "onnx_max_abs_error": 0.000001 },
       "gates": { "g2": "PASS", "g3": "PASS" }
     },
     {

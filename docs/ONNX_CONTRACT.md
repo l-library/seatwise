@@ -29,7 +29,7 @@
 ```text
 b3-2026w51
 b3-7d-presence-v1
-zone-7d-v1
+zone-7d-v2
 d1-2026w51
 d2-2026w51
 ```
@@ -61,7 +61,7 @@ d3-waste-2026w51-mock
 | B2 | — | — | `b2-noshow-2026w51-mock.onnx` |
 | B3 | `b3-demand-2026w51.onnx` | `b3-demand-persistence.onnx` | `b3-demand-2026w51-mock.onnx` |
 | B3-7D | `b3-demand-7d-2026w51.onnx` | — | — |
-| ZONE_FORECAST_7D | `zone-forecast-7d-v1.onnx` | — | — |
+| ZONE_FORECAST_7D | `zone-forecast-7d-v2.onnx` | — | — |
 | D1 | `d1-occupancy-2026w51.onnx` | `d1-occupancy-persistence.onnx` | `d1-occupancy-2026w51-mock.onnx` |
 | D2 | `d2-find-seat-2026w51.onnx` | `d2-find-seat-persistence.onnx` | `d2-find-seat-2026w51-mock.onnx` |
 | D3 | — | — | `d3-waste-2026w51-mock.onnx` |
@@ -262,8 +262,9 @@ ONNX 输出除以的是同一参考尺度，因此反向还原本地人数时该
 ## 4.2 ZONE_FORECAST_7D：七天区域小时预测
 
 模型族 `ZONE_FORECAST_7D` 的 `feature_contract=hourly_7d_v1`，输出直接给出未来
-168 小时的占用与找座概率，不调用 B3-7D 或 D2。当前活动版本 `zone-7d-v1` 使用
-`zone-forecast-7d-v1.onnx`。
+168 小时的占用与找座概率，不调用 B3-7D 或 D2。当前活动版本 `zone-7d-v2` 使用
+`zone-forecast-7d-v2.onnx`。占用分位在 ONNX 内计算 `clip(weekday_hour_mean + residual, 0, 1)`；
+特征形状和概率分类器保持不变，V35 切换活动版本。
 
 ### 输入头
 
