@@ -88,6 +88,26 @@ class DemoTest(unittest.TestCase):
         self.assertTrue(any("reserved_47" in line for line in sql))
         self.assertEqual(struct.unpack("!II", demo.floorplan()[16:24]), (800, 600))
 
+    def test_peak_seed_keeps_complete_recent_history_without_future_events(self):
+        for now in (dt.datetime(2026, 12, 21, 5, 21), dt.datetime(2026, 12, 21, 5, 51),
+                    dt.datetime(2026, 12, 21, 11, 21), dt.datetime(2026, 12, 21, 11, 51)):
+            with self.subTest(now=now), contextlib.redirect_stdout(io.StringIO()):
+                sql = list(demo.seed_sql(now))
+                booking_sql = "\n".join(line for line in sql if line.startswith("INSERT INTO booking ("))
+                users_by_slot = defaultdict(set)
+                for user, seat, start in re.findall(r"\(\d+,'([^']*)',(\d+),'([^']+)'", booking_sql):
+                    users_by_slot[(int(seat) - 1) // 100, start].add(user)
+                latest = now.replace(minute=now.minute // 30 * 30, second=0, microsecond=0)
+                for offset in range(24):
+                    slot = (latest - dt.timedelta(minutes=30 * offset)).strftime("%Y-%m-%d %H:%M:%S")
+                    for zone_index in range(3):
+                        self.assertGreaterEqual(len(users_by_slot[zone_index, slot]), 5,
+                                                f"zone {zone_index} slot {slot}")
+                replay = "".join(line for line in sql if line.startswith("INSERT INTO booking_event ("))
+                event_times = [dt.datetime.fromisoformat(value) for value in
+                               re.findall(r"\(\d+,'[^']+','[^']+','([^']+)'\)", replay)]
+                self.assertLessEqual(max(event_times), now)
+
     def test_recorded_presence_has_real_peaks_region_and_weekend_differences(self):
         now = dt.datetime(2026, 12, 20, 6)
         with contextlib.redirect_stdout(io.StringIO()):
