@@ -209,7 +209,8 @@ def seed_sql(now, device_code="terminal-demo", device_secret=None):
                 for duration in (30, 60, 90)}
             for seat in free_seats[:count]:
                 options, positions = [], {}
-                for duration in ((90,) if busy else (30, 60, 90)):
+                # Prefer long peak bookings without dropping slots near the seed horizon.
+                for duration in ((90, 60, 30) if busy else (30, 60, 90)):
                     if (duration > max_single or slot + dt.timedelta(minutes=duration) > horizon
                             or not duration_fits(zone_index, slot, duration)):
                         continue
@@ -219,6 +220,8 @@ def seed_sql(now, device_code="terminal-demo", device_secret=None):
                     if position is not None:
                         options.append(duration)
                         positions[duration] = position
+                        if busy:
+                            break
                 if not options:
                     continue
                 duration = rng.choice(options)
