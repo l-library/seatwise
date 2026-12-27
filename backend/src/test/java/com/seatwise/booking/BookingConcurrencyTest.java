@@ -310,10 +310,29 @@ class BookingConcurrencyTest {
                 bookingEngineService.checkIn(booking.id(), "user-1", seatCode, key);
         BookingEngineService.BookingRecord replay =
                 bookingEngineService.checkIn(booking.id(), "user-1", seatCode, key);
+        BookingEngineService.BookingRecord alias = bookingEngineService.checkIn(
+                booking.id(), "user-1", seatCode, UUID.randomUUID().toString());
 
         assertEquals(BookingState.IN_USE, checkedIn.state());
         assertEquals(checkedIn.state(), replay.state());
+        assertEquals(checkedIn.state(), alias.state());
+        assertEquals(1, jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM booking_event WHERE event = 'STATE_IN_USE'", Integer.class));
+        assertEquals(0, bookingEngineService.releaseExpiredBookings(
+                200, booking.checkInDeadline().toInstant(ZoneOffset.UTC).plusSeconds(1)));
+        assertEquals(BookingState.IN_USE, bookingState(booking.id()),
+                "a successful check-in survives the original no-show deadline");
         assertEquals(0, jdbcTemplate.queryForObject("SELECT COUNT(*) FROM credit_ledger", Integer.class));
+
+        String releaseKey = UUID.randomUUID().toString();
+        bookingEngineService.release(booking.id(), "user-1", releaseKey);
+        bookingEngineService.release(booking.id(), "user-1", releaseKey);
+        bookingEngineService.release(booking.id(), "user-1", UUID.randomUUID().toString());
+        assertEquals(BookingState.FINISHED, bookingState(booking.id()));
+        assertEquals(1, jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM booking_event WHERE event = 'STATE_FINISHED'", Integer.class));
+        assertEquals(1, jdbcTemplate.queryForObject("SELECT COUNT(*) FROM credit_ledger", Integer.class));
+        assertEquals(1, jdbcTemplate.queryForObject("SELECT SUM(delta) FROM credit_ledger", Integer.class));
     }
 
     @Test
@@ -333,11 +352,17 @@ class BookingConcurrencyTest {
         bookingEngineService.checkIn(booking.id(), "user-1", seatCode, UUID.randomUUID().toString());
         bookingEngineService.startAway(booking.id(), "user-1", UUID.randomUUID().toString());
 
-        assertEquals(1, bookingEngineService.releaseExpiredBookings(
-                200,
-                clock.instant().plusSeconds(31 * 60L)));
+        Instant timeout = clock.instant().plusSeconds(30 * 60L);
+        assertEquals(0, bookingEngineService.releaseExpiredBookings(200, timeout.minusSeconds(1)));
+        assertEquals(BookingState.AWAY, bookingState(booking.id()));
+        assertEquals(0, jdbcTemplate.queryForObject("SELECT COUNT(*) FROM credit_ledger", Integer.class));
+        assertEquals(1, bookingEngineService.releaseExpiredBookings(200, timeout));
+        assertEquals(0, bookingEngineService.releaseExpiredBookings(200, timeout.plusSeconds(1)));
 
         assertEquals(BookingState.FINISHED, bookingState(booking.id()));
+        assertEquals(1, jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM booking_event WHERE event = 'STATE_FINISHED'", Integer.class));
+        assertEquals(1, jdbcTemplate.queryForObject("SELECT COUNT(*) FROM credit_ledger", Integer.class));
         assertEquals(-2, jdbcTemplate.queryForObject("SELECT SUM(delta) FROM credit_ledger", Integer.class));
     }
 

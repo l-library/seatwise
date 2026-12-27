@@ -109,6 +109,7 @@ function BookingCard({ initial, clock }: { initial: Booking; clock: number }) {
       <span className="inline-flex items-center gap-2"><Clock3 aria-hidden="true" size={19} />{displayClock(booking.slot.start)} – {displayDate(booking.slot.start) !== displayDate(booking.slot.end) && `${displayDate(booking.slot.end)} `}{displayClock(booking.slot.end)}</span>
       <span className="inline-flex items-center gap-2"><Hourglass aria-hidden="true" size={19} />{(Date.parse(booking.slot.end) - Date.parse(booking.slot.start)) / 60_000} 分钟</span>
     </div>
+    {booking.state === 'IN_USE' && <p className="sw-muted text-sm">已完成签到，预约使用中；区域签到不代表系统确认已物理落座。</p>}
     {booking.check_in_deadline && booking.state === 'PENDING_CHECKIN' && <p className="flex w-fit items-center gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900"><AlertTriangle aria-hidden="true" size={18} className="shrink-0" />签到窗口：{displayClock(booking.slot.start)} – {displayDate(booking.slot.start) !== displayDate(booking.check_in_deadline) && '次日 '}{displayClock(booking.check_in_deadline)}（逾期未签到将自动释放并按爽约规则计分）</p>}
     {booking.release_reason && <p className="sw-muted text-sm">管理员强制释放：{booking.release_reason}</p>}
     <section className="space-y-2 rounded-lg border border-line bg-code p-3 text-sm" aria-label="本次计分">
@@ -135,7 +136,7 @@ function BookingCard({ initial, clock }: { initial: Booking; clock: number }) {
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div className="min-w-0 space-y-1">
             <h4 id={`check-in-scan-${booking.id}`} className="flex items-center gap-2 font-semibold text-heading"><ScanLine aria-hidden="true" size={18} />扫码签到</h4>
-            <p className="sw-muted text-xs">扫描现场签到设备上的二维码，即可完成签到。</p>
+            <p className="sw-muted text-xs">扫描预约区域签到设备上的二维码完成区域签到，不检测是否已物理落座。</p>
           </div>
           <button type="button" className="sw-primary min-h-12 w-full shrink-0 sm:w-auto" disabled={write.pending || beforeStart} onClick={openScanner}><ScanLine aria-hidden="true" size={18} />扫码签到</button>
         </div>

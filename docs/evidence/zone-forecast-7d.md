@@ -29,8 +29,9 @@ v2 改为同星期同小时历史均值加分位残差，ONNX 内完成基线回
 历史的忙闲变化；占用整体 MAE 较 v1 上升，但仍优于历史基线。概率分类器及其
 校准、特征顺序、接口均不变。新增零残差导出回归与已发布工件的繁忙历史检查。
 
-`g2`（概率校准）与 `g3`（相对基线改善）均为 `PASS`；发布前没有调整闸门阈值。
-Python 概率与 ONNX 输出的最大绝对误差为 `6.55e-7`。概率校准为区域分层的单调
+`g2`（MAE 不劣于基线、Brier 优于常数，且分区域及分天数概率校准误差 ≤ 0.05）与
+`g3`（输入及目标数据覆盖率 ≥ 0.90）均为 `PASS`；发布前没有调整闸门阈值。
+Python 与 ONNX 全部输出的最大绝对误差为 `6.55e-7`。概率校准为区域分层的单调
 Beta（`regional_monotone_beta_log_loss`），参数随模型写入
 `weekly_metrics.json` / release 契约。
 
@@ -38,8 +39,14 @@ Beta（`regional_monotone_beta_log_loss`），参数随模型写入
 
 ```bash
 cd ml
-uv run python weekly_forecast.py --data-dir data --output-dir artifacts
+uv run --no-sync python weekly_forecast.py --data-dir data --output-dir ../tmp/flow-semantics-forecast-audit
 ```
+
+2026-12-27 固定配置诊断（Issue #63）重现了以上全部留出集指标，未发布新模型。
+零值及并列分位点解释了较高的含等号分位覆盖；但区域×天数联合分组中有 5/42 个
+概率校准误差超过 0.05，现有分别分组的 g2 没有检查这一交叉维度。PASS 不代表
+每个区域、每一天都可靠。裁剪、校准段、正值子集和联合分组实测见
+[流程语义修订记录](flow-semantics-regression.md)。
 
 ## 在线路径与日期
 

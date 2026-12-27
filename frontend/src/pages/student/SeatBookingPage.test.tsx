@@ -628,7 +628,7 @@ test('满员时可加入候补，提交当前区域时段并显示结果入口',
   renderStudent()
   fireEvent.click(await screen.findByRole('button', { name: '查看座位' }))
   fireEvent.click(await screen.findByRole('button', { name: '加入候补' }))
-  expect(await screen.findByText(/已加入候补，有座位释放时会按信用优先顺序通知你。/)).toBeTruthy()
+  expect(await screen.findByText(/已加入未来时段候补，按信用优先顺序补位。/)).toBeTruthy()
   expect(screen.getByRole('link', { name: '查看我的候补' }).getAttribute('href')).toBe('/student/bookings')
   expect(joins).toBe(1)
   expect(screen.queryByRole('button', { name: '加入候补' })).toBeNull()

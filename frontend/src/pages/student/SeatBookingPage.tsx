@@ -273,8 +273,8 @@ export default function SeatBookingPage() {
             {seat && !currentSeat && !booking && <p className="sw-error" role="alert">所选座位已不可用，请重新查看座位或选择其他座位。</p>}
           </>}
       {noAvailableSeats && !booking && <div className="mt-4 rounded-xl border p-4">
-        {waitEntry ? <p role="status" className="text-sm">已加入候补，有座位释放时会按信用优先顺序通知你。<Link className="sw-link ml-1" to="/student/bookings">查看我的候补</Link></p> : <>
-          <p className="text-sm text-heading">该时段没有可预约座位，可以加入候补；有座位释放时，将按信用优先顺序补位。</p>
+        {waitEntry ? <p role="status" className="text-sm">已加入未来时段候补，按信用优先顺序补位。请打开“我的候补”查看页面内获位提示与确认期限，离开页面后不通知。<Link className="sw-link ml-1" to="/student/bookings">查看我的候补</Link></p> : <>
+          <p className="text-sm text-heading">该未来时段没有可预约座位，可以加入候补；开始前有座位释放时，将按信用优先顺序提供待确认补位。</p>
           <button type="button" className="sw-button mt-3" disabled={waitWrite.pending} onClick={joinWaitlist}>{waitWrite.pending ? '正在加入候补…' : '加入候补'}</button>
           <RequestError error={waitWrite.error} />
         </>}

@@ -3,6 +3,8 @@ package com.seatwise.booking;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.time.Clock;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -18,11 +20,16 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.containers.MySQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -31,6 +38,7 @@ import org.testcontainers.utility.MountableFile;
 @SpringBootTest
 @ActiveProfiles("test")
 @Testcontainers(disabledWithoutDocker = true)
+@Import(BookingMysqlConcurrencyTest.ClockConfig.class)
 class BookingMysqlConcurrencyTest {
 
     @Container
@@ -47,6 +55,15 @@ class BookingMysqlConcurrencyTest {
 
     @Autowired
     private JdbcTemplate jdbcTemplate;
+
+    @Autowired
+    private SeatCodeVerifier seatCodeVerifier;
+
+    @Autowired
+    private Clock clock;
+
+    @Autowired
+    private PlatformTransactionManager transactionManager;
 
     @DynamicPropertySource
     static void mysqlProperties(DynamicPropertyRegistry registry) {
@@ -145,6 +162,95 @@ class BookingMysqlConcurrencyTest {
             assertEquals(1, jdbcTemplate.queryForObject("SELECT COUNT(*) FROM booking", Integer.class));
         } finally {
             executor.shutdownNow();
+        }
+    }
+
+    @Test
+    void checkInAndNoShowWorkerCommitOnlyOneLegalOutcome() throws Exception {
+        BookingEngineService.BookingRecord booking = pendingBooking();
+        String code = seatCodeVerifier.issue(booking.id(), booking.seatId(), clock.instant().plusSeconds(900));
+        Instant deadline = booking.checkInDeadline().toInstant(ZoneOffset.UTC);
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch begin = new CountDownLatch(1);
+        try (ExecutorService executor = Executors.newFixedThreadPool(2)) {
+            Future<Boolean> checkIn = executor.submit(() -> {
+                ready.countDown();
+                begin.await();
+                try {
+                    bookingEngineService.checkIn(booking.id(), "checkin-race", code, UUID.randomUUID().toString());
+                    return true;
+                } catch (BookingEngineException exception) {
+                    assertEquals("BOOKING_STATE_CONFLICT", exception.code());
+                    return false;
+                }
+            });
+            Future<Integer> worker = executor.submit(() -> {
+                ready.countDown();
+                begin.await();
+                return bookingEngineService.releaseExpiredBookings(200, deadline);
+            });
+            assertTrue(ready.await(10, TimeUnit.SECONDS));
+            begin.countDown();
+            boolean checkedIn = checkIn.get(30, TimeUnit.SECONDS);
+            assertEquals(checkedIn ? 0 : 1, worker.get(30, TimeUnit.SECONDS));
+            assertEquals(checkedIn ? "IN_USE" : "NO_SHOW", jdbcTemplate.queryForObject(
+                    "SELECT state FROM booking WHERE id = ?", String.class, booking.id()));
+            assertEquals(1, jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM booking_event WHERE event IN ('STATE_IN_USE', 'STATE_NO_SHOW')",
+                    Integer.class));
+            assertEquals(checkedIn ? 0 : 1, jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM credit_ledger", Integer.class));
+            assertEquals(checkedIn ? 0 : -5, jdbcTemplate.queryForObject(
+                    "SELECT COALESCE(SUM(delta), 0) FROM credit_ledger", Integer.class));
+        }
+    }
+
+    @Test
+    void workerRechecksTheLockedRowEvenWhenItsSnapshotStillContainsAPendingBooking() throws Exception {
+        BookingEngineService.BookingRecord booking = pendingBooking();
+        String code = seatCodeVerifier.issue(booking.id(), booking.seatId(), clock.instant().plusSeconds(900));
+        CountDownLatch snapshot = new CountDownLatch(1);
+        CountDownLatch checkedIn = new CountDownLatch(1);
+        try (ExecutorService executor = Executors.newSingleThreadExecutor()) {
+            TransactionTemplate transaction = new TransactionTemplate(transactionManager);
+            Future<Integer> worker = executor.submit(() -> transaction.execute(status -> {
+                assertEquals("PENDING_CHECKIN", jdbcTemplate.queryForObject(
+                        "SELECT state FROM booking WHERE id = ?", String.class, booking.id()));
+                snapshot.countDown();
+                try {
+                    assertTrue(checkedIn.await(10, TimeUnit.SECONDS));
+                } catch (InterruptedException exception) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException(exception);
+                }
+                return bookingEngineService.releaseExpiredBookings(
+                        200, booking.checkInDeadline().toInstant(ZoneOffset.UTC));
+            }));
+            try {
+                assertTrue(snapshot.await(10, TimeUnit.SECONDS));
+                bookingEngineService.checkIn(booking.id(), "checkin-race", code, UUID.randomUUID().toString());
+            } finally {
+                checkedIn.countDown();
+            }
+            assertEquals(0, worker.get(30, TimeUnit.SECONDS));
+            assertEquals("IN_USE", jdbcTemplate.queryForObject(
+                    "SELECT state FROM booking WHERE id = ?", String.class, booking.id()));
+            assertEquals(0, jdbcTemplate.queryForObject("SELECT COUNT(*) FROM credit_ledger", Integer.class));
+        }
+    }
+
+    private BookingEngineService.BookingRecord pendingBooking() {
+        long seatId = jdbcTemplate.queryForObject("SELECT id FROM seat WHERE label = 'E-01'", Long.class);
+        return bookingEngineService.create("checkin-race", seatId,
+                OffsetDateTime.ofInstant(clock.instant(), ZoneOffset.UTC), 60, UUID.randomUUID().toString());
+    }
+
+    @TestConfiguration
+    static class ClockConfig {
+        @Bean
+        Clock clock() {
+            return Clock.fixed(LocalDate.now(ZoneOffset.UTC).plusDays(1).atTime(1, 0)
+                    .toInstant(ZoneOffset.UTC), ZoneOffset.UTC);
         }
     }
 
