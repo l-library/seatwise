@@ -1,0 +1,76 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="560" viewBox="0 0 1100 560" role="img" aria-labelledby="title desc">
+<title id="title">Reliability of frozen short-term and weekly proxy probabilities</title>
+<desc id="desc">KTH temporal test. Each circle represents a nonempty equal-width probability bin. The outcome is normalized utilization below 0.80, not observed find-seat success. Circle size increases with bin sample count.</desc>
+<rect width="1100" height="560" fill="#fff"/>
+<g font-family="sans-serif" fill="#16283f">
+<text x="45" y="35" font-size="23" font-weight="700">Frozen model reliability</text>
+<text x="45" y="61" font-size="14" fill="#55657b">KTH temporal test · outcome: normalized utilization &lt; 0.80 · equal-width bins</text>
+<text x="88" y="98" font-size="18" font-weight="700">Short-term D2</text>
+<path d="M 88.0 123 V 448 M 88 448.0 H 413" stroke="#e2e8ef" fill="none"/>
+<text x="88.0" y="472" text-anchor="middle" font-size="12">0.0</text>
+<text x="73" y="452.0" text-anchor="end" font-size="12">0.0</text>
+<path d="M 153.0 123 V 448 M 88 383.0 H 413" stroke="#e2e8ef" fill="none"/>
+<text x="153.0" y="472" text-anchor="middle" font-size="12">0.2</text>
+<text x="73" y="387.0" text-anchor="end" font-size="12">0.2</text>
+<path d="M 218.0 123 V 448 M 88 318.0 H 413" stroke="#e2e8ef" fill="none"/>
+<text x="218.0" y="472" text-anchor="middle" font-size="12">0.4</text>
+<text x="73" y="322.0" text-anchor="end" font-size="12">0.4</text>
+<path d="M 283.0 123 V 448 M 88 253.0 H 413" stroke="#e2e8ef" fill="none"/>
+<text x="283.0" y="472" text-anchor="middle" font-size="12">0.6</text>
+<text x="73" y="257.0" text-anchor="end" font-size="12">0.6</text>
+<path d="M 348.0 123 V 448 M 88 188.0 H 413" stroke="#e2e8ef" fill="none"/>
+<text x="348.0" y="472" text-anchor="middle" font-size="12">0.8</text>
+<text x="73" y="192.0" text-anchor="end" font-size="12">0.8</text>
+<path d="M 413.0 123 V 448 M 88 123.0 H 413" stroke="#e2e8ef" fill="none"/>
+<text x="413.0" y="472" text-anchor="middle" font-size="12">1.0</text>
+<text x="73" y="127.0" text-anchor="end" font-size="12">1.0</text>
+<path d="M 88 448 L 413 123" stroke="#8291a2" stroke-width="2" stroke-dasharray="6 5"/>
+<polyline points="93.159,429.776 130.917,398.213 171.441,338.000 202.245,319.605 239.378,319.970 266.179,275.941 300.407,258.876 333.458,225.632 364.856,174.705 412.265,124.021" fill="none" stroke="#176bce" stroke-width="2.5"/>
+<circle cx="93.159" cy="429.776" r="3.852" fill="#176bce" stroke="#fff" stroke-width="1.5"><title>n=321; predicted=0.015874; observed=0.056075</title></circle>
+<circle cx="130.917" cy="398.213" r="3.729" fill="#176bce" stroke="#fff" stroke-width="1.5"><title>n=235; predicted=0.132053; observed=0.153191</title></circle>
+<circle cx="171.441" cy="338.000" r="3.384" fill="#176bce" stroke="#fff" stroke-width="1.5"><title>n=65; predicted=0.256742; observed=0.338462</title></circle>
+<circle cx="202.245" cy="319.605" r="3.428" fill="#176bce" stroke="#fff" stroke-width="1.5"><title>n=81; predicted=0.351522; observed=0.395062</title></circle>
+<circle cx="239.378" cy="319.970" r="3.473" fill="#176bce" stroke="#fff" stroke-width="1.5"><title>n=99; predicted=0.465779; observed=0.393939</title></circle>
+<circle cx="266.179" cy="275.941" r="3.588" fill="#176bce" stroke="#fff" stroke-width="1.5"><title>n=153; predicted=0.548242; observed=0.529412</title></circle>
+<circle cx="300.407" cy="258.876" r="3.633" fill="#176bce" stroke="#fff" stroke-width="1.5"><title>n=177; predicted=0.653559; observed=0.581921</title></circle>
+<circle cx="333.458" cy="225.632" r="3.688" fill="#176bce" stroke="#fff" stroke-width="1.5"><title>n=209; predicted=0.755255; observed=0.684211</title></circle>
+<circle cx="364.856" cy="174.705" r="3.893" fill="#176bce" stroke="#fff" stroke-width="1.5"><title>n=352; predicted=0.851864; observed=0.840909</title></circle>
+<circle cx="412.265" cy="124.021" r="10.000" fill="#176bce" stroke="#fff" stroke-width="1.5"><title>n=21648; predicted=0.997738; observed=0.996859</title></circle>
+<text x="250.5" y="496" text-anchor="middle" font-size="14">Predicted proxy probability</text>
+<text transform="translate(36,285.5) rotate(-90)" text-anchor="middle" font-size="14">Observed proxy frequency</text>
+<text x="88" y="526" font-size="13" fill="#55657b">n=23,340 forecast rows · ECE=0.37 pp</text>
+<text x="638" y="98" font-size="18" font-weight="700">Weekly ZONE_FORECAST_7D</text>
+<path d="M 638.0 123 V 448 M 638 448.0 H 963" stroke="#e2e8ef" fill="none"/>
+<text x="638.0" y="472" text-anchor="middle" font-size="12">0.0</text>
+<text x="623" y="452.0" text-anchor="end" font-size="12">0.0</text>
+<path d="M 703.0 123 V 448 M 638 383.0 H 963" stroke="#e2e8ef" fill="none"/>
+<text x="703.0" y="472" text-anchor="middle" font-size="12">0.2</text>
+<text x="623" y="387.0" text-anchor="end" font-size="12">0.2</text>
+<path d="M 768.0 123 V 448 M 638 318.0 H 963" stroke="#e2e8ef" fill="none"/>
+<text x="768.0" y="472" text-anchor="middle" font-size="12">0.4</text>
+<text x="623" y="322.0" text-anchor="end" font-size="12">0.4</text>
+<path d="M 833.0 123 V 448 M 638 253.0 H 963" stroke="#e2e8ef" fill="none"/>
+<text x="833.0" y="472" text-anchor="middle" font-size="12">0.6</text>
+<text x="623" y="257.0" text-anchor="end" font-size="12">0.6</text>
+<path d="M 898.0 123 V 448 M 638 188.0 H 963" stroke="#e2e8ef" fill="none"/>
+<text x="898.0" y="472" text-anchor="middle" font-size="12">0.8</text>
+<text x="623" y="192.0" text-anchor="end" font-size="12">0.8</text>
+<path d="M 963.0 123 V 448 M 638 123.0 H 963" stroke="#e2e8ef" fill="none"/>
+<text x="963.0" y="472" text-anchor="middle" font-size="12">1.0</text>
+<text x="623" y="127.0" text-anchor="end" font-size="12">1.0</text>
+<path d="M 638 448 L 963 123" stroke="#8291a2" stroke-width="2" stroke-dasharray="6 5"/>
+<polyline points="701.929,339.667 719.509,310.500 752.424,241.333 785.320,193.170 817.506,184.638 851.080,167.390 884.419,167.575 916.150,146.423 960.247,124.138" fill="none" stroke="#c44b36" stroke-width="2.5"/>
+<circle cx="701.929" cy="339.667" r="3.087" fill="#c44b36" stroke="#fff" stroke-width="1.5"><title>n=3; predicted=0.196706; observed=0.333333</title></circle>
+<circle cx="719.509" cy="310.500" r="3.627" fill="#c44b36" stroke="#fff" stroke-width="1.5"><title>n=156; predicted=0.250796; observed=0.423077</title></circle>
+<circle cx="752.424" cy="241.333" r="3.701" fill="#c44b36" stroke="#fff" stroke-width="1.5"><title>n=195; predicted=0.352074; observed=0.635897</title></circle>
+<circle cx="785.320" cy="193.170" r="3.666" fill="#c44b36" stroke="#fff" stroke-width="1.5"><title>n=176; predicted=0.453293; observed=0.784091</title></circle>
+<circle cx="817.506" cy="184.638" r="3.663" fill="#c44b36" stroke="#fff" stroke-width="1.5"><title>n=174; predicted=0.552328; observed=0.810345</title></circle>
+<circle cx="851.080" cy="167.390" r="3.719" fill="#c44b36" stroke="#fff" stroke-width="1.5"><title>n=205; predicted=0.655632; observed=0.863415</title></circle>
+<circle cx="884.419" cy="167.575" r="4.205" fill="#c44b36" stroke="#fff" stroke-width="1.5"><title>n=576; predicted=0.758213; observed=0.862847</title></circle>
+<circle cx="916.150" cy="146.423" r="4.755" fill="#c44b36" stroke="#fff" stroke-width="1.5"><title>n=1221; predicted=0.855845; observed=0.927928</title></circle>
+<circle cx="960.247" cy="124.138" r="10.000" fill="#c44b36" stroke="#fff" stroke-width="1.5"><title>n=19425; predicted=0.991530; observed=0.996499</title></circle>
+<text x="800.5" y="496" text-anchor="middle" font-size="14">Predicted proxy probability</text>
+<text transform="translate(586,285.5) rotate(-90)" text-anchor="middle" font-size="14">Observed proxy frequency</text>
+<text x="638" y="526" font-size="13" fill="#55657b">n=22,131 forecast rows · ECE=2.14 pp</text>
+</g>
+</svg>
