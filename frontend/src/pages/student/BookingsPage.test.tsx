@@ -244,6 +244,7 @@ test('扫码签到通过预约接口提交二维码，重复帧只提交一次�
   await act(async () => { resolveCheckIn(Response.json(checkedIn)); await vi.advanceTimersByTimeAsync(0) })
   expect(screen.queryByRole('dialog', { name: '扫码签到' })).toBeNull()
   expect(within(card).getByRole('status').textContent).toContain('使用中')
+  expect(within(card).getByText('已完成签到，预约使用中；区域签到不代表系统确认已物理落座。')).toBeTruthy()
   expect(fetcher.mock.calls.some(([url, init]) => url === '/api/v1/bookings/future-booking' && init.method === 'GET')).toBe(true)
   expect(stop).toHaveBeenCalled()
 })

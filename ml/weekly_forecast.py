@@ -153,7 +153,33 @@ def calibration_error(labels, probabilities):
     return float(error), bins
 
 
-def metrics(y, prediction, baseline, constant):
+def quantile_diagnostics(y, raw):
+    """Separate ties, clipping and ordering from genuine quantile miscalibration."""
+    clipped = np.clip(raw, 0, 1)
+    ordered = clipped.copy()
+    ordered[:, 1] = np.maximum(ordered[:, 0], ordered[:, 1])
+    zero, positive = y == 0, y > 0
+    result = {"zero_target_fraction": float(zero.mean()),
+              "positive_target_rows": int(positive.sum()),
+              "crossing_fraction": float(np.mean(raw[:, 0] > raw[:, 1]))}
+    for index, name in enumerate(("p50", "p90")):
+        result[name] = {
+            "raw_strict_coverage": float(np.mean(y < raw[:, index])),
+            "raw_coverage": float(np.mean(y <= raw[:, index])),
+            "clipped_strict_coverage": float(np.mean(y < clipped[:, index])),
+            "clipped_coverage": float(np.mean(y <= clipped[:, index])),
+            "strict_coverage": float(np.mean(y < ordered[:, index])),
+            "coverage": float(np.mean(y <= ordered[:, index])),
+            "tie_fraction": float(np.mean(y == ordered[:, index])),
+            "lower_clip_fraction": float(np.mean(raw[:, index] < 0)),
+            "upper_clip_fraction": float(np.mean(raw[:, index] > 1)),
+            "zero_target_coverage": float(np.mean(y[zero] <= ordered[zero, index])) if zero.any() else None,
+            "positive_target_coverage": float(np.mean(y[positive] <= ordered[positive, index])) if positive.any() else None,
+        }
+    return result
+
+
+def metrics(y, prediction, baseline, constant, raw_quantiles):
     labels = (y < THRESHOLD).astype(float)
     error, bins = calibration_error(labels, prediction[:, 2])
     return {"n": len(y), "mae": float(np.mean(abs(y-prediction[:, 0]))),
@@ -162,7 +188,8 @@ def metrics(y, prediction, baseline, constant):
             "p90_coverage": float(np.mean(y <= prediction[:, 1])),
             "brier": float(np.mean((labels-prediction[:, 2])**2)),
             "constant_brier": float(np.mean((labels-constant)**2)),
-            "calibration_error": error, "reliability": bins}
+            "calibration_error": error, "reliability": bins,
+            "quantile_diagnostics": quantile_diagnostics(y, raw_quantiles)}
 
 
 def classifier_score(classifier, values):
@@ -276,8 +303,10 @@ def train(data_dir: Path, output_dir: Path):
         regional_calibration.append(fit_calibration(cal_scores[mask], cal_labels[mask]))
     calibration = np.asarray(regional_calibration + [global_calibration])
     test_zone = np.asarray([data["zones"].index(zone) for zone in data["zone"][test]])
-    prediction = np.column_stack([np.clip(x[test, 2]+model.predict(x[test])+offset, 0, 1) for model, offset in zip(models, offsets)]
-                                 + [calibrated_probability(classifier_score(classifier, x[test]), calibration[test_zone])])
+    raw_quantiles = np.column_stack([x[test, 2]+model.predict(x[test])+offset for model, offset in zip(models, offsets)])
+    calibration_quantiles = np.column_stack([x[cal, 2]+model.predict(x[cal])+offset for model, offset in zip(models, offsets)])
+    prediction = np.column_stack([np.clip(raw_quantiles, 0, 1),
+                                  calibrated_probability(classifier_score(classifier, x[test]), calibration[test_zone])])
     prediction[:, 1] = np.maximum(prediction[:, 0], prediction[:, 1])
     constant = float(np.mean(y[train_mask] < THRESHOLD))
     target, baseline = y[test], data["baseline"][test]
@@ -295,11 +324,21 @@ def train(data_dir: Path, output_dir: Path):
               "training_label_end": str(data["ends"][train_mask].max()),
               "calibration_start": data["validation_start"], "test_start": data["test_start"],
               "test_end": str(data["ends"][test].max()),
-              "test": metrics(target, prediction, baseline, constant), "by_zone": {}, "by_horizon": {}}
+              "quantile_offsets": offsets,
+              "quantile_calibration": quantile_diagnostics(y[cal], calibration_quantiles),
+              "test": metrics(target, prediction, baseline, constant, raw_quantiles),
+              "by_zone": {}, "by_horizon": {}, "by_zone_horizon": {}}
     for field, groups, values in [("by_zone", data["zones"], data["zone"][test]), ("by_horizon", range(1, 8), data["horizon"][test])]:
         for group in groups:
             mask = values == group
-            report[field][str(group)] = metrics(target[mask], prediction[mask], baseline[mask], constant)
+            report[field][str(group)] = metrics(target[mask], prediction[mask], baseline[mask], constant, raw_quantiles[mask])
+    for zone in data["zones"]:
+        report["by_zone_horizon"][zone] = {}
+        for horizon in range(1, 8):
+            mask = (data["zone"][test] == zone) & (data["horizon"][test] == horizon)
+            if mask.any():
+                report["by_zone_horizon"][zone][str(horizon)] = metrics(
+                    target[mask], prediction[mask], baseline[mask], constant, raw_quantiles[mask])
     metric = report["test"]
     report["gates"] = {
         "g2": "PASS" if metric["mae"] <= metric["baseline_mae"] and metric["brier"] < metric["constant_brier"]

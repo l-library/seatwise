@@ -16,7 +16,7 @@ const numericFields = [
   { key: 'credit_threshold', label: '预约所需最低信用分', min: 0, max: 100, help: '例如60分：低于60分暂停预约。' },
   { key: 'oversell_ratio_max', label: '超额预约比例上限（%）', min: 0, max: 100, step: 'any', help: '例如5%：100个座位最多增加5个预约名额。' },
   { key: 'waitlist_capacity_per_slot', label: '每个时段最多候补人数', min: 0, help: '例如20人：候补队列满20人后停止接收。' },
-  { key: 'waitlist_confirm_timeout_minutes', label: '候补获位后确认时限（分钟）', min: 1, help: '例如10分钟：获位通知发出后，10分钟内确认预约。' },
+  { key: 'waitlist_confirm_timeout_minutes', label: '候补获位后确认时限（分钟）', min: 1, help: '确认时限从生成待确认补位起算，截止时间见候补页；不发送离页通知。' },
   { key: 'peak_rotation_interval_minutes', label: '高峰期轮换间隔（分钟）', min: 1, help: '例如120分钟：高峰期每2小时安排一轮使用。' },
 ] as const
 const loadCurrent = (signal: AbortSignal) => apiGet('/policies/current', authOptions(signal))

@@ -6,7 +6,7 @@ import pandas as pd
 import pytest
 
 from pipeline import PipelineInputError
-from weekly_forecast import ARTIFACT, calibrated_probability, export, features
+from weekly_forecast import ARTIFACT, calibrated_probability, export, features, quantile_diagnostics
 
 ROOT = Path(__file__).resolve().parent
 
@@ -82,6 +82,51 @@ def test_published_model_follows_nonzero_busy_history():
     assert prediction[:, 11:14, 0].mean() > .5
     assert prediction[:, 11:14, 0].mean() > prediction[:, 2:5, 0].mean() + .3
     assert np.all(prediction[:, :, 1] >= prediction[:, :, 0])
+
+
+@pytest.mark.parametrize("offsets", [(-.3, .4), (.4, -.3)])
+def test_quantile_offsets_clipping_and_order_match_export(tmp_path, offsets):
+    import onnxruntime as ort
+    from sklearn.ensemble import GradientBoostingRegressor
+    from sklearn.linear_model import LogisticRegression
+    from sklearn.pipeline import make_pipeline
+
+    history = np.full((28, 24), .1)
+    history[:, 12:] = .9
+    inputs = features(history, pd.Timestamp("2026-11-22"), "Newton", ["Newton"])
+    residual_model = GradientBoostingRegressor(n_estimators=1).fit(inputs, np.zeros(168))
+    classifier = make_pipeline(LogisticRegression()).fit(inputs, inputs[:, 2] < .8)
+    export([residual_model, residual_model], offsets, classifier, np.array([[1, 1, 0], [1, 1, 0]]),
+           inputs.shape[1], tmp_path / ARTIFACT)
+    options = ort.SessionOptions()
+    options.intra_op_num_threads = 1
+    session = ort.InferenceSession(str(tmp_path / ARTIFACT), options)
+    prediction = session.run(None, {"features": np.stack([inputs, inputs])})[0]
+    expected = np.clip(inputs[:, 2:3] + np.asarray(offsets), 0, 1)
+    expected[:, 1] = np.maximum(expected[:, 0], expected[:, 1])
+    np.testing.assert_allclose(prediction[:, :, :2], np.stack([expected, expected]), atol=1e-6)
+    assert np.all((prediction >= 0) & (prediction <= 1))
+
+
+def test_zero_ties_clipping_and_crossings_have_separate_coverage_diagnostics():
+    target = np.array([0., 0., .5, 1.])
+    raw = np.array([[-.1, .2], [0., -.2], [.6, .4], [1.1, 1.2]])
+    result = quantile_diagnostics(target, raw)
+    assert result["zero_target_fraction"] == .5
+    assert result["positive_target_rows"] == 2
+    assert result["crossing_fraction"] == .5
+    assert result["p50"]["raw_coverage"] == .75
+    assert result["p50"]["coverage"] == 1
+    assert result["p50"]["strict_coverage"] == .25
+    assert result["p50"]["tie_fraction"] == .75
+    assert result["p50"]["lower_clip_fraction"] == .25
+    assert result["p50"]["upper_clip_fraction"] == .25
+    assert result["p90"]["clipped_coverage"] == .75
+    assert result["p90"]["coverage"] == 1
+    assert result["p90"]["positive_target_coverage"] == 1
+    assert result["p90"]["zero_target_coverage"] == 1
+    assert quantile_diagnostics(target[2:], raw[2:])["p50"]["zero_target_coverage"] is None
+    assert quantile_diagnostics(target[:2], raw[:2])["p50"]["positive_target_coverage"] is None
 
 
 def test_calibration_is_monotone_continuous_and_numerically_stable():
