@@ -1,7 +1,7 @@
 @startuml
 left to right direction
-title 图 5-1  Seatwise 用例图（UML Use Case Diagram）
-skinparam defaultFontName "DengXian"
+title 图 5-1  用例与当前范围（未实现项显式标注）
+skinparam defaultFontName "Noto Sans CJK SC"
 skinparam defaultFontSize 13
 skinparam shadowing false
 skinparam backgroundColor #FFFFFF
@@ -29,71 +29,53 @@ skinparam arrow {
   FontColor #444444
 }
 
-actor "学生" as stu
-actor "场馆管理员" as adm
-actor "运维 / 系统管理员" as ops
-actor "定时任务（系统）" as job
-
-rectangle "统一身份认证（外部系统）" <<external system>> as sso
-
-rectangle "Seatwise 系统边界" {
-  package "预约域" {
-    usecase "UC-01\n浏览座位与找座概率预测" as UC01
-    usecase "UC-02\n预约座位" as UC02
-    usecase "UC-03\n签到 / 落座确认" as UC03
-    usecase "UC-04\n暂离与返回" as UC04
-    usecase "UC-05\n提前离座释放" as UC05
-    usecase "UC-06\n超时未签到释放" as UC06
-    usecase "UC-16\n登录与身份认证" as UC16
-    usecase "UC-17\n一句话描述检索条件（可选）" as UC17
+actor "学生" as student
+actor "场馆管理员" as admin
+actor "运维" as ops
+actor "API 内定时任务" as job
+rectangle "Seatwise" {
+  package "预约与身份" {
+    usecase "UC-01 浏览座位与代理预测" as U1
+    usecase "UC-02 预约" as U2
+    usecase "UC-03 区域签到\n不检测物理落座" as U3
+    usecase "UC-04 暂离与返回" as U4
+    usecase "UC-05 主动释放" as U5
+    usecase "UC-06 超时释放" as U6
+    usecase "UC-08 个人历史" as U8
+    usecase "UC-16 本地登录\n校园认证未接入" as U16
+    usecase "UC-18 未来时段候补\n页面外通知未实现" as U18
   }
-  package "治理域" {
-    usecase "UC-07\n查看信用记录与申诉" as UC07
-    usecase "UC-08\n查看个人预约历史" as UC08
-    usecase "UC-13\n处理申诉工单" as UC13
-  }
-  package "决策域" {
-    usecase "UC-09\n接收错峰 / 换座建议" as UC09
-    usecase "UC-11\n运营看板与报表" as UC11
-    usecase "UC-14\n政策效果模拟与归因" as UC14
-  }
-  package "运营域" {
-    usecase "UC-10\n管理座位与区域" as UC10
-    usecase "UC-12\n配置治理政策" as UC12
-    usecase "UC-15\n模型训练、发布与回滚" as UC15
+  package "治理与运维" {
+    usecase "UC-07 信用与申诉" as U7
+    usecase "UC-09 错峰／换区参考" as U9
+    usecase "UC-10 区域与座位" as U10
+    usecase "UC-11 看板与报表" as U11
+    usecase "UC-12 政策版本／人工生效" as U12
+    usecase "UC-13 处理申诉" as U13
+    usecase "UC-14 四参数规则重放\n真实归因未实现" as U14
+    usecase "UC-15 离线训练／人工切换\n无自动回滚或灰度流量" as U15
+    usecase "UC-17 L1 检索回填\n未实现，保持关闭" as U17
   }
 }
-
-' 参与者关联
-stu -- UC01
-stu -- UC02
-stu -- UC03
-stu -- UC04
-stu -- UC05
-stu -- UC07
-stu -- UC08
-stu -- UC09
-stu -- UC16
-stu -- UC17
-
-adm -- UC10
-adm -- UC11
-adm -- UC12
-adm -- UC13
-adm -- UC14
-
-ops -- UC12
-ops -- UC15
-ops -- UC16
-
-job -- UC06
-
-' 用例间依赖
-UC16 ..> sso : «use» 认证
-UC01 <.. UC09 : «extend» 推荐
-UC02 <.. UC09 : «extend» 推荐
-UC14 ..> UC11 : «include» 指标与历史数据
-UC01 <.. UC17 : «extend» 回填筛选
-UC02 <.. UC17 : «extend» 回填条件
+student -- U1
+student -- U2
+student -- U3
+student -- U4
+student -- U5
+student -- U7
+student -- U8
+student -- U9
+student -- U16
+student -- U18
+admin -- U10
+admin -- U11
+admin -- U12
+admin -- U13
+admin -- U14
+ops -- U15
+ops -- U16
+job -- U6
+job -- U18
+U17 ..> U1 : 仅保留设计
 
 @enduml

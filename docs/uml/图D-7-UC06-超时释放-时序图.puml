@@ -1,7 +1,7 @@
 @startuml
-title 图 D-7  UC-06 超时未签到释放 · 时序图（至多一次）
+title 图 D-7  超时扫描：锁后复核，已签到不回收
 
-skinparam defaultFontName "DengXian"
+skinparam defaultFontName "Noto Sans CJK SC"
 skinparam defaultFontSize 13
 skinparam shadowing false
 skinparam backgroundColor #FFFFFF
@@ -21,38 +21,33 @@ skinparam note {
   FontColor #5A3A18
 }
 
-participant "worker\n（定时任务）" as job
-participant "IdempotencyRepo" as idem
-participant "BookingRepository\n（writeDS）" as repo
-participant "CreditService" as credit
-participant "Notifier" as notify
-
-job -> repo : 扫描 待签到 且 now > start + grace\n（每批 ≤ 200 条）
-loop 每条过期预约
-  job -> idem : INSERT (bookingId, reason=NO_SHOW,\npolicyVersion) 唯一索引
-  alt 键已存在（任务重放）
-    idem --> job : 跳过
-  else 首次
-    job -> repo : UPDATE state = 已爽约\nWHERE id = ? AND state = 待签到
-    alt 影响行数 = 0（已签到 / 已被并发处理）
-      repo --> job : 跳过，不重复扣分
-    else 影响行数 = 1
-      repo --> job : 成功
-      job -> credit : 追加账本（reason=NO_SHOW，delta 按规则）
-      job -> notify : 站内通知
-    end
+participant "BookingTimeoutWorker\nAPI 内，默认 15 秒" as job
+participant "BookingEngineService" as booking
+database "MySQL · 业务账号" as db
+participant "账本／幂等服务" as ledger
+participant "WaitlistService" as waitlist
+job -> booking : releaseExpiredBookings(200, now)
+booking -> db : 查询过期候选 ID
+loop 每个候选（同一事务中的锁读）
+  booking -> db : SELECT booking FOR UPDATE
+  db --> booking : 最新状态／期限
+  alt 仍满足待签到／暂离／结束条件
+    booking -> ledger : 结算幂等元组及适用账本去重
+    booking -> db : 更新状态并追加事件／适用账本
+  else 已签到或已结算
+    booking -> booking : 跳过，不重复记分
   end
 end
-
-note over job
-  幂等键 + 条件更新 = 至多一次。
-  中断后可直接重跑整个批次。
+job -> waitlist : expireOffers(200, now)
+job -> waitlist : processAvailableWaitlists(200, now)
+note over booking
+  待签到 now≥deadline 才为 NO_SHOW。
+  IN_USE 仅按时段结束等合法原因结算；
+  不按旧签到截止回收。
 end note
-
-note over credit
-  账本只追加；重复事件由
-  (bookingId, reason) 去重，
-  reason 是 6 类枚举之一。
+note over waitlist
+  只补未来完整相同时段。
+  页面内刷新，不存在 Notifier 离线通知。
 end note
 
 @enduml

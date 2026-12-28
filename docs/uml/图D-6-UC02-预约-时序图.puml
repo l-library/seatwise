@@ -1,7 +1,7 @@
 @startuml
-title 图 D-6  UC-02 预约座位 · 时序图（并发不超卖）
+title 图 D-6  UC-02 预约：先校验与锁读，再插入
 
-skinparam defaultFontName "DengXian"
+skinparam defaultFontName "Noto Sans CJK SC"
 skinparam defaultFontSize 13
 skinparam shadowing false
 skinparam backgroundColor #FFFFFF
@@ -21,44 +21,36 @@ skinparam note {
   FontColor #5A3A18
 }
 
-actor "学生" as stu
+actor "学生" as student
 participant "web" as web
-participant "BookingController" as ctl
-participant "IdempotencyRepo" as idem
-participant "BookingService\n（状态机）" as svc
-participant "SeatRepository\n（writeDS）" as seat
-participant "InsightService\n（readDS 只读）" as insight
-
-stu -> web : 选座并提交
-web -> ctl : POST /bookings\nIdempotency-Key
-ctl -> idem : INSERT (key, op=BOOK)\n唯一索引
-alt 键已存在
-  idem --> ctl : 首次结果
-  ctl --> web : 200 幂等重放（不重复写）
-else 首次请求
-  ctl -> svc : reserve(seatId, slot)
-  activate svc
-  svc -> seat : BEGIN（事务边界只包写入）
-  svc -> seat : INSERT booking\n唯一索引 (seatId, slotStart)
-  alt 唯一索引冲突
-    seat --> svc : 冲突（已被占）
-    svc -> insight : 查同区域找座概率（只读）
-    insight --> svc : 分档概率（仅用于排序备选）
-    svc -> seat : ROLLBACK
-    svc --> web : 409 + 3 个备选座位
-  else 插入成功
-    svc -> seat : SELECT ... FOR UPDATE（锁单座）
-    svc -> svc : 状态断言：可预约 / 信用 / 时长 / 配额\n阈值取自 policy 生效版本
-    svc -> seat : COMMIT
-    svc --> web : 201 + 待签到预约
+participant "BookingController /\nBookingResponseWriter" as controller
+participant "BookingEngineService" as booking
+participant "IdempotencyService" as idem
+participant "PolicyService /\nCreditService" as policy
+database "MySQL · 业务账号" as db
+student -> web : 选择座位，提交
+web -> controller : POST /api/v1/bookings\nIdempotency-Key
+group 写事务
+  controller -> booking : createWithReplay(...)
+  booking -> idem : 客户端键、业务键与指纹校验
+  alt 已有成功结果
+    idem --> booking : 首次响应
+  else 首次请求
+    booking -> policy : 政策快照、信用与额度规则
+    booking -> db : 锁座位 / 区域\n校验开放、闭馆、区间重叠及容量
+    alt 规则冲突
+      booking --> controller : 原因 + 可用座位／时段候选
+    else 允许
+      booking -> db : 插入 PENDING_CHECKIN\nBOOKING_CREATED + 幂等结果
+      booking --> controller : 预约及重放上下文
+    end
   end
-  deactivate svc
+  controller -> db : 保存首次响应快照（适用时）
 end
-
-note over svc
-  预测值只参与展示与备选排序，
-  不参与校验、不写业务表。
-  冲突返回备选，不做重试风暴。
+controller --> web : 201 / 首次重放 / 具体错误
+note over booking
+  不调用预测判定准入。
+  唯一索引不是任意区间重叠的充分约束。
 end note
 
 @enduml
