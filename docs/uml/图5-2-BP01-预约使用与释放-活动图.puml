@@ -1,6 +1,6 @@
 @startuml
-title 图 5-2  BP-01 预约、使用与释放（UML Activity Diagram）
-skinparam defaultFontName "DengXian"
+title 图 5-2  预约、区域签到与释放（当前行为）
+skinparam defaultFontName "Noto Sans CJK SC"
 skinparam defaultFontSize 13
 skinparam shadowing false
 skinparam backgroundColor #FFFFFF
@@ -26,48 +26,44 @@ skinparam arrow {
 
 |学生|
 start
-repeat
-  :选择区域与时段;
-  :查看座位图与找座概率（D2）;
-  if (该时段有空位?) then (否)
-    :展示错峰建议（C2）;
-    if (接受建议?) then (否)
-      :结束本次找座;
-      stop
-    else (是)
-      :返回重新选择区域与时段;
-    endif
-  else (是)
-    :选座并提交预约;
-  endif
-repeat while (是否继续找座?) is (是) -> (否)
-
-|Seatwise 系统|
-:事务 + 行锁校验\n冲突 / 信用 / 时长 / 配额;
-if (校验通过?) then (否)
-  |学生|
-  :返回失败原因与备选;
+:选择区域、时段和座位;
+:查看可选预测参考，不依赖其可用性;
+:自行提交预约;
+|系统事务|
+:校验信用 / 时长 / 开放 / 配额 / 重叠\n锁座位与区域，保存幂等结果;
+if (允许预约?) then (否)
+  :返回具体原因和可用候选;
   stop
 else (是)
-  |Seatwise 系统|
-  :创建待签到预约并锁定座位;
+  :PENDING_CHECKIN，保留座位;
 endif
-
-if (宽限期内签到?) then (是)
-  :座位使用中;
-  if (离座方式?) then (主动离座)
-    :立即释放并按实际时长结算;
-  else (暂离超时)
-    |定时任务|
-    :UC-06 超时释放 + 记爽约;
+|学生|
+if (开始后且截止前提交有效凭据?) then (是)
+  |系统事务|
+  :IN_USE：区域签到通过\n不检测物理落座，不按旧签到期限回收;
+  |学生|
+  if (登记暂离?) then (是)
+    |系统事务|
+    :AWAY：保留至暂离期限或预约结束;
+    |学生|
+    if (有效期内返回?) then (是)
+      |系统事务|
+      :恢复 IN_USE;
+    else (否)
+      |API 内任务|
+      :按 AWAY_TIMEOUT 或 SESSION_END 释放;
+      stop
+    endif
   endif
+  |系统事务|
+  :主动离座 CHECK_OUT\n或到时段末 SESSION_END;
 else (否)
-  |定时任务|
-  :UC-06 超时释放 + 记爽约;
+  |API 内任务|
+  :截止仍未签到：NO_SHOW\n取消则为 USER_CANCEL;
 endif
-
-|Seatwise 系统|
-:信用结算与通知;
+|系统事务|
+:释放、写事件与适用账本项\n幂等结算，不重复记分;
+:尝试未来相同时段候补\n页面内刷新，不发离线通知;
 stop
 
 @enduml

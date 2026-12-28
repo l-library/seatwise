@@ -2,9 +2,9 @@
 !pragma layout smetana
 left to right direction
 
-title 图 D-3  部署图 · 演示环境（Docker Compose 单机）
+title 图 D-3  当前部署：单机 Compose（已联调）
 
-skinparam defaultFontName "DengXian"
+skinparam defaultFontName "Noto Sans CJK SC"
 skinparam defaultFontSize 13
 skinparam shadowing false
 skinparam backgroundColor #FFFFFF
@@ -33,37 +33,33 @@ skinparam arrow {
   FontColor #444444
 }
 
-actor "浏览器\n学生 / 管理员" as user
-
-node "应用主机（一台，Compose 编排）" as host {
-  artifact "web\n静态包（Nginx 可选）" as webA
-  artifact "api.jar\nSpring Boot · 双数据源" as apiA
-  artifact "worker\n定时任务容器" as workerA
-  database "mysql 8\n容器 · 数据卷持久化" as dbA
-  artifact "工件卷 ./artifacts\nONNX + 特征契约" as artA
+actor "浏览器" as user
+node "本机 Compose" {
+  artifact "web / Nginx\n默认 127.0.0.1:8080\n隔离演示 :8081" as web
+  artifact "api / JRE 25\n不发布宿主端口\n内部单实例调度任务" as api
+  database "mysql:8.4\n127.0.0.1:3306（可配置）" as db
+  artifact "mysql_data\n持久卷" as volume
+  artifact "ml/artifacts + ml/data/external\n只读挂载" as files
 }
-
-node "训练机（离线，不入 Compose）" as train {
-  artifact "ml/ · Python 3.14\n训练 / 回测 / 导出" as mlA
+node "离线训练环境" {
+  artifact "Python / uv\n不在 Compose 中" as ml
 }
-
-cloud "CAS 统一认证" as cas
-cloud "LLM API（可选）" as llm
-
-user --> webA : HTTPS
-webA --> apiA : REST
-apiA --> dbA : JDBC writeDS / readDS
-apiA --> artA : 加载
-workerA --> dbA : 释放 / 聚合
-workerA --> artA : 校验后热加载
-mlA --> artA : 发布工件（拷贝 / 版本目录）
-apiA --> cas
-apiA --> llm : 出网单向
-
-note bottom of host
-  演示规模即够用：3 区域 × 约 400 座，
-  峰值 500 并发单机可承受；
-  容器化是为了迁移，不是为了编排。
+user --> web : HTTP
+web --> api : 同源 /api/ 反向代理
+api --> db : 迁移 / 业务 / 受限角色
+db --> volume
+api --> files : 读取
+ml --> files : 版本化发布
+note bottom of api
+  预约 / 候补：默认 15 秒
+  汇总：默认 30 秒
+  短期预测 / 浪费：默认 15 分钟
+  一周按查询，漂移按需
+end note
+note bottom of volume
+  停止不删除卷，不用 down -v 修复启动。
+  演示数据为合成，默认凭据仅用于本地。
+  无已验证 500 并发或生产容量保证。
 end note
 
 @enduml

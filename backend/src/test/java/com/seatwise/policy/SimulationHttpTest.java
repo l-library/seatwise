@@ -2,6 +2,7 @@ package com.seatwise.policy;
 
 import static org.hamcrest.Matchers.closeTo;
 import static org.hamcrest.Matchers.containsString;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -11,6 +12,9 @@ import java.sql.Date;
 import java.sql.Timestamp;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -234,6 +238,44 @@ class SimulationHttpTest {
                                  "window":{"from":"2026-12-01","to":"2026-12-02"}}
                                 """))
                 .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void simulationWritesOnlyItsReportWithoutActivatingPolicyOrChangingBusinessData() throws Exception {
+        for (int index = 1; index <= 5; index++) {
+            seedBooking(index, "recorded-reader-" + index, index, "2026-12-01 00:00:00",
+                    "2026-12-01 01:00:00", "FINISHED", "2026-11-30 23:00:00");
+            seedEvent(index, "STATE_IN_USE", "2026-12-01 00:15:00");
+            seedEvent(index, "STATE_FINISHED", "2026-12-01 01:00:00");
+        }
+        Map<String, List<Map<String, Object>>> before = new LinkedHashMap<>();
+        for (String table : List.of("booking", "booking_event", "credit_ledger", "waiting_list_entry",
+                "policy_version", "seat", "zone")) {
+            before.put(table, jdbc.queryForList("SELECT * FROM " + table + " ORDER BY 1"));
+        }
+        int reportsBefore = jdbc.queryForObject("SELECT COUNT(*) FROM simulation_report", Integer.class);
+
+        mockMvc.perform(post("/api/v1/admin/simulations")
+                        .header("Authorization", TOKEN)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"baseline":"current","candidate_params":{"grace_period_minutes":10},
+                                 "window":{"from":"2026-12-01","to":"2026-12-02"}}
+                                """))
+                .andExpect(status().isAccepted()).andExpect(jsonPath("$.status").value("DONE"));
+        String id = jdbc.queryForObject("SELECT simulation_id FROM simulation_report "
+                + "WHERE simulation_id <> 'sim_demo_30_60'", String.class);
+        mockMvc.perform(get("/api/v1/admin/simulations/" + id).header("Authorization", TOKEN))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.results[?(@.key=='missed_check_in_rate')].candidate")
+                        .value(org.hamcrest.Matchers.contains(1.0)));
+
+        assertEquals(reportsBefore + 1,
+                jdbc.queryForObject("SELECT COUNT(*) FROM simulation_report", Integer.class));
+        for (Map.Entry<String, List<Map<String, Object>>> entry : before.entrySet()) {
+            assertEquals(entry.getValue(), jdbc.queryForList("SELECT * FROM " + entry.getKey() + " ORDER BY 1"),
+                    entry.getKey());
+        }
     }
 
     private void seedBooking(long id, String userId, long seatId, String start, String end,

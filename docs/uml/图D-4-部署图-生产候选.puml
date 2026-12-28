@@ -2,9 +2,9 @@
 !pragma layout smetana
 left to right direction
 
-title 图 D-4  部署图 · 生产候选（VM 版）
+title 图 D-4  未实现的生产候选（不是当前部署）
 
-skinparam defaultFontName "DengXian"
+skinparam defaultFontName "Noto Sans CJK SC"
 skinparam defaultFontSize 13
 skinparam shadowing false
 skinparam backgroundColor #FFFFFF
@@ -34,52 +34,38 @@ skinparam arrow {
 }
 
 actor "浏览器" as user
-cloud "CAS 统一认证" as cas
-cloud "LLM API（可选）" as llm
-
-node "边缘节点" as edge {
-  artifact "Nginx\nTLS 终止 / 反向代理\n静态资源缓存 / 限流" as ng
+node "候选：边缘节点" {
+  artifact "TLS / 反向代理\n安全配置与凭据轮换" as edge
 }
-
-node "应用主机 A / B" as app {
-  artifact "api ×2\n无状态 · 会话外置" as apiP
-  artifact "worker ×1\n单实例（避免重复扫描）" as workerP
+node "候选：应用层" {
+  artifact "api × N\n完成任务协调前禁止直接扩容" as api
+  artifact "独立 worker 或单实例协调\n超时 / 汇总 / 预测任务" as worker
 }
-
-node "数据库主机" as dbHost {
-  database "mysql 8\n业务库 + 3 张结果表\n双账号 readDS / writeDS" as dbP
-  artifact "备份任务\n每日全量 + binlog" as bak
+node "候选：持久与工件层" {
+  database "MySQL\n最小权限 / 备份恢复" as db
+  artifact "版本化工件\n共享卷或对象存储" as files
 }
-
-node "可观测主机" as obs {
-  artifact "Prometheus + Grafana\n指标 / 告警 / traceId 串联" as mon
+node "候选：运维能力" {
+  artifact "持续观测与人工处置\n按路径误差 / 可用性 / 审计" as monitor
 }
-
-node "工件存储（对象存储或共享卷）" as store {
-  artifact "ONNX 工件目录\n版本化 + 特征契约哈希" as artP
-}
-
-node "训练机（离线）" as train {
-  artifact "ml/ · Python 3.14" as mlP
-}
-
-user --> ng : HTTPS
-ng --> apiP : HTTP（内网）
-apiP --> dbP : JDBC writeDS / readDS
-apiP --> artP : 加载（启动时 + 热加载）
-workerP --> dbP
-workerP --> artP
-apiP --> cas
-apiP --> llm : 出网单向
-mlP --> artP : 发布（带 model_version）
-mon ..> apiP : 抓取指标
-mon ..> dbP : 抓取指标
-
-note bottom of app
-  向生产迁移只有三步：
-  1 配置外部化（12-factor）
-  2 api 保持无状态（会话 / 工件 / 缓存全外置）
-  3 工件卷改为对象存储 + 版本目录
+user --> edge : HTTPS（待配置）
+edge --> api
+api --> db
+worker --> db
+api --> files
+worker --> files
+monitor ..> api : 待接入 / 演练
+monitor ..> worker
+note bottom of api
+  需要验证任务单实例、缓存 / 会话一致性，
+  不是“只换配置即可扩容”。
+  真实身份接入、数据域迁移、
+  隐私人数闸门与恢复演练未完成。
+end note
+note bottom of monitor
+  当前只有按需短期监测。
+  本图不表示已有天气识别、
+  自动重训或自动回滚。
 end note
 
 @enduml

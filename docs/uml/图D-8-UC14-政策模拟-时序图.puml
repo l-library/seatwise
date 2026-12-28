@@ -1,7 +1,7 @@
 @startuml
-title 图 D-8  UC-14 政策效果模拟 · 时序图（模拟不生效）
+title 图 D-8  四参数规则重放与草稿保存（不自动生效）
 
-skinparam defaultFontName "DengXian"
+skinparam defaultFontName "Noto Sans CJK SC"
 skinparam defaultFontSize 13
 skinparam shadowing false
 skinparam backgroundColor #FFFFFF
@@ -21,37 +21,33 @@ skinparam note {
   FontColor #5A3A18
 }
 
-actor "场馆管理员" as adm
+actor "管理员" as admin
 participant "web" as web
-participant "PolicyController" as ctl
-participant "SimulationService" as sim
-database "历史事件与结果表\n（readDS）" as hist
-database "simulation_report\n（只追加）" as rep
-participant "PolicyVersion" as pv
-
-adm -> web : 选择参数组合（宽限期 15 → 20 等）
-web -> ctl : POST /simulations
-ctl -> sim : run(baseline = 生效版本,\ncandidate = 草稿参数, window = 4 周）
-sim -> hist : 读取已发生的预约 / 签到 / 释放事件
-hist --> sim : 事件流（只读）
-sim -> sim : 用候选参数重放规则（确定性）\n基线列与候选列并行计算
-sim -> rep : 追加记录\nmetrics + confidence + 数据区间
-rep --> web : 对比表（基线列必须并排）
-web --> adm : 展示"保存为新版本"\n（不是"应用"）
-
-adm -> ctl : 确认保存（需理由 + 二次确认）
-ctl -> pv : 新建版本 + 移动生效指针
-note over pv
-  模拟结果不生效。
-  生效只能经 UC-12：
-  新版本 + 操作者 + 理由，
-  回滚只移动生效指针。
+participant "SimulationController /\nSimulationService" as sim
+participant "OnlineSimulationEngine" as engine
+database "受限视图\n事件／当前容量" as history
+database "simulation_report" as report
+participant "PolicyController" as policy
+admin -> web : 选择 UTC 窗口、四参数子集
+web -> sim : POST /api/v1/admin/simulations
+sim -> engine : 当前政策作为基线 + 候选
+engine -> history : slot_start 在窗内，排除取消
+history --> engine : 伪匿名事件 + 当前容量
+engine -> engine : 同步确定性重放\n无预测打分／新到达／补位行为
+sim -> report : 写结果／失败原因\ncoverage 只是有预约日期占比
+sim --> web : 202 + ID / 状态
+web -> sim : GET 原 ID
+sim --> web : 对比指标及数据说明
+admin -> web : 决定保存草稿，填写理由
+web -> policy : POST /api/v1/policies
+policy --> web : 新草稿，不移动生效指针
+note over policy
+  另在治理政策页按 UC-12 激活／回滚。
 end note
-
-note over sim
-  数据覆盖 < 4 周时只给方向，
-  不给具体数值。
-  重放不调用模型打分。
+note over engine
+  非因果效果，不因四周而转为可靠。
+  日额度对已爽约记录的累计与在线不同；
+  尚未修复，不作等价政策推荐。
 end note
 
 @enduml

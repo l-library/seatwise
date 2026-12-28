@@ -6,7 +6,7 @@ skinparam classAttributeIconSize 0
 
 title 图 D-5  Seatwise 领域类图（核心抽象与三条不变式）
 
-skinparam defaultFontName "DengXian"
+skinparam defaultFontName "Noto Sans CJK SC"
 skinparam defaultFontSize 13
 skinparam shadowing false
 skinparam backgroundColor #FFFFFF
@@ -53,7 +53,7 @@ class BookingEvent {
   actor
 }
 
-class CreditAccount {
+class CreditAccount <<derived view>> {
   userId
   score
 }
@@ -109,9 +109,16 @@ class SimulationReport {
   baselineVersionId
   candidateParams
   metrics
-  confidence
+  coverage
+  dataNotes
   windowFrom
   windowTo
+}
+
+class WaitingListEntry {
+  status
+  expiresAt
+  priority
 }
 
 class AuditLog {
@@ -121,6 +128,8 @@ class AuditLog {
   at
 }
 
+Zone "1" -- "*" WaitingListEntry
+WaitingListEntry "1" --> "0..1" Booking : 获位预约
 Zone "1" -- "*" Seat
 Seat "1" -- "*" Booking
 Booking "1" -- "*" BookingEvent
@@ -135,8 +144,8 @@ PredictionResult .. Zone : 逻辑关联（无外键）
 note right of Booking
   不变式 1
   状态只能经状态机服务迁移；
-  唯一索引 (seatId, slotStart)
-  先挡第二次写入。
+  锁座位 / 区域后检查重叠与额度；
+  唯一约束与幂等补充保护。
 end note
 
 note bottom of CreditLedgerEntry
@@ -154,7 +163,8 @@ end note
 note bottom of PredictionResult
   与业务类无外键：只有
   (zoneId, slotStart, modelVersion)。
-  这是"模型不能写业务事实"的模型化表达。
+  无外键不构成权限证明，
+  受限账号和写路径才是隔离依据。
 end note
 
 @enduml

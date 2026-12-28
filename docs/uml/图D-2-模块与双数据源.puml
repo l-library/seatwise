@@ -2,9 +2,9 @@
 !pragma layout smetana
 left to right direction
 
-title 图 D-2  api 内两条数据通道与模块边界（C4 L3 简化）
+title 图 D-2  应用路径与数据库权限（非按包名分账号）
 
-skinparam defaultFontName "DengXian"
+skinparam defaultFontName "Noto Sans CJK SC"
 skinparam defaultFontSize 13
 skinparam shadowing false
 skinparam backgroundColor #FFFFFF
@@ -34,34 +34,30 @@ skinparam arrow {
   FontColor #444444
 }
 
-package "业务道 · 写权限（booking / credit / policy / identity / audit）" as lane1 {
-  component "booking\n预约 / 签到 / 释放 / 状态机" as booking
-  component "credit\n计分 / 申诉" as credit
-  component "policy\n参数版本 / 生效指针" as policy
-  component "identity\n认证 / RBAC" as identity
-  component "audit\n审计 / 留痕" as audit
+package "业务路径" {
+  component "booking / credit / policy\nauth / device / facility / ops / audit\ninsight 运营报表与汇总" as business
 }
-
-package "决策道 · 只读权限（insight / prediction）" as lane2 {
-  component "insight\n看板 / 报表 / 指标口径" as insight
-  component "prediction\nONNX 打分 / 结果落库" as pred
+package "受限分析路径" {
+  component "prediction 推理与历史输入\ninsight 预测历史服务\npolicy 规则重放" as analysis
 }
-
-database "writeDS\n业务写账号" as wds
-database "readDS\n只读账号\n（读业务视图 / 写 3 张结果表）" as rds
-
-policy --> booking : 阈值读取\n（不反向依赖）
-booking --> credit : 结算事件（reason）
-credit --> audit : 计分留痕
-identity --> audit : 登录审计
-lane1 --> wds
-lane2 -[#E08A3C]-> rds
-lane1 -[hidden]-> lane2
-
-note bottom of lane1
-  预测只经只读仓储接口读业务；
-  结果表无业务外键；
-  booking 不依赖 prediction 的实现。
+database "业务账号\n确定规则写入 / 运营读取" as write
+database "受限账号\n读聚合与伪匿名重放视图\n仅写三张结果表" as restricted
+database "MySQL：同一个 schema\n业务表 / 视图 / 结果表" as mysql
+component "Flyway\n迁移账号" as migration
+business --> write
+analysis -[#E08A3C]-> restricted
+write --> mysql
+restricted -[#E08A3C]-> mysql
+migration --> mysql : 初始化 / 迁移
+note bottom of analysis
+  不读明文用户预约，不写业务决策。
+  受限账号不等于所有读操作用同一数据源；
+  policy / insight 包各自含不同应用路径。
+end note
+note bottom of mysql
+  三张结果表：occupancy_prediction、
+  waste_estimate、simulation_report。
+  权限由账号和路径保证，不靠“无外键”保证。
 end note
 
 @enduml

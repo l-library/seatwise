@@ -1,6 +1,6 @@
 @startuml
-title 图 5-3  BP-02 超时释放 · 定时任务（UML Activity Diagram）
-skinparam defaultFontName "DengXian"
+title 图 5-3  API 内超时与候补扫描（默认 15 秒）
+skinparam defaultFontName "Noto Sans CJK SC"
 skinparam defaultFontSize 13
 skinparam shadowing false
 skinparam backgroundColor #FFFFFF
@@ -24,19 +24,20 @@ skinparam arrow {
   FontColor #444444
 }
 
-|定时任务|
+|API 内任务|
 start
-:调度器每 60 秒触发;
-repeat
-  :查询过期待签到预约（≤ 200 条）;
-  :条件更新：仅当状态 = 待签到;
-  if (更新成功?) then (否)
-    :跳过（已签到 / 已处理）;
-  else (是)
-    :置为已爽约 → 释放座位\n→ 写账本（幂等键：预约号 + 原因）→ 通知;
+:取得 now\n调用 releaseExpiredBookings(200, now);
+:查询待签到、暂离和使用中的过期候选;
+while (还有候选 ID?) is (是)
+  :锁预约行，读取当前状态与期限;
+  if (当前仍满足结算条件?) then (是)
+    :按 NO_SHOW / AWAY_TIMEOUT / SESSION_END 结算\n状态、事件、幂等与适用账本同事务;
+  else (否)
+    :跳过已签到或已处理记录;
   endif
-repeat while (还有待处理记录?) is (是) -> (否)
-:写批次统计与审计;
+endwhile (否)
+:expireOffers：过期获位预约取消并顺延;
+:processAvailableWaitlists：补偿未来时段遗漏;
 stop
 
 @enduml

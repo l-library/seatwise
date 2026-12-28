@@ -1,6 +1,6 @@
 @startuml
-title 图 5-6  预约状态机（UML State Machine Diagram）
-skinparam defaultFontName "DengXian"
+title 图 5-6  预约六状态与物理语义
+skinparam defaultFontName "Noto Sans CJK SC"
 skinparam defaultFontSize 13
 skinparam shadowing false
 skinparam backgroundColor #FFFFFF
@@ -18,18 +18,27 @@ skinparam arrow {
 }
 
 hide empty description
-
-[*] --> 待签到 : 预约成功（锁座）
-待签到 --> 使用中 : 宽限期内签到
-待签到 --> 已爽约 : 超过宽限期（UC-06）
-待签到 --> 已取消 : 学生取消
-使用中 --> 暂离 : 登记暂离
-暂离 --> 使用中 : 时限内返回
-暂离 --> 已结束 : 暂离超时释放
-使用中 --> 已结束 : 主动离座 / 到结束时间
-使用中 --> 已结束 : 管理员强制释放
-已爽约 --> [*] : 扣分入账
-已取消 --> [*] : 不计分
-已结束 --> [*] : 结算有效时长
+[*] --> 待签到 : 创建预约／获位预约
+待签到 --> 使用中 : start≤now<deadline\n有效区域二维码／座位码
+待签到 --> 已爽约 : NO_SHOW：now≥deadline
+待签到 --> 已取消 : USER_CANCEL
+待签到 --> 已结束 : FORCED_RELEASE
+使用中 --> 暂离 : START_AWAY
+暂离 --> 使用中 : 期限内 RETURN
+使用中 --> 已结束 : CHECK_OUT / SESSION_END\nFORCED_RELEASE
+暂离 --> 已结束 : CHECK_OUT / AWAY_TIMEOUT\nSESSION_END / FORCED_RELEASE
+已爽约 --> [*]
+已取消 --> [*]
+已结束 --> [*]
+note right of 使用中
+  系统已校验签到，不检测实际坐下。
+  走向座位期间不按旧签到期限回收。
+  未申报离开或代扫需现场处置。
+end note
+note bottom of 待签到
+  候补是独立生命周期：
+  WAITING 不锁座，OFFERED 生成本状态预约；
+  确认获位不等于到馆签到。
+end note
 
 @enduml

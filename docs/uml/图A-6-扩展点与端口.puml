@@ -2,9 +2,9 @@
 !pragma layout smetana
 top to bottom direction
 
-title 图 A-6  扩展点：四个端口 + 一个事件出口
+title 图 A-6  当前边界与未实现集成
 
-skinparam defaultFontName "DengXian"
+skinparam defaultFontName "Noto Sans CJK SC"
 skinparam defaultFontSize 12
 skinparam shadowing false
 skinparam backgroundColor #FFFFFF
@@ -24,35 +24,38 @@ skinparam arrow {
   FontColor #444444
 }
 
-package "外部来源（可替换；演示期用回放与 stub）" as ext {
-  component "门禁 / WiFi / 传感器" as sig
-  component "校历 · 考试周 · 课表" as cal
-  component "ONNX 工件 / 规则版 / 远程模型" as model
-  component "CAS / OAuth / 本地账号" as idp
+package "当前可运行边界" {
+  component "本地 auth / device\n账号会话 / 设备区域二维码" as auth
+  component "受限聚合与事件视图\ninsight 历史应用服务" as history
+  component "PredictionCalendar\n本地版本文件 / 近似 KTH 校历" as calendar
+  component "PredictionScorer\nONNX / 特征契约 / 模型族指针" as scorer
+  component "Spring 释放事件\n提交后监听 + 候补补偿扫描" as event
 }
-
-component "端口与适配层\nOccupancySignalPort  ·  AcademicCalendarPort\nPredictorPort  ·  IdentityProviderPort\nBookingEventPublisher（出口）" as ports
-
-package "Seatwise 核心（模块化单体）" as core {
-  component "prediction\n打分 / 概率分档" as pred
-  component "booking\n预约 / 签到 / 释放" as booking
-  component "policy\n参数版本 / 生效指针" as policy
-  component "credit\n计分 / 申诉" as credit
-  component "insight\n看板 / 报表" as insight
+package "Seatwise 核心" {
+  component "booking / credit\n确定预约、释放与记账" as booking
+  component "prediction\n只读参考，不参与业务决定" as prediction
+  component "policy\n版本 / 规则重放 / 人工生效" as policy
 }
-
-component "通知 / 门禁联动 / 教务" as consumer
-
-sig --> ports : OccupancySignalPort
-cal --> ports : AcademicCalendarPort
-model --> ports : PredictorPort
-idp --> ports : IdentityProviderPort
-ports --> consumer : BookingEventPublisher
-
-ports --> pred
-ports --> booking
-policy --> booking
-policy --> insight
-booking --> credit
+package "未接入，不是运行依赖" {
+  component "CAS / OAuth" as cas
+  component "真实门禁 / WiFi 控制器 / 传感器" as sensor
+  component "教务 / 天气 / 课表 / 活动" as external
+  component "离线通知 / 消息系统 / 门禁联动" as notification
+}
+auth --> booking
+history --> prediction
+calendar --> prediction
+scorer --> prediction
+booking --> event
+event --> booking : 未来时段候补
+history --> policy
+cas ..> auth : 待实现
+sensor ..> history : 待验证测量语义
+external ..> calendar : 待实现
+event ..> notification : 待实现
+note bottom of policy
+  原设计的四个命名 Port 未逐个落地；
+  这里是实际类与集成边界，不是已部署适配器。
+end note
 
 @enduml

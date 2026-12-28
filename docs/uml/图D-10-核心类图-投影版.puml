@@ -6,7 +6,7 @@ skinparam classAttributeIconSize 0
 
 title 图 D-10  核心类图（投影版）
 
-skinparam defaultFontName "DengXian"
+skinparam defaultFontName "Noto Sans CJK SC"
 skinparam defaultFontSize 18
 skinparam shadowing false
 skinparam backgroundColor #FFFFFF
@@ -70,7 +70,8 @@ PredictionResult .. Zone : 逻辑关联，无外键
 
 note right of Booking
   状态只经状态机迁移；
-  唯一索引 (seatId, slotStart)
+  锁读 + 区间重叠 / 额度检查；
+  唯一约束与幂等补充保护。
 end note
 
 note bottom of CreditLedgerEntry

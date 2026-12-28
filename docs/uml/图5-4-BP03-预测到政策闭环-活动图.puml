@@ -1,6 +1,6 @@
 @startuml
-title 图 5-4  BP-03 从预测到政策的闭环（UML Activity Diagram）
-skinparam defaultFontName "DengXian"
+title 图 5-4  预测参考与人工政策流程（非自动闭环）
+skinparam defaultFontName "Noto Sans CJK SC"
 skinparam defaultFontSize 13
 skinparam shadowing false
 skinparam backgroundColor #FFFFFF
@@ -29,35 +29,32 @@ skinparam note {
   FontColor #4A3F1F
 }
 
-|数据与模型（系统）|
 start
-repeat
-  :行为数据按日聚合;
-  :离线训练 B1–B3;
-  :回测：基线对照 + 校准 + 覆盖率;
-  if (达标?) then (否)
-    :不发布，保留规则版并记录结论;
-  else (是)
-    :生成 D1–D3 并灰度发布;
-    note right
-      超发建议值 → 场馆管理员
-      在 UC-12 显式确认后生效
-    end note
-    |学生|
-    :接收找座概率与建议;
-    |数据与模型（系统）|
-    :监控 MAE / 校准 / 覆盖率 / 延迟;
-    if (劣化超阈值?) then (是)
-      :回滚到上一模型版本;
-    else (否)
-      |场馆管理员|
-      :发起政策模拟（UC-14）;
-      :输出对比表 + 置信说明\n→ 采纳则保存版本;
-      |数据与模型（系统）|
-      :上线后按对照区域归因，偏差回写校准;
-    endif
+fork
+  :预测路径：离线训练／冻结评估\n明确发布后加载工件;
+  if (模型与输入契约可用?) then (是)
+    :学生查看占用和阈值代理概率\n建议只回填条件，重新查询;
+  else (否)
+    :隐藏数字，规则预约仍可用;
   endif
-repeat while (系统持续运行) is (是) -> (否)
+fork again
+  :政策路径：管理员选择历史窗口与四参数;
+  if (有可重放记录?) then (是)
+    :同步规则重放并存报告\n不调用预测，不构造补位到达;
+    :比较数值、覆盖及已知差异;
+    if (决定保存?) then (是)
+      :保存为政策草稿，不激活;
+      :另在治理政策页确认生效或回滚;
+    endif
+  else (否)
+    :失败原因，不编造指标;
+  endif
+end fork
+:按需短期监测，运维人工判断关闭／切换;
+note right
+  无真实上线因果验证、天气识别、
+  持续一周监测、自动重训／回滚。
+end note
 stop
 
 @enduml
