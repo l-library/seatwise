@@ -1,0 +1,44 @@
+{
+  "model_version": "zone-7d-v3",
+  "feature_contract": "hourly_7d_v2",
+  "artifact_sha256": "c4f310e3db767bd74bade37b8dcad522d164bea101e6f7a9fa53b0d7f1399f09",
+  "probability_source_version": "zone-7d-v2",
+  "probability_source_sha256": "2ac492ba5fc0164bbd582af337e7a8f85ce8b60c1501cba4a65f0a9d3810729e",
+  "occupancy_method": "direct_hourly_transformer",
+  "baseline": "past_28_days_same_hour_mean",
+  "train_rows": 78486,
+  "training_label_end": "2025-04-15T23:00:00",
+  "validation": {
+    "start": "2025-04-16",
+    "n": 22573,
+    "mae": 0.06677556782960892,
+    "baseline_mae": 0.09825260937213898
+  },
+  "test": {
+    "start": "2025-05-20",
+    "last_observed_date": "2025-06-23",
+    "n": 22131,
+    "mae": 0.11975222826004028,
+    "baseline_mae": 0.12597504258155823,
+    "p50_coverage": 0.8869459129727532,
+    "p90_coverage": 0.9565767475486874,
+    "p90_pinball": 0.021501395851373672,
+    "brier": 0.020575333820798083,
+    "constant_brier": 0.022896059665697056,
+    "calibration_error": 0.021380185608755143,
+    "max_zone_or_horizon_calibration_error": 0.041392117030227674
+  },
+  "input_coverage_min": 0.9713541666666666,
+  "target_coverage": 0.9721433080808081,
+  "onnx_max_abs_error": 2.384185791015625e-07,
+  "probability_max_abs_delta_vs_v2": 0.0,
+  "checkpoint": {
+    "seed": 7,
+    "epoch": 9,
+    "parameter_count": 100290
+  },
+  "gates": {
+    "g2": "PASS",
+    "g3": "PASS"
+  }
+}

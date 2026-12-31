@@ -78,7 +78,7 @@ def features(history: np.ndarray, start: pd.Timestamp, zone: str, zones: list[st
     return np.asarray(rows, dtype=np.float32)
 
 
-def dataset(data_dir: Path):
+def dataset(data_dir: Path, on_window=None):
     source = pd.read_parquet(data_dir / "kth" / "train-00000-of-00001.parquet")
     source["time"] = pd.to_datetime(source["time"])
     source = source.sort_values("time")
@@ -119,7 +119,10 @@ def dataset(data_dir: Path):
             if not valid.any():
                 continue
             history = hourly[offset-28:offset]
-            input_coverage.append(float(np.isfinite(history)[expected[offset-28:offset]].mean()))
+            expected_history = expected[offset-28:offset]
+            if on_window is not None:
+                on_window(stamp, zone, history, expected_history, inputs, target)
+            input_coverage.append(float(np.isfinite(history)[expected_history].mean()))
             target_observed += int(valid.sum())
             target_expected += int(expected[offset:offset+7].sum())
             x.extend(inputs[valid]); y.extend(target[valid])
@@ -367,6 +370,8 @@ def publish(data_dir: Path, output_dir: Path):
         previous = current_release(output_dir)
         if previous is None:
             raise PipelineInputError("an existing release is required to preserve the short-term models")
+        if (previous / "zone-forecast-7d-v3.onnx").is_file():
+            raise PipelineInputError("v3 is already installed; train v2 in a separate artifact directory")
         for path in previous.iterdir():
             if path.is_file():
                 shutil.copy2(path, staged / path.name)

@@ -7,13 +7,13 @@ import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
 
-/** hourly_7d_v1: the same local-clock feature order as ml/weekly_forecast.py. */
+/** Local-clock features shared with the offline weekly models. */
 final class WeeklyForecastFeatures {
 
     record Baseline(double mean, double p90, double capacity) {
     }
 
-    record Batch(float[] values, List<Baseline> baselines) {
+    record Batch(float[] values, float[] history, List<Baseline> baselines) {
     }
 
     private WeeklyForecastFeatures() {
@@ -102,7 +102,18 @@ final class WeeklyForecastFeatures {
                 }
             }
         }
-        return new Batch(features, List.copyOf(baselines));
+        float[] historyTensor = new float[28 * 24 * 3];
+        int index = 0;
+        for (double[] day : history) {
+            for (double value : day) {
+                boolean observed = Double.isFinite(value);
+                historyTensor[index++] = observed ? (float) value : 0.0f;
+                historyTensor[index++] = observed ? 1.0f : 0.0f;
+                // Online history coverage treats every local hour as expected.
+                historyTensor[index++] = 1.0f;
+            }
+        }
+        return new Batch(features, historyTensor, List.copyOf(baselines));
     }
 
     private static double mean(List<Double> values) {
