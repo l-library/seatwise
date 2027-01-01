@@ -20,6 +20,9 @@ import tools.jackson.databind.ObjectMapper;
 @Service
 public class LongHorizonForecastService {
 
+    private record ModelContract(List<String> zones, boolean usesHistory) {
+    }
+
     private final JdbcTemplate jdbc;
     private final ForecastHistoryService history;
     private final PredictionScorer scorer;
@@ -54,8 +57,8 @@ public class LongHorizonForecastService {
         if (model == null || !gatePolicy.publishable(model) || !scorer.available(model.artifactFile())) {
             return unavailable(body, "MODEL_UNAVAILABLE");
         }
-        List<String> zones = modelZones(model);
-        if (zones.isEmpty()) {
+        ModelContract contract = modelContract(model);
+        if (contract == null) {
             return unavailable(body, "MODEL_UNAVAILABLE");
         }
         ForecastHistoryService.Snapshot snapshot;
@@ -73,13 +76,16 @@ public class LongHorizonForecastService {
         }
         WeeklyForecastFeatures.Batch batch;
         try {
-            batch = WeeklyForecastFeatures.build(snapshot, zoneId, zones);
+            batch = WeeklyForecastFeatures.build(snapshot, zoneId, contract.zones());
         } catch (IllegalArgumentException exception) {
             return unavailable(body, "NOT_READY");
         }
         float[] forecast;
         try {
-            forecast = scorer.run(model.artifactFile(), "forecast", Map.of("features", batch.values()));
+            Map<String, float[]> inputs = contract.usesHistory()
+                    ? Map.of("features", batch.values(), "history", batch.history())
+                    : Map.of("features", batch.values());
+            forecast = scorer.run(model.artifactFile(), "forecast", inputs);
         } catch (Exception exception) {
             return unavailable(body, "MODEL_UNAVAILABLE");
         }
@@ -119,7 +125,9 @@ public class LongHorizonForecastService {
         body.put("series", series);
         body.put("data_notes", List.of(
                 "小时占用由历史在座区间计算，暂离时间不计入在座时长。",
-                "七天专用模型按历史小时、同星期小时和近期水平特征联合预测占用与找座概率。"));
+                contract.usesHistory()
+                        ? "七天占用模型使用过去 28 天的逐小时记录，找座概率沿用历史统计与校准模型。"
+                        : "七天专用模型按历史小时、同星期小时和近期水平特征预测占用与找座概率。"));
         return body;
     }
 
@@ -145,19 +153,23 @@ public class LongHorizonForecastService {
         return body;
     }
 
-    private List<String> modelZones(ModelRepository.Row model) {
+    private ModelContract modelContract(ModelRepository.Row model) {
         try {
             var metrics = mapper.readTree(model.metrics());
-            if (!"hourly_7d_v1".equals(metrics.path("feature_contract").asString())
+            String version = metrics.path("feature_contract").asString();
+            if ((!version.equals("hourly_7d_v1") && !version.equals("hourly_7d_v2"))
                     || !metrics.path("zones").isArray()) {
-                return List.of();
+                return null;
             }
             List<String> zones = new ArrayList<>();
             metrics.path("zones").forEach(node -> zones.add(node.asString()));
-            return zones.stream().anyMatch(String::isBlank) || zones.stream().distinct().count() != zones.size()
-                    ? List.of() : List.copyOf(zones);
+            if (zones.isEmpty() || zones.stream().anyMatch(String::isBlank)
+                    || zones.stream().distinct().count() != zones.size()) {
+                return null;
+            }
+            return new ModelContract(List.copyOf(zones), version.equals("hourly_7d_v2"));
         } catch (RuntimeException exception) {
-            return List.of();
+            return null;
         }
     }
 

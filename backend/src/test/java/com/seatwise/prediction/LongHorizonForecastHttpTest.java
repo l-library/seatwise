@@ -105,8 +105,30 @@ class LongHorizonForecastHttpTest {
                 .andExpect(jsonPath("$.series[0].p90").isNumber())
                 .andExpect(jsonPath("$.series[0].find_seat_probability").isNumber())
                 .andExpect(jsonPath("$.series[0].band").isString())
-                .andExpect(jsonPath("$.occupancy_model_version").value("zone-7d-v2"))
-                .andExpect(jsonPath("$.find_seat_model_version").value("zone-7d-v2"));
+                .andExpect(jsonPath("$.occupancy_model_version").value("zone-7d-v3"))
+                .andExpect(jsonPath("$.find_seat_model_version").value("zone-7d-v3"));
+    }
+
+    @Test
+    void rolledBackV2ForecastUsesTheLegacySingleInputContract() throws Exception {
+        setWeeklyStatus("zone-7d-v3", "ROLLED_BACK");
+        try {
+            setWeeklyStatus("zone-7d-v2", "ACTIVE");
+            mockMvc.perform(get("/api/v1/zones/{zoneId}/long-horizon-forecast", ZONE)
+                            .param("days", "1")
+                            .header("Authorization", TOKEN))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.available").value(true))
+                    .andExpect(jsonPath("$.series.length()").value(24))
+                    .andExpect(jsonPath("$.model_version").value("zone-7d-v2"));
+        } finally {
+            setWeeklyStatus("zone-7d-v2", "ROLLED_BACK");
+            setWeeklyStatus("zone-7d-v3", "ACTIVE");
+        }
+    }
+
+    private void setWeeklyStatus(String version, String status) {
+        jdbc.update("UPDATE model_version SET status = ? WHERE model_version = ?", status, version);
     }
 
     @Test

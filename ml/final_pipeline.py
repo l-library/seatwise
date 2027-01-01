@@ -13,6 +13,7 @@ import uuid
 
 import torch
 import weekly_forecast
+import weekly_transformer
 
 from experiments import b3_7d_quantile_data, b3_quantile_data, d1_quantile_data, export_d2_final
 from experiments import (export_persistence_fix, train_d2_final, train_export_b3,
@@ -230,6 +231,21 @@ def _stage_existing_mocks(work_dir: Path, output_dir: Path) -> None:
             shutil.copy2(path, work_dir / name)
 
 
+def _keep_published_weekly(work_dir: Path, output_dir: Path) -> tuple[str, ...]:
+    previous = current_release(output_dir)
+    if previous is None or not (previous / weekly_transformer.ARTIFACT).is_file():
+        return ()
+    extra = ("zone-forecast-7d-v1.onnx", weekly_transformer.ARTIFACT, weekly_transformer.METRICS)
+    for name in (*extra, weekly_forecast.ARTIFACT, "weekly_metrics.json"):
+        shutil.copy2(previous / name, work_dir / name)
+    contract_file = work_dir / "feature_contract.json"
+    contract = json.loads(contract_file.read_text(encoding="utf-8"))
+    installed_contract = json.loads((previous / contract_file.name).read_text(encoding="utf-8"))
+    contract["ZONE_FORECAST_7D"] = installed_contract["ZONE_FORECAST_7D"]
+    _write_json(contract_file, contract)
+    return extra
+
+
 def _publish(staged: Path, output_dir: Path, names: tuple[str, ...]) -> None:
     """Build an immutable release directory, then atomically switch CURRENT_RELEASE."""
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -310,8 +326,9 @@ def run_final_backtest(data_dir: Path, output_dir: Path, export: bool) -> dict[s
             if passed:
                 _stage_feature_contract(work_dir)
                 _stage_existing_mocks(work_dir, output_dir)
+                published_weekly = _keep_published_weekly(work_dir, output_dir)
                 _write_json(work_dir / "backtest.json", report)
-                _publish(work_dir, output_dir, (*ARTIFACT_FILES, "backtest.json"))
+                _publish(work_dir, output_dir, (*ARTIFACT_FILES, *published_weekly, "backtest.json"))
             else:
                 print("final model gates failed; existing artifacts were left unchanged.",
                       flush=True)

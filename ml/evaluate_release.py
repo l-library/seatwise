@@ -19,6 +19,7 @@ import pandas as pd
 from experiments import d1_quantile_data
 from pipeline import PipelineInputError, _closed_kth_dates, _max_calibration_error
 import weekly_forecast
+import weekly_transformer
 
 ROOT = Path(__file__).resolve().parent
 MODEL_FILES = (
@@ -201,18 +202,37 @@ def short_term(data_dir, release, scratch):
 
 
 def weekly(data_dir, release):
-    data = weekly_forecast.dataset(data_dir)
+    transformer = (release / weekly_transformer.ARTIFACT).is_file()
+    windows = {}
+
+    def capture(origin, zone, history, expected, features, _target):
+        windows[origin.to_datetime64().astype("datetime64[ns]"), zone] = (
+            weekly_transformer.history_tensor(history, expected), features,
+        )
+
+    data = weekly_forecast.dataset(data_dir, on_window=capture if transformer else None)
     mask = data["test"]
     x, y = data["x"][mask], data["y"][mask]
-    prediction = weekly_infer(session(release / weekly_forecast.ARTIFACT), x)
     # Hour is encoded losslessly as sine/cosine in the frozen feature contract.
     hour = np.rint(np.mod(np.arctan2(x[:, 7], x[:, 8]), 2 * np.pi) * 24 / (2 * np.pi)).astype(int) % 24
     origins = data["dates"][mask]
     horizon = data["horizon"][mask]
+    if transformer:
+        keys = list(zip(origins, data["zone"][mask]))
+        index = {key: offset for offset, key in enumerate(dict.fromkeys(keys))}
+        histories, features = zip(*(windows[key] for key in index))
+        full = infer(session(release / weekly_transformer.ARTIFACT), {
+            "history": np.stack(histories), "features": np.stack(features),
+        })
+        prediction = full[[index[key] for key in keys], (horizon - 1) * 24 + hour]
+        baseline = x[:, 0]
+    else:
+        prediction = weekly_infer(session(release / weekly_forecast.ARTIFACT), x)
+        baseline = data["baseline"][mask]
     target_time = origins + (horizon - 1) * np.timedelta64(1, "D") + hour * np.timedelta64(1, "h")
     frame = pd.DataFrame({
         "target": y, "p50": prediction[:, 0], "p90": prediction[:, 1], "probability": prediction[:, 2],
-        "baseline": data["baseline"][mask], "history_probability": x[:, 13],
+        "baseline": baseline, "history_probability": x[:, 13],
         "probability_baseline": float(np.mean(data["y"][data["train"]] < .8)),
         "zone": data["zone"][mask], "horizon": horizon, "origin": origins, "target_time": target_time,
     })
@@ -225,7 +245,11 @@ def weekly(data_dir, release):
     result["sampling"]["nominal_last_window_end"] = str(data["ends"][mask].max())
     result["input_coverage_min"] = data["input_coverage_min"]
     result["target_coverage"] = data["target_coverage"]
-    published = json.loads((release / "weekly_metrics.json").read_text())
+    metrics_file = weekly_transformer.METRICS if transformer else "weekly_metrics.json"
+    published = json.loads((release / metrics_file).read_text(encoding="utf-8"))
+    result["model_version"] = published["model_version"]
+    result["occupancy_baseline"] = ("past_28_days_same_hour_mean" if transformer
+                                    else "past_28_days_same_weekday_and_hour_mean")
     result["published_metric_differences"] = {
         key: result["overall"][key] - published["test"][old]
         for key, old in (("mae", "mae"), ("brier", "brier"), ("ece_equal_width", "calibration_error"))

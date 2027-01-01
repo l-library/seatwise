@@ -29,7 +29,7 @@
 ```text
 b3-2026w51
 b3-7d-presence-v1
-zone-7d-v2
+zone-7d-v3
 d1-2026w51
 d2-2026w51
 ```
@@ -261,16 +261,21 @@ ONNX 输出除以的是同一参考尺度，因此反向还原本地人数时该
 
 ## 4.2 ZONE_FORECAST_7D：七天区域小时预测
 
-模型族 `ZONE_FORECAST_7D` 的 `feature_contract=hourly_7d_v1`，输出直接给出未来
-168 小时的占用与找座概率，不调用 B3-7D 或 D2。当前活动版本 `zone-7d-v2` 使用
-`zone-forecast-7d-v2.onnx`。占用分位在 ONNX 内计算 `clip(weekday_hour_mean + residual, 0, 1)`；
-特征形状和概率分类器保持不变，V35 切换活动版本。
+模型族 `ZONE_FORECAST_7D` 一次推理输出未来 168 小时的占用与找座概率。
+V36 将默认版本切换到 `zone-7d-v3`（`hourly_7d_v2`）。Transformer 编码 28 天的小时历史，
+用 168 个未来时段的特征作查询，输出占用 P50/P90。找座概率沿用 v2 的区域分层 Beta 校准支路。
+回滚到 `zone-7d-v2` 时，`hourly_7d_v1` 仍只接收 `features`。两版输出契约相同。
+训练与验证见 [v3 发布证据](evidence/weekly-transformer-v3.md)。
 
 ### 输入头
 
 | 名称 | 形状 | 语义 |
 |---|---|---|
-| `features` | `[batch, 168, 24]` | 168 行按目标小时顺序排列（第 0 行为目标日 00:00）；每行 24 列 |
+| `features` | `[batch, 168, 24]` | 168 行按目标小时顺序排列（第 0 行为目标日 00:00）；每行 24 列，两版均使用 |
+| `history` | `[batch, 28, 24, 3]` | 仅 `hourly_7d_v2`。按最早日至最近完整日、每日 00:00 到 23:00 排列，三个通道为占用比例、观测掩码、应观测掩码 |
+
+当观测缺失时，占用通道填 0，观测掩码为 0。实测空座小时的占用也是 0，但观测掩码为 1。
+KTH 训练时已识别的闭馆日应观测掩码为 0。预约事件运行时按既有覆盖率规则把 672 小时都计为应观测。
 
 24 列依次为：7 个区域历史占用统计（`hour_mean`、`hour_p90`、`weekday_hour_mean`、`weekday_hour_p90`、`recent_hour_mean`、`window_mean`、`recent_mean`）、6 个时间周期特征（`hour_sin`、`hour_cos`、`weekday_sin`、`weekday_cos`、`weekend`、`horizon_fraction`）、5 个空座频率与覆盖统计（`weekday_hour_free_frequency`、`hour_free_frequency`、`weekday_sample_fraction`、`recent_free_frequency`、`window_free_frequency`），以及 6 个区域 one-hot（顺序固定为 `KTH Library`、`Newton`、`North Gallery`、`South Gallery`、`South-East Gallery`、`Ångdomen`）。列顺序以 `feature_contract.json` 为准。
 
@@ -279,9 +284,9 @@ ONNX 输出除以的是同一参考尺度，因此反向还原本地人数时该
 ```text
 名称：forecast
 形状：[batch, 168, 3]
-位置 0：p50 占用人数/比例
-位置 1：p90 占用人数/比例（p50 <= p90）
-位置 2：find_seat_probability（0..1，阈值 0.8 用于分档）
+位置 0：p50 占用比例（0..1）
+位置 1：p90 占用比例（0..1，p50 <= p90）
+位置 2：find_seat_probability（0..1，训练标签为占用比例低于 0.8）
 ```
 
 模型内部已包含区域分层单调 Beta 校准；后端不再做第二步概率变换。

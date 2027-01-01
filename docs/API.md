@@ -570,7 +570,7 @@
       "gates": { "g1": "PASS" }
     },
     {
-      "model_version": "zone-7d-v2",
+      "model_version": "zone-7d-v3",
       "family": "ZONE_FORECAST_7D",
       "trained_on": { "from": "2024-12-09", "to": "2025-06-29" },
       "status": "ACTIVE",

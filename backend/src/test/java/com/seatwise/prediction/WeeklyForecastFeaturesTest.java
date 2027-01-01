@@ -1,6 +1,7 @@
 package com.seatwise.prediction;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
@@ -35,6 +36,17 @@ class WeeklyForecastFeaturesTest {
         }
         var snapshot = new ForecastHistoryService.Snapshot(start.plusDays(27), hours);
         var batch = WeeklyForecastFeatures.build(snapshot, "Newton", zones);
+        assertEquals(28 * 24 * 3, batch.history().length);
+        for (int offset = 0; offset < batch.history().length; offset += 3) {
+            int cell = offset / 3;
+            boolean missing = false;
+            for (var fixtureCell : fixture.path("missing")) {
+                missing |= fixtureCell.get(0).asInt() * 24 + fixtureCell.get(1).asInt() == cell;
+            }
+            float[] expected = {missing ? 0.0f : (cell % 101) / 100.0f, missing ? 0.0f : 1.0f, 1.0f};
+            float[] actual = {batch.history()[offset], batch.history()[offset + 1], batch.history()[offset + 2]};
+            assertArrayEquals(expected, actual, 1e-6f);
+        }
         for (String index : List.of("0", "10", "37", "167")) {
             var expectedRow = fixture.path("rows").path(index);
             float[] expected = new float[expectedRow.size()];
